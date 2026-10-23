@@ -1,0 +1,36 @@
+# Model-selection policy for the architect skill, applied through T3 orchestration.
+# Targets use exact provider instance, model, and option identifiers from the live catalog.
+director:
+  providerInstanceId: codex
+  model: gpt-6.1-sol
+  options:
+    reasoningEffort: xhigh
+
+# Specialist candidates when no configured topic matches the question.
+# A candidate list permits a choice; it does not require using every model.
+default_models:
+  - providerInstanceId: codex
+    model: gpt-6.1-sol
+    options:
+      reasoningEffort: xhigh
+  - providerInstanceId: grok
+    model: grok-4.7
+    options:
+      reasoningEffort: xhigh
+
+# No topic overrides are active until the user configures them.
+topics: {}
+
+# Optional security override: replace the entire topics: {} line above with the
+# uncommented block below to enable it. Keep exactly one top-level topics key.
+# This topic's models REPLACE default_models for matching questions; never merge them.
+# topics:
+#   security:
+#     description: >-
+#       Questions about authentication, authorization, secrets, vulnerabilities,
+#       and threat modeling.
+#     models:
+#       - providerInstanceId: codex
+#         model: gpt-6.1-sol
+#         options:
+#           reasoningEffort: xhigh
