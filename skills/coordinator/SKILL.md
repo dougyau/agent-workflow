@@ -104,21 +104,28 @@ a cancellation request alone does not prove cleanup or agreement.
 
 ## Load supporting skills and tools only as needed
 
-Resolve external skills through the host's skill catalog or the user's installed
-`$HOME/.agents/skills/<name>/SKILL.md`. Read the actual selected file and resolve
-its references from that skill folder. Do not silently mix duplicate versions,
-paste entire skill bodies here, or require hardcoded Pi paths. Discovery does
-not activate a skill. Report missing or conflicting skills; do not claim they
-were loaded. Continue independently where the task permits, or report the blocker.
+For Caveman and Ponytail, prefer the bundled sibling paths below, resolving
+absolute paths relative to this selected coordinator skill directory, not the
+working directory. Use the same selected bundle in Codex and Grok; do not rely on
+host auto-discovery or silently substitute another host's duplicate version.
+Explicitly pass those paths and read instructions to child roles that need them.
+Resolve other external skills through the host's skill catalog or the user's
+installed `$HOME/.agents/skills/<name>/SKILL.md`. Read the actual selected file
+and resolve its references from that skill folder. Do not mix versions, paste
+entire skill bodies here, or require hardcoded Pi paths. Discovery does not
+activate a skill. Report missing or conflicting skills; do not claim they were
+loaded or install them automatically. Continue independently where the task
+permits, or report the blocker.
 
-- **Caveman:** read `caveman/SKILL.md` when concise communication guidance is
-  useful. Apply a local lite style: short, complete sentences with all material
-  facts. Preserve the user's reply language and normal English in persisted prose,
-  skills, and model instructions. Do not adopt fragments or mode/routing changes
-  that conflict with these instructions.
-- **Ponytail:** read `ponytail/SKILL.md` for coding simplicity. Prefer the smallest
-  complete solution and existing project patterns. This does not waive required
-  verification, security, validation, error handling, or requested behavior.
+- **Caveman:** read the sibling [Caveman skill](../caveman/SKILL.md) when concise
+  communication guidance is useful. Apply a local lite style: short, complete
+  sentences with all material facts. Preserve the user's reply language and normal
+  English in persisted prose, skills, and model instructions. Do not adopt fragments
+  or mode/routing changes that conflict with these instructions.
+- **Ponytail:** read the sibling [Ponytail skill](../ponytail/SKILL.md) for coding
+  simplicity. Prefer the smallest complete solution and existing project patterns.
+  This does not waive required verification, security, validation, error handling,
+  or requested behavior.
 - **CodeGraph:** where an applicable project index exists, prefer it for code
   discovery under project instructions. Resolve the actual project/worktree root
   with `git rev-parse --show-toplevel` and pass that exact root as `projectPath`.
