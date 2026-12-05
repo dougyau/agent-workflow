@@ -33,7 +33,7 @@ Each agent role takes its model from, in order: the run's input, then
 | --- | --- | --- |
 | `ralph` | `dispatcher` (plan mode) | Claude Opus 5.5, high |
 | `ralph` | `worker` (full access) | GPT-6.2 Sol, high |
-| `review` | `members` (two providers or more) | Claude Opus 5.5 and GPT-6.2 Sol, high |
+| `review` (and ralph's reviews) | `members` (two providers or more) | Claude Opus 5.5 and GPT-6.2 Sol, high |
 | `review` | `synthesizer` | `null`: the first member |
 | `review` | `threshold` | 8 |
 
@@ -44,8 +44,7 @@ plan mode, such as Pi.
 
 ### `ralph`: the ralph loop
 
-Port of Pitako's `/execute` core, without per-task review or the final phase
-yet. Each cycle:
+Port of Pitako's `/execute` core, without the final phase yet. Each cycle:
 
 1. A dispatcher (plan mode, read-only) reads the spec and the backlog, edits the
    backlog (`add`, `split`, `obsolete`, `update`) and selects one task.
@@ -53,13 +52,25 @@ yet. Each cycle:
    attempts in the same thread.
 3. The workflow runs the task's metric and gates itself, and checks that the
    gates did not change any file.
-4. If the gates pass, the workflow commits the task. Otherwise the task's
-   uncommitted work is discarded. Three attempts without improvement count as a
-   stall; a second stall on the same task, or a blocked worker, asks a person
-   (in **Needs you**) whether to give the dispatcher a note or stop.
+4. When the gates pass, the council (the same round as the `review` workflow)
+   reviews the uncommitted change, with the task as its scope:
+   - `admit`: the workflow commits the task.
+   - `contested` (nothing to fix, but a low score): it commits too, and records
+     the dissent in the task's history.
+   - `revise`: the worker fixes the admitted findings in its thread, then the
+     gates and a new round with the earlier rounds as context run again. After
+     `maxRepairs` repairs (1) the task is rejected and goes back to the
+     dispatcher.
+   - `incomplete` (a reviewer failed or changed the checkout): asks a person
+     whether to retry the round, commit anyway, discard the attempt or stop.
+5. A task that does not end committed has its uncommitted work discarded.
+   Three attempts without improvement count as a stall; a second stall on the
+   same task, or a blocked worker, asks a person (in **Needs you**) whether to
+   give the dispatcher a note or stop.
 
 The run ends when the dispatcher selects nothing (`complete`), after
-`maxCycles` (`partial`), or when a person stops it.
+`maxCycles` (`partial`), or when a person stops it. Its result includes the
+council table of each reviewed task, for the PR description.
 
 ```sh
 t3 workflow start ralph --key <spec-id> \
@@ -72,7 +83,8 @@ t3 workflow start ralph --key <spec-id> \
   `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`, from `base` (default HEAD).
 - The backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of
   git. It survives between runs and can be edited by hand between them.
-- Optional: `maxCycles` (3), `maxAttempts` (3), and `dispatcher` / `worker` as
+- Optional: `maxCycles` (3), `maxAttempts` (3), `review` (true), `maxRepairs`
+  (1), and `dispatcher` / `worker` as
   `{ "instanceId": "...", "model": "...", "options": [{ "id": "reasoningEffort", "value": "high" }] }`.
   See [Models](#models).
 

@@ -1,11 +1,14 @@
 // Ralph loop: dispatcher → worker → gates → commit, one task per cycle, up to maxCycles.
-// Port of Pitako's /execute core without per-task review or the final phase.
+// Each task that passes its gates is reviewed by the council (lib/council.ts) before its commit.
+// Port of Pitako's /execute core without the final phase.
 //
 // Start: t3 workflow start ralph --key <spec-id> --input '{"repo":"/abs/repo","spec":"specs/x.md"}'
 import { readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import * as B from "./lib/backlog.ts";
 import * as Brief from "./lib/briefs.ts";
+import * as Council from "./lib/council.ts";
+import * as Core from "./lib/council-core.ts";
 import { runGates } from "./lib/gates.ts";
 import { commitAll, ensureExcluded, ensureWorktree, resetToHead, status } from "./lib/git.ts";
 import { io } from "./lib/io.ts";
@@ -28,11 +31,17 @@ export default workflow(
   {
     version: 1,
     payload: Payload,
-    asks: { blocked: "Worker blocked", "needs-decision": "Task keeps stalling" },
+    asks: {
+      blocked: "Worker blocked",
+      "needs-decision": "Task keeps stalling",
+      "review-incomplete": "Review could not finish",
+    },
   },
   Effect.fn(function* (payload) {
     const maxCycles = payload.maxCycles ?? 3;
     const maxAttempts = payload.maxAttempts ?? 3;
+    const reviewOn = payload.review ?? true;
+    const maxRepairs = payload.maxRepairs ?? 1;
 
     const setup = yield* step(
       "setup",
@@ -60,6 +69,8 @@ export default workflow(
       { returns: RalphModels },
       io(async () => plain(ralphModels(await readModelsFile(), payload))),
     );
+    const councilProblem = reviewOn ? Core.membersProblem(models.review.members) : undefined;
+    if (councilProblem) return yield* stop(`${councilProblem} (set "review": false to run without review)`);
     yield* title(`ralph ${setup.specId}`);
     yield* tags(["ralph"]);
 
@@ -72,6 +83,12 @@ export default workflow(
       branch: setup.branch,
       worktree: setup.worktree,
       ...B.summary(backlog),
+      // The council table of each reviewed task, for a PR description.
+      reviews: Object.fromEntries(
+        backlog.tasks
+          .filter((task) => task.status === "done" && (task.reviews?.length ?? 0) > 0)
+          .map((task) => [task.id, Core.councilTable(task.reviews!)]),
+      ),
     });
 
     for (let cycle = 1; cycle <= maxCycles; cycle++) {
@@ -119,18 +136,28 @@ export default workflow(
       if (selected === null) return finish("complete", cycle);
       const id = selected;
 
-      // -- worker attempts on the selected task ----------------------------------------------
+      // -- worker attempts on the selected task: gates, then the council, then the commit --------
       let end: B.CycleEnd | "done" = "gaps";
       let endReason = `no attempt finished the task in ${maxAttempts} attempts`;
       let thread: Parameters<typeof agent>[1]["thread"];
       let previous: B.WorkerResult | undefined;
       let diagnosis = "";
-      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      let repairFindings = "";
+      let repairs = 0;
+      const rounds: Council.RoundResult[] = [];
+      for (let attempt = 1; attempt <= maxAttempts + repairs; attempt++) {
         const name = `worker-${cycle}-${attempt}`;
         const worker = yield* agent.try(
           name,
           thread && previous
-            ? { thread, brief: Brief.retry(attempt, previous, diagnosis), returns: WorkerResult, timeout: "4 hours" }
+            ? {
+                thread,
+                brief: repairFindings
+                  ? Brief.repair(attempt, repairFindings)
+                  : Brief.retry(attempt, previous, diagnosis),
+                returns: WorkerResult,
+                timeout: "4 hours",
+              }
             : {
                 project: setup.repo,
                 workspace,
@@ -142,6 +169,7 @@ export default workflow(
                 timeout: "4 hours",
               },
         );
+        repairFindings = "";
         if (worker.outcome === "failed") {
           end = "failed";
           endReason = worker.reason;
@@ -161,35 +189,105 @@ export default workflow(
           io(async () => plain(await runGates(setup.worktree, B.find(backlog, id)!, previous!.status === "complete"))),
         );
         const settled = B.recordAttempt(backlog, id, previous, report as unknown as B.GateReport);
-        const task = B.find(backlog, id)!;
         backlog = (yield* step(
           `settle-${cycle}-${attempt}`,
           { returns: Json },
           io(async () => {
-            let next = settled.backlog;
-            if (settled.done) {
-              const sha = await commitAll(setup.worktree, `ralph(${setup.specId}): ${task.id} ${task.title}`);
-              next = B.markCommitted(next, id, cycle, sha);
-            }
-            await B.save(setup.worktree, next);
-            return plain(next);
+            await B.save(setup.worktree, settled.backlog);
+            return plain(settled.backlog);
           }),
         )) as unknown as B.Backlog;
 
-        if (settled.done) {
+        if (!settled.ready) {
+          diagnosis = settled.diagnosis;
+          if (settled.stalled) {
+            end = "stall";
+            endReason = `${B.STALL_AFTER} attempts without improvement:\n${diagnosis}`;
+            break;
+          }
+          if (previous.status === "gaps") {
+            endReason = previous.remaining.join("\n") || "the worker could not make further progress";
+            break;
+          }
+          continue;
+        }
+
+        // The gates passed. The council reviews the uncommitted change before it is committed.
+        const task = B.find(backlog, id)!;
+        let admitted = !reviewOn;
+        let note: string | undefined;
+        while (reviewOn) {
+          const index = rounds.length + 1;
+          const round = yield* Council.round(`review-${cycle}-${index}`, {
+            project: setup.repo,
+            checkout: setup.worktree,
+            target: { kind: "diff", reference: `task ${id} (${task.title}) on ${setup.branch}`, base: "HEAD" },
+            brief: Brief.review(context, backlog, task),
+            members: models.review.members,
+            synthesizer: models.review.synthesizer ?? undefined,
+            threshold: models.review.threshold,
+            prior: rounds.length > 0 ? Core.priorText(rounds, previous.work) : undefined,
+          });
+          rounds.push(round);
+          if (round.verdict === "admit" || round.verdict === "contested") {
+            admitted = true;
+            if (round.verdict === "contested") note = round.reason;
+            break;
+          }
+          if (round.verdict === "revise") break;
+          // incomplete: a member or the synthesis failed, or a reviewer changed the checkout.
+          const answer = yield* ask(`review-decide-${cycle}-${index}`, {
+            title: `ralph ${setup.specId}: review of ${id} could not finish`,
+            kind: "review-incomplete",
+            data: { task: id, reason: round.reason, scores: round.scores, threads: round.threads },
+            choices: [
+              { value: "retry", description: "Run the review round again" },
+              { value: "admit", description: "Commit the task without a complete review", requireReason: true },
+              { value: "discard", description: "Drop this attempt and go back to the dispatcher" },
+              { value: "stop", description: "End the run here" },
+            ],
+            timeout: "7 days",
+          });
+          const choice = Option.isNone(answer) ? "stop" : answer.value.choice;
+          if (choice === "stop") return yield* stop(`${id}: review incomplete. ${round.reason}`.slice(0, 500));
+          if (choice === "admit") {
+            admitted = true;
+            note = `admitted by a person after an incomplete review (${round.reason}): ${Option.isSome(answer) ? (answer.value.reason ?? "") : ""}`;
+            break;
+          }
+          if (choice === "discard") break;
+        }
+
+        if (admitted) {
+          const scores = rounds.map((round) => round.scores.map(({ member, score }) => ({ member, score })));
+          backlog = (yield* step(
+            `commit-${cycle}-${attempt}`,
+            { returns: Json },
+            io(async () => {
+              const sha = await commitAll(setup.worktree, `ralph(${setup.specId}): ${task.id} ${task.title}`);
+              let next = note ? B.noteReview(backlog, id, cycle, "review-note", note) : backlog;
+              next = B.markCommitted(next, id, cycle, sha, scores);
+              await B.save(setup.worktree, next);
+              return plain(next);
+            }),
+          )) as unknown as B.Backlog;
           end = "done";
           break;
         }
-        diagnosis = settled.diagnosis;
-        if (settled.stalled) {
-          end = "stall";
-          endReason = `${B.STALL_AFTER} attempts without improvement:\n${diagnosis}`;
-          break;
+
+        const last = rounds[rounds.length - 1];
+        if (last.verdict === "revise" && repairs < maxRepairs) {
+          repairs++;
+          repairFindings = Core.repairText(last);
+          backlog = B.noteReview(backlog, id, cycle, "review-revise", last.reason);
+          continue;
         }
-        if (previous.status === "gaps") {
-          endReason = previous.remaining.join("\n") || "the worker could not make further progress";
-          break;
-        }
+        end = last.verdict === "revise" ? "rejected" : "failed";
+        endReason =
+          last.verdict === "revise"
+            ? `the review still found defects after ${repairs} repair(s):\n${Core.repairText(last)}`
+            : `the review could not finish and the attempt was discarded: ${last.reason}`;
+        break;
       }
       if (end === "done") continue;
 

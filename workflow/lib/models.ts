@@ -47,12 +47,14 @@ export const readModelsFile = async (path = MODELS_FILE): Promise<ModelsFile> =>
   }
 };
 
+/** ralph's agents, and the council (from models.json's `review`) it reviews each task with. */
 export const ralphModels = (
   file: ModelsFile,
   payload: { readonly dispatcher?: ModelChoice; readonly worker?: ModelChoice },
 ) => ({
   dispatcher: payload.dispatcher ?? file.ralph?.dispatcher ?? DEFAULTS.ralph.dispatcher,
   worker: payload.worker ?? file.ralph?.worker ?? DEFAULTS.ralph.worker,
+  review: reviewSettings(file, {}),
 });
 
 export const reviewSettings = (

@@ -88,3 +88,30 @@ Attempt ${attempt} on the same task. The workflow ran the checks after your last
 ${diagnosis || "(no failure detail)"}
 
 Continue the task. Return the same shape as before.`;
+
+/** The council's brief for one task's change: the task is the scope, the gates are the proof. */
+export const review = (context: Context, backlog: Backlog, task: Task) => {
+  const others = backlog.tasks
+    .filter((other) => other.id !== task.id && other.status !== "obsolete")
+    .map((other) => `${other.id} (${other.status}): ${other.title}`);
+  return `\
+This change implements ONE task of spec "${context.specId}", in a loop that commits one task at a time.
+The task's goal and expected result, read with the spec below, are the requirements. Work that belongs
+to another task of the backlog is out of scope here, not missing.
+
+The workflow already ran the task's gates on this change and all of them passed:
+${task.gates.map((gate) => `- ${gate.id}: ${gate.command}`).join("\n")}
+
+${section("Task", fenced({ id: task.id, title: task.title, goal: task.goal, expectedResult: task.expectedResult, specRefs: task.specRefs }))}\
+${section("Other tasks", list(others))}\
+${section(`Spec ${context.specId}`, context.specText)}`;
+};
+
+export const repair = (attempt: number, findings: string) => `\
+Attempt ${attempt} on the same task. Your change passed the gates, but a review council found defects
+that must be fixed before it can be committed:
+
+${findings}
+
+Fix exactly these. Do not add tests, helpers or other changes beyond what the fixes need. The workflow
+runs the gates and the review again afterwards. Return the same shape as before.`;

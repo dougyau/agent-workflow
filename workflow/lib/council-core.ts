@@ -136,6 +136,53 @@ export const decide = (input: {
   return { verdict: "admit", reason: `no finding to fix; every score is at least ${input.threshold}`, dispositions };
 };
 
+/** What a round decided, as much as the next round and a repair need. */
+export interface RoundSummary {
+  readonly verdict: Verdict;
+  readonly findings: ReadonlyArray<NumberedFinding>;
+  readonly dispositions: ReadonlyArray<Disposition>;
+}
+
+const where = (finding: Finding) =>
+  finding.file ? ` (${finding.file}${finding.line !== undefined ? `:${finding.line}` : ""})` : "";
+
+const withDecision = (round: RoundSummary, decision: Disposition["decision"]) =>
+  round.findings.flatMap((finding) => {
+    const disposition = round.dispositions.find((d) => d.id === finding.id);
+    return disposition?.decision === decision ? [{ finding, disposition }] : [];
+  });
+
+/** The findings a repair must fix, for the worker. */
+export const repairText = (round: RoundSummary) =>
+  withDecision(round, "include")
+    .map(
+      ({ finding, disposition }) =>
+        `- [${finding.id}] ${finding.severity}${where(finding)}: ${finding.claim}\n  Evidence: ${finding.evidence}` +
+        `${finding.fix ? `\n  Suggested fix: ${finding.fix}` : ""}\n  Why it counts: ${disposition.reason}`,
+    )
+    .join("\n");
+
+/** Earlier rounds and the repair since, for the next round's members. */
+export const priorText = (rounds: ReadonlyArray<RoundSummary>, changes: string) =>
+  [
+    ...rounds.map((round, index) => {
+      const lines = (decision: Disposition["decision"]) =>
+        withDecision(round, decision).map(({ finding, disposition }) => `- [${finding.id}] ${finding.claim} (${disposition.reason})`);
+      const admitted = lines("include");
+      const discarded = lines("discard");
+      return [
+        `Round ${index + 1}: ${round.verdict}.`,
+        admitted.length > 0 ? `Admitted, to be fixed:\n${admitted.join("\n")}` : "Nothing admitted.",
+        discarded.length > 0 ? `Discarded:\n${discarded.join("\n")}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }),
+    changes.trim() ? `Changes since, as the author reports them:\n${changes.trim()}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
 /** The council table for a PR description, one column per round. */
 export const councilTable = (rounds: ReadonlyArray<ReadonlyArray<MemberScore>>) => {
   const members = [...new Set(rounds.flatMap((round) => round.map((score) => score.member)))];

@@ -66,23 +66,27 @@ test("rejects invalid changes", () => {
   assert.match(rejected(start, { select: "a", changes: [], reason: " " }), /reason/);
 });
 
-test("a passing complete attempt marks the task done; failures feed the diagnosis", () => {
+test("a passing complete attempt is ready; committing marks it done", () => {
   const start = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], reason: "x" }).backlog;
   const failed = B.recordAttempt(start, "a", complete, failing);
-  assert.equal(failed.done, false);
+  assert.equal(failed.ready, false);
   assert.match(failed.diagnosis, /gate test: fail[\s\S]*boom/);
-  const done = B.recordAttempt(failed.backlog, "a", { ...complete, findings: ["use X"], handoff: "in src/a" }, pass(["test"]));
-  assert.equal(done.done, true);
-  assert.equal(B.find(done.backlog, "a")?.status, "done");
-  assert.deepEqual(done.backlog.findings, ["use X"]);
-  assert.equal(done.backlog.handoffs.a, "in src/a");
-  assert.equal(applied(done.backlog, { select: null, changes: [], reason: "all done" }).select, null);
+  const ready = B.recordAttempt(failed.backlog, "a", { ...complete, findings: ["use X"], handoff: "in src/a" }, pass(["test"]));
+  assert.equal(ready.ready, true);
+  assert.equal(B.find(ready.backlog, "a")?.status, "pending");
+  assert.deepEqual(ready.backlog.findings, ["use X"]);
+  assert.equal(ready.backlog.handoffs.a, "in src/a");
+  const done = B.markCommitted(ready.backlog, "a", 1, "abc123", [[{ member: "opus", score: 9 }]]);
+  assert.equal(B.find(done, "a")?.status, "done");
+  assert.equal(B.find(done, "a")?.commit, "abc123");
+  assert.equal(B.find(done, "a")?.reviews?.[0]?.[0]?.score, 9);
+  assert.equal(applied(done, { select: null, changes: [], reason: "all done" }).select, null);
 });
 
 test("gates that write files never count as done", () => {
   const start = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], reason: "x" }).backlog;
   const result = B.recordAttempt(start, "a", complete, { ...pass(["test"]), mutated: true });
-  assert.equal(result.done, false);
+  assert.equal(result.ready, false);
   assert.match(result.diagnosis, /changed files/);
 });
 

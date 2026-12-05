@@ -23,6 +23,10 @@ export const Payload = Schema.Struct({
   maxAttempts: Schema.optional(Schema.Number),
   dispatcher: Schema.optional(Model),
   worker: Schema.optional(Model),
+  /** Review each task with the council before committing it. Default true. */
+  review: Schema.optional(Schema.Boolean),
+  /** Repairs a task gets after the council asks for one, before it is rejected. Default 1. */
+  maxRepairs: Schema.optional(Schema.Number),
 });
 
 export const Gate = Schema.Struct({
@@ -89,15 +93,15 @@ export const Setup = Schema.Struct({
   backlog: Schema.Json,
 });
 
-/** What the `models` step of ralph resolves (payload, models.json, defaults). */
-export const RalphModels = Schema.Struct({ dispatcher: Model, worker: Model });
-
-/** What the `models` step of review resolves. */
+/** What the `models` step of review resolves (payload, models.json, defaults). */
 export const ReviewSettings = Schema.Struct({
   members: Schema.Array(Model),
   synthesizer: Schema.NullOr(Model),
   threshold: Schema.Number,
 });
+
+/** What the `models` step of ralph resolves, including the council it reviews each task with. */
+export const RalphModels = Schema.Struct({ dispatcher: Model, worker: Model, review: ReviewSettings });
 
 // Backlog, gate reports and selections are validated by lib/backlog.ts; the journal keeps them as JSON.
 export const Json = Schema.Json;

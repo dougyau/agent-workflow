@@ -11,7 +11,10 @@ const luna = { instanceId: "codex", model: "gpt-6-luna" };
 
 test("payload beats models.json beats the defaults", () => {
   const file = { ralph: { worker: luna }, review: { threshold: 9 } };
-  assert.deepEqual(ralphModels(file, {}), { dispatcher: DEFAULTS.ralph.dispatcher, worker: luna });
+  const ralph = ralphModels(file, {});
+  assert.deepEqual(ralph.dispatcher, DEFAULTS.ralph.dispatcher);
+  assert.deepEqual(ralph.worker, luna);
+  assert.equal(ralph.review.threshold, 9);
   assert.deepEqual(ralphModels(file, { worker: haiku }).worker, haiku);
   const review = reviewSettings(file, { members: [haiku, luna] });
   assert.deepEqual(review.members, [haiku, luna]);

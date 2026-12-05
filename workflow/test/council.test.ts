@@ -82,3 +82,22 @@ test("renders the council table with one column per round", () => {
   assert.match(table, /\| m1 \| 7\/10 \| 9\/10 \|/);
   assert.match(table, /\| m2 \| 8\/10 \| no score \|/);
 });
+
+test("repair and prior texts carry only what the synthesis decided", () => {
+  const findings = C.numberFindings([
+    { member: "a", report: report(5, [{ ...finding("major"), file: "x.ts", line: 3, fix: "copy it" }, finding("minor")]) },
+  ]);
+  const round: C.RoundSummary = {
+    verdict: "revise",
+    findings,
+    dispositions: [disposition("m1-1", { reason: "confirmed" }), disposition("m1-2", { decision: "discard", reason: "style" })],
+  };
+  const repair = C.repairText(round);
+  assert.match(repair, /\[m1-1\] major \(x\.ts:3\)/);
+  assert.match(repair, /Suggested fix: copy it/);
+  assert.doesNotMatch(repair, /m1-2/);
+  const prior = C.priorText([round], "Sorted a copy.");
+  assert.match(prior, /Round 1: revise\.\nAdmitted, to be fixed:\n- \[m1-1\]/);
+  assert.match(prior, /Discarded:\n- \[m1-2\] c \(style\)/);
+  assert.match(prior, /Changes since, as the author reports them:\nSorted a copy\./);
+});
