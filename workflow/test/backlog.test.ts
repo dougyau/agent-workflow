@@ -158,3 +158,19 @@ test("a changed spec requires at least one change", () => {
   const result = B.applySelection(start, full({ select: "a", changes: [], reason: "x" }), "d2", 2);
   assert.equal(result.ok, false);
 });
+
+test("a gate cwd must stay inside the checkout", () => {
+  const start = B.empty("spec", "d1");
+  const outside = (cwd: string) =>
+    rejected(start, { select: "a", changes: [add(task("a", { gates: [{ id: "g", command: "true", cwd }] }))], reason: "x" });
+  assert.match(outside("/abs/path"), /cwd must be a folder inside the checkout/);
+  assert.match(outside("../sibling"), /cwd must be a folder inside the checkout/);
+  assert.equal(applied(start, { select: "a", changes: [add(task("a", { gates: [{ id: "g", command: "true", cwd: "crates/x" }] }))], reason: "x" }).select, "a");
+});
+
+test("start notes are added once", () => {
+  const once = B.addNotes(B.empty("spec", "d1"), ["GPU tests need Lavapipe", "Docker lacks cmake"]);
+  const twice = B.addNotes(once, ["GPU tests need Lavapipe", "new note"]);
+  assert.deepEqual(twice.human, ["GPU tests need Lavapipe", "Docker lacks cmake", "new note"]);
+  assert.equal(B.addNotes(twice, []), twice);
+});

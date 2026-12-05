@@ -13,6 +13,20 @@ export interface Context {
   readonly branch: string;
 }
 
+/** Pending tasks in full; done and obsolete ones only as far as they still matter. */
+const compact = (tasks: ReadonlyArray<Task>) =>
+  tasks.map((task) =>
+    task.status === "pending"
+      ? task
+      : {
+          id: task.id,
+          title: task.title,
+          status: task.status,
+          ...(task.commit ? { commit: task.commit.slice(0, 12) } : {}),
+          ...(task.history.length > 0 ? { last: task.history[task.history.length - 1].reason } : {}),
+        },
+  );
+
 export const dispatcher = (context: Context, backlog: Backlog, rejection: string | undefined) => `\
 You are the dispatcher of a ralph loop for spec "${context.specId}". Each cycle you choose ONE task;
 a fresh worker implements it, the workflow runs its gates, a review council checks it for
@@ -44,8 +58,9 @@ Rules for tasks:
 - One task is one small unit a worker can finish and verify in one sitting. Order them with dependsOn.
 - id: letters, digits, ".", "_" or "-". title: at most 80 characters.
 - gates: at least one focused shell command, run with bash from the checkout root (or a relative
-  cwd inside it); exit 0 is a pass. Gates must not write files. Not the whole suite unless the task
-  needs it.
+  cwd inside it); exit 0 is a pass. Gates must not write files git tracks or sees (ignored files
+  are fine). Not the whole suite unless the task needs it. A gate times out after 30 minutes unless
+  it sets timeoutMs; set it for anything slower, with margin.
 - metric (optional, else null): a command whose last stdout line is a number, and the target number.
   Use it when progress is gradual (failing tests left, type errors left).
 - If the backlog is empty, build it from the spec with "add" changes.
@@ -60,7 +75,7 @@ ${section("Final-phase gaps", list(backlog.finalGaps ?? []))}\
 ${section("Acceptance", (backlog.acceptance ?? []).length > 0 ? fenced(backlog.acceptance) : "None yet.")}\
 ${section("Human notes", list(backlog.human))}\
 ${section("Findings", list(backlog.findings))}\
-${section("Backlog", fenced(backlog.tasks))}\
+${section("Backlog", fenced(compact(backlog.tasks)))}\
 ${section(`Spec ${context.specId}`, context.specText)}`;
 
 export const worker = (context: Context, backlog: Backlog, task: Task) => {

@@ -17,8 +17,10 @@ spec yourself.
 
 ## Before starting
 
-1. The spec is a Markdown file in the repository. Its file name, without `.md`,
-   is the spec id: letters, digits, `-` and `_`. If there is no spec yet, help
+1. The spec is a Markdown file, in the repository or anywhere else (pass an
+   absolute path). The run reads it once when it starts and gives its text to
+   every agent, so it does not have to be committed. Its file name, without
+   `.md`, is the spec id: letters, digits, `-` and `_`. If there is no spec yet, help
    the user write one first: objective, scope, exclusions, expected behavior,
    acceptance criteria, and how to verify. The dispatcher builds the backlog from
    it, the reviews judge scope by its scope and exclusions, and the final phase
@@ -50,6 +52,7 @@ t3 workflow start ralph --key <key> --input '<json>'
   | `maxAttempts` | no | Worker attempts per task per cycle. Default 3. |
   | `review` | no | Council reviews of each task and of the final branch. Default `true`. Acceptance and compliance run either way. |
   | `maxRepairs` | no | Repairs after the council asks for one, before the task is rejected. Default 1. |
+  | `notes` | no | Notes for the dispatcher, workers and checks, ranked like a person's answers: host facts, rulings, what an earlier attempt learned. Added to the backlog once. |
   | `dispatcher`, `worker`, `compliance` | no | Models for this run only, as `{ "instanceId", "model", "options": [{ "id", "value" }] }`. |
 
   The default fits most specs: one cycle per task, plus one for each final
