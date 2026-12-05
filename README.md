@@ -130,10 +130,15 @@ scripts/install-skills.sh                    # ~/.claude/skills and ~/.codex/ski
 scripts/install-skills.sh ~/some/other/dir   # other targets
 ```
 
-`council` is the interactive review: say "council" in a thread and that
-thread orchestrates two delegates from different providers, checks their
-findings and fixes in rounds. The `review` workflow does the same with code
-in charge of the rounds.
+Two skills drive the workflows from a thread:
+
+- `ralph` starts the `ralph` workflow for a spec (with the `t3` CLI, since T3
+  does not give agents in threads its workflow tool), reports the run, relays
+  answers to the run's questions and summarizes the result.
+- `council` is the review on its own: say "council" in a thread and that
+  thread orchestrates two delegates from different providers, checks their
+  findings and fixes in rounds. The `review` workflow does the same with code
+  in charge of the rounds; `ralph` uses it for every task.
 
 ### Pending
 
