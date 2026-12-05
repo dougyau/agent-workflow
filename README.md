@@ -18,8 +18,29 @@ Install one workflow with a symlink (imports resolve to this repo):
 ln -s "$PWD/workflow/ralph.ts" ~/.t3/workflows/ralph.ts
 ```
 
-T3 reloads a workflow file when it changes, but not the helpers it imports:
-restart the T3 server after editing `workflow/lib/`.
+T3 reloads a workflow file when it or a helper it imports changes. If a change
+to `workflow/lib/` does not seem to apply, restart the T3 server.
+
+### Models
+
+Each agent role takes its model from, in order: the run's input, then
+[`workflow/models.json`](workflow/models.json), then the defaults in
+`workflow/lib/models.ts`. A model is
+`{ "instanceId", "model", "options": [{ "id", "value" }] }`; the effort option is
+`effort` for `claudeAgent` and `reasoningEffort` for `codex`.
+
+| Workflow | Role | Default |
+| --- | --- | --- |
+| `ralph` | `dispatcher` (plan mode) | Claude Opus 5.5, high |
+| `ralph` | `worker` (full access) | GPT-6.2 Sol, high |
+| `review` | `members` (two providers or more) | Claude Opus 5.5 and GPT-6.2 Sol, high |
+| `review` | `synthesizer` | `null`: the first member |
+| `review` | `threshold` | 8 |
+
+Each run reads `models.json` once, in its `models` step, so edits apply to the
+next run without a restart and a resumed run keeps the models it started with.
+The defaults are explicit because the server default may be a provider without
+plan mode, such as Pi.
 
 ### `ralph`: the ralph loop
 
@@ -53,14 +74,12 @@ t3 workflow start ralph --key <spec-id> \
   git. It survives between runs and can be edited by hand between them.
 - Optional: `maxCycles` (3), `maxAttempts` (3), and `dispatcher` / `worker` as
   `{ "instanceId": "...", "model": "...", "options": [{ "id": "reasoningEffort", "value": "high" }] }`.
-  Defaults: Claude Opus 5.5 (`claudeAgent`) for the dispatcher, in plan mode, and
-  GPT-6.2 Sol (`codex`) for the worker, in full access. They are explicit because
-  the server default may be a provider without plan mode, such as Pi.
+  See [Models](#models).
 
 ### `review`: council review
 
 The council skill (below) as a workflow, for automated use: members from at
-least two providers (default Claude Opus 5.5 and GPT-6.2 Sol, high effort)
+least two providers (see [Models](#models))
 review the same target in parallel, in plan mode, without seeing each other.
 Each returns a score out of 10 and findings. If there are findings, a
 synthesizer checks each one against the code and gives it a disposition

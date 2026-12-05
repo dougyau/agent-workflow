@@ -89,6 +89,16 @@ export const Setup = Schema.Struct({
   backlog: Schema.Json,
 });
 
+/** What the `models` step of ralph resolves (payload, models.json, defaults). */
+export const RalphModels = Schema.Struct({ dispatcher: Model, worker: Model });
+
+/** What the `models` step of review resolves. */
+export const ReviewSettings = Schema.Struct({
+  members: Schema.Array(Model),
+  synthesizer: Schema.NullOr(Model),
+  threshold: Schema.Number,
+});
+
 // Backlog, gate reports and selections are validated by lib/backlog.ts; the journal keeps them as JSON.
 export const Json = Schema.Json;
 

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as C from "../lib/council-core.ts";
+import { DEFAULTS } from "../lib/models.ts";
 
 const finding = (severity: C.Finding["severity"]): C.Finding => ({ severity, claim: "c", evidence: "e" });
 const report = (score: number | null, findings: C.Finding[] = []): C.MemberReport => ({ score, summary: "s", findings });
@@ -18,8 +19,9 @@ const scores = (...values: Array<number | null>): C.MemberScore[] =>
   values.map((score, index) => ({ member: `m${index + 1}`, score }));
 
 test("needs members from two providers", () => {
-  assert.equal(C.membersProblem(C.DEFAULT_MEMBERS), undefined);
-  assert.match(C.membersProblem([C.DEFAULT_MEMBERS[0], C.DEFAULT_MEMBERS[0]]) ?? "", /at least 2 providers/);
+  const [opus, sol] = DEFAULTS.review.members;
+  assert.equal(C.membersProblem([opus, sol]), undefined);
+  assert.match(C.membersProblem([opus, opus]) ?? "", /at least 2 providers/);
 });
 
 test("numbers findings per member", () => {
