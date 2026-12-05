@@ -59,6 +59,8 @@ export interface Task extends NewTask {
     readonly definition?: string;
   }>;
   readonly commit?: string;
+  /** Council scores per review round, for the PR description. */
+  readonly reviews?: ReadonlyArray<ReadonlyArray<{ readonly member: string; readonly score: number | null }>>;
 }
 
 export interface Backlog {
@@ -267,7 +269,8 @@ export const applySelection = (
 
 export interface Settled {
   readonly backlog: Backlog;
-  readonly done: boolean;
+  /** The worker said complete and every gate passed without changing files: ready to review and commit. */
+  readonly ready: boolean;
   readonly stalled: boolean;
   /** What failed, for the next attempt's brief. */
   readonly diagnosis: string;
@@ -297,14 +300,13 @@ export const recordAttempt = (
     (best === null || Math.abs(value - objective) < Math.abs(best - objective));
   const nonImproving = improved ? 0 : task.progress.nonImproving + 1;
   const sample: Sample = { value, gatesPassed: passed, gatesTotal: report.gates.length, mutated: report.mutated };
-  const done =
+  const ready =
     result.status === "complete" && report.ran && !report.mutated && passed === task.gates.length;
 
   const findings = [...backlog.findings, ...(result.findings ?? []).map((text) => clip(text))].slice(-MAX_FINDINGS);
   const handoffs = result.handoff ? { ...backlog.handoffs, [id]: clip(result.handoff) } : backlog.handoffs;
   const next: Backlog = withTask({ ...backlog, findings, handoffs }, id, (current) => ({
     ...current,
-    status: done ? "done" : current.status,
     remaining: clip(result.remaining.join("\n"), 1024),
     progress: {
       ...current.progress,
@@ -324,13 +326,13 @@ export const recordAttempt = (
   if (result.status === "complete" && !report.ran) failures.push("gates did not run");
   return {
     backlog: next,
-    done,
-    stalled: !done && nonImproving >= STALL_AFTER,
+    ready,
+    stalled: !ready && nonImproving >= STALL_AFTER,
     diagnosis: clip(failures.join("\n\n"), 4096),
   };
 };
 
-export type CycleEnd = "stall" | "gaps" | "blocked" | "failed";
+export type CycleEnd = "stall" | "gaps" | "blocked" | "failed" | "rejected";
 
 /** Record how a cycle that did not finish its task ended. */
 export const endCycle = (backlog: Backlog, id: string, cycle: number, end: CycleEnd, reason: string): Backlog =>
@@ -343,8 +345,24 @@ export const endCycle = (backlog: Backlog, id: string, cycle: number, end: Cycle
       : withHistory(task, { cycle, event: end, reason }),
   );
 
-export const markCommitted = (backlog: Backlog, id: string, cycle: number, sha: string): Backlog =>
-  withTask(backlog, id, (task) => withHistory({ ...task, commit: sha }, { cycle, event: "done", reason: sha }));
+/** The task is done: its work is committed as `sha`, after the review rounds in `reviews`. */
+export const markCommitted = (
+  backlog: Backlog,
+  id: string,
+  cycle: number,
+  sha: string,
+  reviews: Task["reviews"] = [],
+): Backlog =>
+  withTask(backlog, id, (task) =>
+    withHistory(
+      { ...task, status: "done", commit: sha, ...(reviews.length > 0 ? { reviews } : {}) },
+      { cycle, event: "done", reason: sha },
+    ),
+  );
+
+/** Record a review outcome that does not end the cycle (revise before a repair, contested). */
+export const noteReview = (backlog: Backlog, id: string, cycle: number, event: string, reason: string): Backlog =>
+  withTask(backlog, id, (task) => withHistory(task, { cycle, event, reason }));
 
 export const addHuman = (backlog: Backlog, note: string): Backlog => ({
   ...backlog,
