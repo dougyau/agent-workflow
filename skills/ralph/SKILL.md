@@ -1,0 +1,114 @@
+---
+name: ralph
+description: Start the ralph loop, a durable T3 Code workflow that implements a spec one task at a time (dispatcher, worker, gates, council review, commit) on its own branch and worktree. Use when the user says 'ralph', or asks to execute, implement or run a spec through the loop. Also use to check on, answer or resume a ralph run.
+---
+
+# Ralph
+
+The ralph loop runs as the T3 Code workflow `ralph`, not in this thread. The
+workflow's code orchestrates: each cycle a read-only dispatcher picks one task
+from the spec's backlog, a worker implements it, the workflow runs the task's
+gates, a council of two providers reviews the change, and the workflow commits
+it. You start the run, report it, and help the user with it. Do not implement
+the spec yourself.
+
+## Before starting
+
+1. The spec is a Markdown file in the repository. Its file name, without `.md`,
+   is the spec id: letters, digits, `-` and `_`. If there is no spec yet, help
+   the user write one first: objective, scope, exclusions, expected behavior,
+   acceptance criteria, and how to verify. The dispatcher builds the backlog from
+   it, so vague requirements become vague tasks.
+2. The repository must be a T3 project. Run `t3 project add <repo>`. An
+   "already exists" error means it is registered, which is fine.
+3. Commit the spec if the user agrees. The run's branch starts from `base`
+   (default: the repository's HEAD), and the dispatcher reads the spec from the
+   path given, so an uncommitted spec still works but is easy to lose.
+
+## Start
+
+```sh
+t3 workflow start ralph --key <key> --input '<json>'
+```
+
+- `--key` names the run. Starting again with the same key returns the same run,
+  even after it ended. Use `<spec-id>-<n>` and a new `n` for a new run of the same
+  spec. If the start command itself has to be repeated, reuse the key.
+- Input (JSON):
+
+  | Field | Required | Meaning |
+  | --- | --- | --- |
+  | `repo` | yes | Absolute path of the repository (the T3 project). |
+  | `spec` | yes | The spec file, absolute or relative to `repo`. |
+  | `base` | no | Where the branch starts. Default `HEAD`. |
+  | `maxCycles` | no | Tasks attempted in this run, plus one final cycle. Default 3. |
+  | `maxAttempts` | no | Worker attempts per task per cycle. Default 3. |
+  | `review` | no | Review each task with the council before committing. Default `true`. |
+  | `maxRepairs` | no | Repairs after the council asks for one, before the task is rejected. Default 1. |
+  | `dispatcher`, `worker` | no | Models for this run only, as `{ "instanceId", "model", "options": [{ "id", "value" }] }`. |
+
+  Size `maxCycles` to the work: one cycle per task the spec needs, plus one in
+  which the dispatcher confirms nothing is left. A run that runs out of cycles
+  ends `partial`; a new run with a new key continues from the same backlog.
+- Models normally come from the workflow's `models.json`, next to the installed
+  file (`readlink -f ~/.t3/workflows/ralph.ts`). Change models there, not per
+  run, unless the user asks for this run only.
+
+The work happens on branch `ralph/<spec-id>` in
+`<repo>/../worktrees/<repo-name>/ralph-<spec-id>`. The backlog is
+`.ralph/<spec-id>.backlog.json` in that worktree, kept out of git.
+
+## After starting
+
+Report the run id, the branch and the worktree, then end your turn. A run takes
+minutes to hours. Do not poll it in a loop and do not edit, commit or check out
+anything in its worktree while it runs.
+
+The user follows the run on the Workflows page (command palette: **Open
+workflows**), where each agent's thread can be opened. When the user asks, check
+it with:
+
+```sh
+t3 workflow show <run>          # status and steps
+t3 workflow show <run> --json   # also the result and each step's output
+t3 workflow questions           # questions waiting on a person
+```
+
+## Questions the run asks
+
+The run stops and asks a person, under **Needs you**, when:
+
+- a worker reports it is blocked, or a task stalls twice (`decide-<cycle>`):
+  `replan` (with a note for the dispatcher, required) or `stop`;
+- a review round could not finish (`review-decide-<cycle>-<round>`): `retry`,
+  `admit` (commit anyway, reason required), `discard` or `stop`.
+
+The user can answer on the Workflows page. If they answer in this thread
+instead, send their answer for them:
+
+```sh
+t3 workflow signal '{"choice":"replan","reason":"<their note>"}' --run <run> --wait <question name>
+```
+
+Never choose for the user.
+
+## Paused runs
+
+A run pauses when a step fails (`t3 workflow show <run>` names the step and the
+error). Fix the cause if it is outside the run (a missing tool, a broken
+`models.json`, an unregistered project), then `t3 workflow resume <run>`. Only
+the failed step runs again. Stop with `t3 workflow cancel <run> --reason '<why>'`.
+
+## When it ends
+
+Read the result with `t3 workflow show <run> --json` (`run.result`):
+
+- `outcome`: `complete` (the dispatcher found nothing left), or `partial`
+  (cycles ran out). A run that a person stopped has status `stopped` instead.
+- `done`, `pending`, `obsolete`: task ids. Each done task is one commit on the
+  branch.
+- `reviews`: the council table of each reviewed task.
+
+Summarize what was done and what is left. If the user wants a pull request from
+the branch, put the council tables in its description under `## Council
+review`, one table per task.
