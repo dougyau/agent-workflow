@@ -4,6 +4,48 @@ Pitako's workflows and skills, moved to plain T3 Code with Claude and Codex (no 
 
 The repo has two parts. What decides where something goes is who drives it.
 
+## Install
+
+These steps are written for an agent to follow; a person can run them too.
+Everything is installed as symlinks into this checkout, so pulling updates it.
+
+1. **Check the requirements.** `t3 --version` must work (T3 Code 0.1.14 or
+   later). `t3 workflow list` must not say "Workflows are off"; if it does, ask
+   the user to turn on **Settings → Labs → Workflows** in T3 Code. Do not edit
+   T3's settings yourself. T3 needs the `claudeAgent` and `codex` providers
+   enabled, because the default models use both (see [Models](#models)).
+2. **Install from a stable checkout.** Use the clone the user keeps, on the
+   branch they want, not a temporary worktree: the links point at this folder.
+3. **Run the installer** from the repository root:
+
+   ```sh
+   scripts/install.sh
+   ```
+
+   It links every `workflow/*.ts` into `~/.t3/workflows/` (or
+   `$T3CODE_WORKFLOWS`) and the ready skills, `ralph` and `council`, into
+   `~/.claude/skills/` and `~/.codex/skills/`. It never replaces a real file or
+   folder: it reports it as `skip` and exits 1. If the user has their own
+   `ralph` or `council` skill, ask before moving it aside.
+
+   Options: `--all-skills` (every skill, including the ones still to adapt,
+   see [Pending](#pending)), `--skills a,b`, `--workflow-dir DIR`,
+   `--skill-dir DIR` (repeat for several), `--uninstall` (removes only links
+   into this repository).
+4. **Verify.**
+   - `ls -l ~/.t3/workflows/` shows `ralph.ts` and `review.ts` pointing here.
+   - T3 loads them without restarting. If it rejects a file, the Workflows page
+     (command palette: **Open workflows**) shows the error under Definitions.
+   - `ls -l ~/.claude/skills/ ~/.codex/skills/` shows `ralph` and `council`.
+     New agent sessions pick them up; running ones may not.
+   - Optional: `node --test workflow/test/` (Node 22.18 or later) runs the
+     workflow tests.
+5. **Tell the user** what was linked and anything reported as `skip` or
+   `warn`.
+
+To use it: say "ralph" in a thread to run a spec through the loop, or
+"council" for a review. The rest of this file explains both parts.
+
 ## `workflow/`: code drives
 
 Workflows that T3's engine runs (`effect/workflow`): the ralph loop, review,
@@ -12,11 +54,8 @@ folder named by `T3CODE_WORKFLOWS`. Subfolders are not loaded as workflows, but
 workflows can import from them, so shared helpers live in `workflow/lib/` and
 tests in `workflow/test/`.
 
-Install one workflow with a symlink (imports resolve to this repo):
-
-```sh
-ln -s "$PWD/workflow/ralph.ts" ~/.t3/workflows/ralph.ts
-```
+[Install](#install) links each workflow file; its imports resolve to this
+repository.
 
 T3 reloads a workflow file when it or a helper it imports changes. If a change
 to `workflow/lib/` does not seem to apply, restart the T3 server.
@@ -123,12 +162,7 @@ Tests: `node --test workflow/test/`.
 
 Skills an agent reads inside a thread. The layout is flat, one level deep
 (`skills/<name>/SKILL.md`), because that is how Claude Code and Codex find
-skills. Install them with symlinks:
-
-```sh
-scripts/install-skills.sh                    # ~/.claude/skills and ~/.codex/skills
-scripts/install-skills.sh ~/some/other/dir   # other targets
-```
+skills. [Install](#install) links them.
 
 Two skills drive the workflows from a thread:
 
