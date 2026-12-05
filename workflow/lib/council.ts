@@ -1,0 +1,180 @@
+// One council round as workflow primitives: members in parallel, then a synthesis.
+// Call it from a workflow body with a unique `prefix` per round; it names its steps after it.
+import * as Core from "./council-core.ts";
+import { runCommand } from "./exec.ts";
+import { fingerprint } from "./git.ts";
+import { io } from "./io.ts";
+
+const { agent, step } = T3;
+
+const Finding = Schema.Struct({
+  severity: Schema.Literals(["blocker", "major", "minor", "nit"]),
+  file: Schema.optional(Schema.String),
+  line: Schema.optional(Schema.Number),
+  claim: Schema.String,
+  evidence: Schema.String,
+  fix: Schema.optional(Schema.String),
+});
+
+export const MemberReport = Schema.Struct({
+  score: Schema.NullOr(Schema.Number),
+  summary: Schema.String,
+  findings: Schema.Array(Finding),
+});
+
+export const Synthesis = Schema.Struct({
+  dispositions: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      decision: Schema.Literals(["include", "discard", "uncertain"]),
+      classification: Schema.Literals(["scoped-defect", "related-improvement", "out-of-scope", "uncertain"]),
+      requirement: Schema.NullOr(Schema.String),
+      reason: Schema.String,
+    }),
+  ),
+  summary: Schema.String,
+});
+
+export const Target = Schema.Struct({
+  kind: Schema.Literals(["diff", "plan", "solution", "codebase"]),
+  /** What is reviewed, in words: "branch ralph/x working tree", "specs/x.md". */
+  reference: Schema.String,
+  /** diff: the ref the checkout is compared with (uncommitted changes included). Default HEAD. */
+  base: Schema.optional(Schema.String),
+  /** Other kinds: the text to review, or the paths to read. */
+  material: Schema.optional(Schema.String),
+});
+
+const Prepared = Schema.Struct({ material: Schema.String, before: Schema.String });
+const Checked = Schema.Struct({ mutated: Schema.Boolean });
+
+const MAX_DIFF = 60_000;
+
+const git = async (cwd: string, args: string[]) => {
+  const result = await runCommand("git", args, { cwd, timeoutMs: 60_000, maxOutput: MAX_DIFF * 2 });
+  if (result.code !== 0) throw new Error(`git ${args.join(" ")} exited ${result.code}: ${result.stderr}`);
+  return result.stdout;
+};
+
+/** The diff of the checkout against `base`, untracked files listed, or a stat when it is too big. */
+const diffMaterial = async (checkout: string, base: string) => {
+  const diff = await git(checkout, ["diff", "--no-color", base]);
+  const untracked = (await git(checkout, ["ls-files", "--others", "--exclude-standard"])).trim();
+  const extra = untracked ? `\n\nUntracked files (read them in the checkout):\n${untracked}` : "";
+  if (diff.length <= MAX_DIFF) return `\`\`\`diff\n${diff}\n\`\`\`${extra}`;
+  const stat = await git(checkout, ["diff", "--stat", base]);
+  return `The diff is too large to include. Read it with \`git diff ${base}\` in the checkout.\n\n\`\`\`\n${stat}\n\`\`\`${extra}`;
+};
+
+export interface RoundInput {
+  /** Registered T3 project (id or folder) the agents run in. */
+  readonly project: string;
+  /** The folder reviewed: the project root, or one of its worktrees. */
+  readonly checkout: string;
+  readonly target: Core.Target;
+  readonly brief: string;
+  readonly members: ReadonlyArray<Core.ModelChoice>;
+  readonly synthesizer?: Core.ModelChoice;
+  readonly threshold: number;
+  /** For a round after fixes: what earlier rounds admitted, discarded and what changed since. */
+  readonly prior?: string;
+}
+
+export interface RoundResult {
+  readonly verdict: Core.Verdict;
+  readonly reason: string;
+  readonly scores: ReadonlyArray<Core.MemberScore>;
+  readonly findings: ReadonlyArray<Core.NumberedFinding>;
+  readonly dispositions: ReadonlyArray<Core.Disposition>;
+  readonly summary: string;
+  /** Thread ids per member (and synthesis), to open them from the run. */
+  readonly threads: Readonly<Record<string, string>>;
+}
+
+export const round = (prefix: string, input: RoundInput) =>
+  Effect.gen(function* () {
+    const workspace =
+      input.checkout === input.project ? {} : { workspace: { type: "existing_worktree" as const, worktreePath: input.checkout } };
+    const target = input.target;
+
+    const prepared = yield* step(
+      `${prefix}-prepare`,
+      { returns: Prepared },
+      io(async () => ({
+        material:
+          target.kind === "diff" ? await diffMaterial(input.checkout, target.base ?? "HEAD") : (target.material ?? ""),
+        before: await fingerprint(input.checkout),
+      })),
+    );
+
+    const labels = input.members.map(Core.labelOf);
+    const answers = yield* Effect.all(
+      input.members.map((member, index) =>
+        agent.try(`${prefix}-member-${index + 1}`, {
+          project: input.project,
+          ...workspace,
+          model: member,
+          interactionMode: "plan",
+          title: `council ${prefix}: ${labels[index]}`,
+          brief: Core.memberBrief({
+            members: input.members.length,
+            target,
+            material: prepared.material,
+            brief: input.brief,
+            prior: input.prior,
+          }),
+          returns: MemberReport,
+          timeout: "1 hour",
+        }),
+      ),
+      { concurrency: input.members.length },
+    );
+
+    const reports = answers.map((answer, index) => ({
+      member: labels[index],
+      report: answer.outcome === "done" ? (answer.value as Core.MemberReport) : null,
+    }));
+    const scores: Core.MemberScore[] = answers.map((answer, index) =>
+      answer.outcome === "done"
+        ? { member: labels[index], score: (answer.value as Core.MemberReport).score }
+        : { member: labels[index], score: null, failed: answer.reason },
+    );
+    const threads: Record<string, string> = {};
+    answers.forEach((answer, index) => {
+      if (answer.thread) threads[labels[index]] = answer.thread.threadId;
+    });
+    const findings = Core.numberFindings(reports);
+
+    let dispositions: ReadonlyArray<Core.Disposition> | null = [];
+    let summary = reports.map(({ member, report }) => `${member}: ${report?.summary ?? "did not answer"}`).join("\n");
+    if (findings.length > 0) {
+      const synthesis = yield* agent.try(`${prefix}-synthesis`, {
+        project: input.project,
+        ...workspace,
+        model: input.synthesizer ?? input.members[0],
+        interactionMode: "plan",
+        title: `council ${prefix}: synthesis`,
+        brief: Core.synthesisBrief({ target, material: prepared.material, brief: input.brief, reports, findings }),
+        returns: Synthesis,
+        timeout: "1 hour",
+      });
+      if (synthesis.outcome === "done") {
+        const value = synthesis.value as { dispositions: Core.Disposition[]; summary: string };
+        dispositions = value.dispositions;
+        summary = value.summary;
+        threads.synthesis = synthesis.thread.threadId;
+      } else {
+        dispositions = null;
+      }
+    }
+
+    const checked = yield* step(
+      `${prefix}-check`,
+      { returns: Checked },
+      io(async () => ({ mutated: (await fingerprint(input.checkout)) !== prepared.before })),
+    );
+
+    const decision = Core.decide({ scores, findings, dispositions, threshold: input.threshold, mutated: checked.mutated });
+    const result: RoundResult = { ...decision, scores, findings, summary, threads };
+    return result;
+  });
