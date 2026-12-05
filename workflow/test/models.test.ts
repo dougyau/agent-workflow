@@ -13,6 +13,7 @@ test("payload beats models.json beats the defaults", () => {
   const file = { ralph: { worker: luna }, review: { threshold: 9 } };
   const ralph = ralphModels(file, {});
   assert.deepEqual(ralph.dispatcher, DEFAULTS.ralph.dispatcher);
+  assert.deepEqual(ralph.compliance, DEFAULTS.ralph.compliance);
   assert.deepEqual(ralph.worker, luna);
   assert.equal(ralph.review.threshold, 9);
   assert.deepEqual(ralphModels(file, { worker: haiku }).worker, haiku);
@@ -32,6 +33,7 @@ test("a missing file means defaults; invalid JSON fails loudly", async () => {
 
 test("the repository's models.json names every role", async () => {
   const file = await readModelsFile(MODELS_FILE);
-  assert.ok(file.ralph?.dispatcher && file.ralph.worker);
+  assert.ok(file.ralph?.dispatcher && file.ralph.worker && file.ralph.compliance);
+  assert.equal(file.review?.threshold, 10);
   assert.ok((file.review?.members?.length ?? 0) >= 2);
 });

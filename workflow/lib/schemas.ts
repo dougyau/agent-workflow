@@ -18,11 +18,13 @@ export const Payload = Schema.Struct({
   spec: Schema.String,
   /** Where the run's branch starts. Default HEAD of `repo`. */
   base: Schema.optional(Schema.String),
+  /** Cycles in this run: one per task, plus one per final phase. Default 30. */
   maxCycles: Schema.optional(Schema.Number),
   /** Worker attempts per cycle on the selected task. */
   maxAttempts: Schema.optional(Schema.Number),
   dispatcher: Schema.optional(Model),
   worker: Schema.optional(Model),
+  compliance: Schema.optional(Model),
   /** Review each task with the council before committing it. Default true. */
   review: Schema.optional(Schema.Boolean),
   /** Repairs a task gets after the council asks for one, before it is rejected. Default 1. */
@@ -72,6 +74,7 @@ export const Change = Schema.Union([
 export const Selection = Schema.Struct({
   select: Schema.NullOr(Schema.String),
   changes: Schema.Array(Change),
+  acceptance: Schema.NullOr(Schema.Array(Gate)),
   reason: Schema.String,
 });
 
@@ -90,6 +93,8 @@ export const Setup = Schema.Struct({
   specDigest: Schema.String,
   worktree: Schema.String,
   branch: Schema.String,
+  /** The commit the branch started from, for the final review of the whole branch. */
+  baseSha: Schema.String,
   backlog: Schema.Json,
 });
 
@@ -101,7 +106,26 @@ export const ReviewSettings = Schema.Struct({
 });
 
 /** What the `models` step of ralph resolves, including the council it reviews each task with. */
-export const RalphModels = Schema.Struct({ dispatcher: Model, worker: Model, review: ReviewSettings });
+export const RalphModels = Schema.Struct({
+  dispatcher: Model,
+  worker: Model,
+  compliance: Model,
+  review: ReviewSettings,
+});
+
+/** What the compliance agent returns: every obligation of the spec, and whether it is met. */
+export const Compliance = Schema.Struct({
+  obligations: Schema.Array(
+    Schema.Struct({
+      requirement: Schema.String,
+      source: Schema.String,
+      status: Schema.Literals(["fulfilled", "gap", "not-applicable"]),
+      evidence: Schema.String,
+    }),
+  ),
+  verdict: Schema.Literals(["fulfilled", "gaps", "blocked"]),
+  summary: Schema.String,
+});
 
 // Backlog, gate reports and selections are validated by lib/backlog.ts; the journal keeps them as JSON.
 export const Json = Schema.Json;

@@ -8,6 +8,7 @@ import { io } from "./io.ts";
 const { agent, step } = T3;
 
 const Finding = Schema.Struct({
+  dimension: Schema.Literals(["completeness", "correctness", "scope"]),
   severity: Schema.Literals(["blocker", "major", "minor", "nit"]),
   file: Schema.optional(Schema.String),
   line: Schema.optional(Schema.Number),
@@ -16,8 +17,14 @@ const Finding = Schema.Struct({
   fix: Schema.optional(Schema.String),
 });
 
+export const Scores = Schema.Struct({
+  completeness: Schema.Number,
+  correctness: Schema.Number,
+  scope: Schema.Number,
+});
+
 export const MemberReport = Schema.Struct({
-  score: Schema.NullOr(Schema.Number),
+  scores: Schema.NullOr(Scores),
   summary: Schema.String,
   findings: Schema.Array(Finding),
 });
@@ -32,6 +39,7 @@ export const Synthesis = Schema.Struct({
       reason: Schema.String,
     }),
   ),
+  conflict: Schema.NullOr(Schema.String),
   summary: Schema.String,
 });
 
@@ -136,8 +144,8 @@ export const round = (prefix: string, input: RoundInput) =>
     }));
     const scores: Core.MemberScore[] = answers.map((answer, index) =>
       answer.outcome === "done"
-        ? { member: labels[index], score: (answer.value as Core.MemberReport).score }
-        : { member: labels[index], score: null, failed: answer.reason },
+        ? { member: labels[index], scores: (answer.value as Core.MemberReport).scores }
+        : { member: labels[index], scores: null, failed: answer.reason },
     );
     const threads: Record<string, string> = {};
     answers.forEach((answer, index) => {
@@ -146,6 +154,7 @@ export const round = (prefix: string, input: RoundInput) =>
     const findings = Core.numberFindings(reports);
 
     let dispositions: ReadonlyArray<Core.Disposition> | null = [];
+    let conflict: string | null = null;
     let summary = reports.map(({ member, report }) => `${member}: ${report?.summary ?? "did not answer"}`).join("\n");
     if (findings.length > 0) {
       const synthesis = yield* agent.try(`${prefix}-synthesis`, {
@@ -159,8 +168,9 @@ export const round = (prefix: string, input: RoundInput) =>
         timeout: "1 hour",
       });
       if (synthesis.outcome === "done") {
-        const value = synthesis.value as { dispositions: Core.Disposition[]; summary: string };
+        const value = synthesis.value as { dispositions: Core.Disposition[]; conflict: string | null; summary: string };
         dispositions = value.dispositions;
+        conflict = value.conflict;
         summary = value.summary;
         threads.synthesis = synthesis.thread.threadId;
       } else {
@@ -174,7 +184,14 @@ export const round = (prefix: string, input: RoundInput) =>
       io(async () => ({ mutated: (await fingerprint(input.checkout)) !== prepared.before })),
     );
 
-    const decision = Core.decide({ scores, findings, dispositions, threshold: input.threshold, mutated: checked.mutated });
+    const decision = Core.decide({
+      scores,
+      findings,
+      dispositions,
+      conflict,
+      threshold: input.threshold,
+      mutated: checked.mutated,
+    });
     const result: RoundResult = { ...decision, scores, findings, summary, threads };
     return result;
   });

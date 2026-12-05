@@ -72,9 +72,10 @@ Each agent role takes its model from, in order: the run's input, then
 | --- | --- | --- |
 | `ralph` | `dispatcher` (plan mode) | Claude Opus 5.5, high |
 | `ralph` | `worker` (full access) | GPT-6.2 Sol, high |
+| `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.5, high |
 | `review` (and ralph's reviews) | `members` (two providers or more) | Claude Opus 5.5 and GPT-6.2 Sol, high |
 | `review` | `synthesizer` | `null`: the first member |
-| `review` | `threshold` | 8 |
+| `review` | `threshold` (every question) | 10 |
 
 Each run reads `models.json` once, in its `models` step, so edits apply to the
 next run without a restart and a resumed run keeps the models it started with.
@@ -83,23 +84,31 @@ plan mode, such as Pi.
 
 ### `ralph`: the ralph loop
 
-Port of Pitako's `/execute` core, without the final phase yet. Each cycle:
+Port of Pitako's `/execute`: a dispatcher keeps the backlog, workers take one
+task at a time, a council reviews each task, and a final phase checks the whole
+branch against the spec. Each cycle:
 
 1. A dispatcher (plan mode, read-only) reads the spec and the backlog, edits the
-   backlog (`add`, `split`, `obsolete`, `update`) and selects one task.
+   backlog (`add`, `split`, `obsolete`, `update`), sets the project's
+   acceptance commands, and selects one task.
 2. A worker implements it in the run's worktree, for up to `maxAttempts`
    attempts in the same thread.
 3. The workflow runs the task's metric and gates itself, and checks that the
    gates did not change any file.
 4. When the gates pass, the council (the same round as the `review` workflow)
-   reviews the uncommitted change, with the task as its scope:
+   reviews the uncommitted change for completeness against the task's expected
+   result, correctness, and scope: work the task did not ask for, or that the
+   spec excludes, is a finding to remove.
    - `admit`: the workflow commits the task.
-   - `contested` (nothing to fix, but a low score): it commits too, and records
-     the dissent in the task's history.
+   - `contested` (nothing to fix, but a score below 10 without a finding that
+     held up): it commits too, and records the dissent in the task's history.
    - `revise`: the worker fixes the admitted findings in its thread, then the
      gates and a new round with the earlier rounds as context run again. After
-     `maxRepairs` repairs (1) the task is rejected and goes back to the
-     dispatcher.
+     `maxRepairs` repairs (1) the task goes back to the dispatcher, pending,
+     with the findings.
+   - `conflict` (the task cannot be done as defined, for example its goal
+     needs something the spec excludes): no repair; the task goes back to the
+     dispatcher with the reason.
    - `incomplete` (a reviewer failed or changed the checkout): asks a person
      whether to retry the round, commit anyway, discard the attempt or stop.
 5. A task that does not end committed has its uncommitted work discarded.
@@ -107,9 +116,23 @@ Port of Pitako's `/execute` core, without the final phase yet. Each cycle:
    same task, or a blocked worker, asks a person (in **Needs you**) whether to
    give the dispatcher a note or stop.
 
-The run ends when the dispatcher selects nothing (`complete`), after
-`maxCycles` (`partial`), or when a person stops it. Its result includes the
-council table of each reviewed task, for the PR description.
+When nothing is pending, the dispatcher selects nothing and the cycle is the
+final phase, on the committed branch:
+
+1. The backlog's acceptance commands (the whole suite, type check, lint).
+2. A council review of the whole branch against the spec.
+3. A compliance agent derives every obligation of the spec and gives each one
+   evidence, or marks it as a gap.
+
+If all three pass, the run ends `complete`. Failed acceptance commands, the
+review's admitted findings and compliance gaps go back to the dispatcher, which
+must add tasks for them before anything else. If the review or compliance
+cannot finish, a person chooses: run the final phase again, finish anyway, or
+stop.
+
+The run also ends after `maxCycles` (`partial`), or when a person stops it.
+Its result includes the council table of each reviewed task and the final
+phase's review and compliance, for the PR description.
 
 ```sh
 t3 workflow start ralph --key <spec-id> \
@@ -122,8 +145,9 @@ t3 workflow start ralph --key <spec-id> \
   `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`, from `base` (default HEAD).
 - The backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of
   git. It survives between runs and can be edited by hand between them.
-- Optional: `maxCycles` (3), `maxAttempts` (3), `review` (true), `maxRepairs`
-  (1), and `dispatcher` / `worker` as
+- Optional: `maxCycles` (30, and the final phase uses a cycle), `maxAttempts`
+  (3), `review` (true; false skips the council, not acceptance or compliance),
+  `maxRepairs` (1), and `dispatcher` / `worker` / `compliance` as
   `{ "instanceId": "...", "model": "...", "options": [{ "id": "reasoningEffort", "value": "high" }] }`.
   See [Models](#models).
 
@@ -132,14 +156,18 @@ t3 workflow start ralph --key <spec-id> \
 The council skill (below) as a workflow, for automated use: members from at
 least two providers (see [Models](#models))
 review the same target in parallel, in plan mode, without seeing each other.
-Each returns a score out of 10 and findings. If there are findings, a
-synthesizer checks each one against the code and gives it a disposition
-(`include` / `discard` / `uncertain`); evidence decides, not agreement. One run
-is one round:
+Each scores three questions out of 10 (completeness, correctness, scope against
+the brief) and returns findings; a score below 10 needs a finding. If there are
+findings, a synthesizer checks each one against the code and gives it a
+disposition (`include` / `discard` / `uncertain`); evidence decides, not
+agreement. One run is one round:
 
-- `admit`: nothing to fix and every score at least `threshold` (8).
-- `revise`: at least one in-scope defect to fix.
+- `admit`: nothing to fix and every score at least `threshold` (10).
+- `revise`: at least one in-scope defect, missed requirement or out-of-scope
+  change to fix.
 - `contested`: nothing to fix, but a member scored below the threshold.
+- `conflict`: the brief cannot be met as written; a fix of the target cannot
+  satisfy it.
 - `incomplete`: a member or the synthesis failed, or a reviewer changed the checkout.
 
 The result includes the council table for a PR description. After fixing,

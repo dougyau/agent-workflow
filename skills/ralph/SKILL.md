@@ -8,9 +8,12 @@ description: Start the ralph loop, a durable T3 Code workflow that implements a 
 The ralph loop runs as the T3 Code workflow `ralph`, not in this thread. The
 workflow's code orchestrates: each cycle a read-only dispatcher picks one task
 from the spec's backlog, a worker implements it, the workflow runs the task's
-gates, a council of two providers reviews the change, and the workflow commits
-it. You start the run, report it, and help the user with it. Do not implement
-the spec yourself.
+gates, a council of two providers reviews the change for completeness,
+correctness and scope, and the workflow commits it. When nothing is pending, a
+final phase runs the project's acceptance commands, reviews the whole branch and
+checks every obligation of the spec; what it finds missing becomes new tasks.
+You start the run, report it, and help the user with it. Do not implement the
+spec yourself.
 
 ## Before starting
 
@@ -18,7 +21,9 @@ the spec yourself.
    is the spec id: letters, digits, `-` and `_`. If there is no spec yet, help
    the user write one first: objective, scope, exclusions, expected behavior,
    acceptance criteria, and how to verify. The dispatcher builds the backlog from
-   it, so vague requirements become vague tasks.
+   it, the reviews judge scope by its scope and exclusions, and the final phase
+   checks every obligation in it, so vague requirements become vague tasks and
+   vague checks.
 2. The repository must be a T3 project. Run `t3 project add <repo>`. An
    "already exists" error means it is registered, which is fine.
 3. Commit the spec if the user agrees. The run's branch starts from `base`
@@ -41,15 +46,16 @@ t3 workflow start ralph --key <key> --input '<json>'
   | `repo` | yes | Absolute path of the repository (the T3 project). |
   | `spec` | yes | The spec file, absolute or relative to `repo`. |
   | `base` | no | Where the branch starts. Default `HEAD`. |
-  | `maxCycles` | no | Tasks attempted in this run, plus one final cycle. Default 3. |
+  | `maxCycles` | no | Cycles in this run: one per task, plus one per final phase. Default 30. |
   | `maxAttempts` | no | Worker attempts per task per cycle. Default 3. |
-  | `review` | no | Review each task with the council before committing. Default `true`. |
+  | `review` | no | Council reviews of each task and of the final branch. Default `true`. Acceptance and compliance run either way. |
   | `maxRepairs` | no | Repairs after the council asks for one, before the task is rejected. Default 1. |
-  | `dispatcher`, `worker` | no | Models for this run only, as `{ "instanceId", "model", "options": [{ "id", "value" }] }`. |
+  | `dispatcher`, `worker`, `compliance` | no | Models for this run only, as `{ "instanceId", "model", "options": [{ "id", "value" }] }`. |
 
-  Size `maxCycles` to the work: one cycle per task the spec needs, plus one in
-  which the dispatcher confirms nothing is left. A run that runs out of cycles
-  ends `partial`; a new run with a new key continues from the same backlog.
+  The default fits most specs: one cycle per task, plus one for each final
+  phase, with slack for tasks the final phase adds. Lower it only to cap a run.
+  A run that runs out of cycles ends `partial`; a new run with a new key
+  continues from the same backlog.
 - Models normally come from the workflow's `models.json`, next to the installed
   file (`readlink -f ~/.t3/workflows/ralph.ts`). Change models there, not per
   run, unless the user asks for this run only.
@@ -81,7 +87,10 @@ The run stops and asks a person, under **Needs you**, when:
 - a worker reports it is blocked, or a task stalls twice (`decide-<cycle>`):
   `replan` (with a note for the dispatcher, required) or `stop`;
 - a review round could not finish (`review-decide-<cycle>-<round>`): `retry`,
-  `admit` (commit anyway, reason required), `discard` or `stop`.
+  `admit` (commit anyway, reason required), `discard` or `stop`;
+- the final phase's review or compliance check could not finish
+  (`final-decide-<cycle>`): `retry` (run the final phase again), `accept`
+  (finish as complete, reason required) or `stop`.
 
 The user can answer on the Workflows page. If they answer in this thread
 instead, send their answer for them:
@@ -103,12 +112,17 @@ the failed step runs again. Stop with `t3 workflow cancel <run> --reason '<why>'
 
 Read the result with `t3 workflow show <run> --json` (`run.result`):
 
-- `outcome`: `complete` (the dispatcher found nothing left), or `partial`
-  (cycles ran out). A run that a person stopped has status `stopped` instead.
+- `outcome`: `complete` (the final phase passed: acceptance, review and
+  compliance), or `partial` (cycles ran out). A run that a person stopped has
+  status `stopped` instead.
 - `done`, `pending`, `obsolete`: task ids. Each done task is one commit on the
   branch.
-- `reviews`: the council table of each reviewed task.
+- `reviews`: the council table of each reviewed task (scores for completeness,
+  correctness and scope).
+- `final`: the final phase's review (verdict and table) and compliance report
+  (each obligation with its evidence).
 
 Summarize what was done and what is left. If the user wants a pull request from
 the branch, put the council tables in its description under `## Council
-review`, one table per task.
+review`, one table per task plus the final review, and the compliance
+obligations under `## Compliance`.

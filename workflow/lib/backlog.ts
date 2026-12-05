@@ -1,7 +1,7 @@
 // The ralph loop's backlog: pure functions over plain JSON, plus load/save.
-// Ported from Pitako's /execute (skills/execute/loop.ts) without the review and
-// final phases. The workflow body calls the pure parts between steps, so they
-// must stay deterministic: no clock, no randomness, no I/O.
+// Ported from Pitako's /execute (skills/execute/loop.ts). The workflow body calls
+// the pure parts between steps, so they must stay deterministic: no clock, no
+// randomness, no I/O.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -60,7 +60,12 @@ export interface Task extends NewTask {
   }>;
   readonly commit?: string;
   /** Council scores per review round, for the PR description. */
-  readonly reviews?: ReadonlyArray<ReadonlyArray<{ readonly member: string; readonly score: number | null }>>;
+  readonly reviews?: ReadonlyArray<ReadonlyArray<ReviewScore>>;
+}
+
+export interface ReviewScore {
+  readonly member: string;
+  readonly scores: { readonly completeness: number; readonly correctness: number; readonly scope: number } | null;
 }
 
 export interface Backlog {
@@ -74,6 +79,13 @@ export interface Backlog {
   readonly handoffs: Readonly<Record<string, string>>;
   /** Answers people gave to the loop's questions (Pitako's HUMAN). */
   readonly human: ReadonlyArray<string>;
+  /**
+   * The project's complete verification (whole test suite, type check, lint), set by the
+   * dispatcher. The final phase runs it on the finished branch.
+   */
+  readonly acceptance?: ReadonlyArray<Gate>;
+  /** What the last final phase found missing. The next selection must add tasks for it. */
+  readonly finalGaps?: ReadonlyArray<string>;
 }
 
 export type Change =
@@ -90,6 +102,8 @@ export type Change =
 export interface Selection {
   readonly select: string | null;
   readonly changes: ReadonlyArray<Change>;
+  /** Replaces the backlog's acceptance commands; null keeps them. */
+  readonly acceptance: ReadonlyArray<Gate> | null;
   readonly reason: string;
 }
 
@@ -171,13 +185,19 @@ const fresh = (task: NewTask, origin: Task["origin"], parent: string | null): Ta
   history: [],
 });
 
+const gatesProblem = (owner: string, gates: ReadonlyArray<Gate>): string | undefined => {
+  if (gates.length === 0) return `${owner} needs at least one gate`;
+  if (new Set(gates.map((gate) => gate.id)).size !== gates.length) return `${owner} repeats a gate id`;
+  if (gates.some((gate) => !gate.command.trim())) return `${owner} has a gate without a command`;
+  return undefined;
+};
+
 const checkNew = (backlog: Backlog, task: NewTask, taken: Set<string>): string | undefined => {
   if (!ID.test(task.id)) return `task id "${task.id}" must match ${ID}`;
   if (taken.has(task.id)) return `task id "${task.id}" already exists (ids are never reused)`;
   if (!task.title || task.title.length > 80) return `task "${task.id}" needs a title of at most 80 characters`;
-  if (task.gates.length === 0) return `task "${task.id}" needs at least one gate`;
-  const gateIds = new Set(task.gates.map((gate) => gate.id));
-  if (gateIds.size !== task.gates.length) return `task "${task.id}" repeats a gate id`;
+  const gates = gatesProblem(`task "${task.id}"`, task.gates);
+  if (gates) return gates;
   if (task.dependsOn.includes(task.id)) return `task "${task.id}" depends on itself`;
   return undefined;
 };
@@ -198,7 +218,16 @@ export const applySelection = (
   if (backlog.specDigest !== specDigest && backlog.tasks.length > 0 && selection.changes.length === 0) {
     return fail("the spec changed since the backlog was written; return at least one change");
   }
-  let next: Backlog = { ...backlog, specDigest };
+  const gaps = backlog.finalGaps ?? [];
+  if (gaps.length > 0 && !selection.changes.some((change) => change.kind === "add")) {
+    return fail("the final phase found gaps; add at least one task that closes them");
+  }
+  let next: Backlog = { ...backlog, specDigest, ...(gaps.length > 0 ? { finalGaps: [] } : {}) };
+  if (selection.acceptance !== null) {
+    const problem = gatesProblem("acceptance", selection.acceptance);
+    if (problem) return fail(problem);
+    next = { ...next, acceptance: selection.acceptance };
+  }
   const taken = new Set(backlog.tasks.map((task) => task.id));
   for (const change of selection.changes) {
     if (!change.reason?.trim()) return fail(`a ${change.kind} change needs a reason`);
@@ -231,7 +260,8 @@ export const applySelection = (
       next = { ...next, tasks: [...next.tasks, ...children] };
     } else {
       const patched: Task = { ...target, ...change.patch };
-      if (patched.gates.length === 0) return fail(`update: "${change.id}" needs at least one gate`);
+      const gates = gatesProblem(`update: "${change.id}"`, patched.gates);
+      if (gates) return fail(gates);
       if (patched.title.length > 80) return fail(`update: "${change.id}" title is over 80 characters`);
       const redefined = definitionOf(patched) !== definitionOf(target);
       next = withTask(next, change.id, () =>
@@ -253,6 +283,9 @@ export const applySelection = (
   if (selection.select === null) {
     if (open.length > 0) {
       return fail(`select is null but ${open.map((task) => task.id).join(", ")} are still pending`);
+    }
+    if ((next.acceptance ?? []).length === 0) {
+      return fail("select is null but the backlog has no acceptance commands for the final phase; set acceptance");
     }
     return { ok: true, backlog: next, select: null };
   }
@@ -332,7 +365,12 @@ export const recordAttempt = (
   };
 };
 
-export type CycleEnd = "stall" | "gaps" | "blocked" | "failed" | "rejected";
+/**
+ * stall: no progress for STALL_AFTER attempts. gaps: the worker could not go on. blocked: it needs a
+ * person. failed: an agent or the review failed. rejected: the review still found defects after the
+ * repairs. conflict: the review found the task cannot be done as defined.
+ */
+export type CycleEnd = "stall" | "gaps" | "blocked" | "failed" | "rejected" | "conflict";
 
 /** Record how a cycle that did not finish its task ended. */
 export const endCycle = (backlog: Backlog, id: string, cycle: number, end: CycleEnd, reason: string): Backlog =>
@@ -363,6 +401,18 @@ export const markCommitted = (
 /** Record a review outcome that does not end the cycle (revise before a repair, contested). */
 export const noteReview = (backlog: Backlog, id: string, cycle: number, event: string, reason: string): Backlog =>
   withTask(backlog, id, (task) => withHistory(task, { cycle, event, reason }));
+
+/** A fact the dispatcher and later workers must see, such as what a review found. */
+export const addFinding = (backlog: Backlog, text: string): Backlog => ({
+  ...backlog,
+  findings: [...backlog.findings, clip(text)].slice(-MAX_FINDINGS),
+});
+
+/** What a final phase found missing; the next selection must add tasks for it. */
+export const recordFinalGaps = (backlog: Backlog, gaps: ReadonlyArray<string>): Backlog => ({
+  ...backlog,
+  finalGaps: gaps.map((gap) => clip(gap)),
+});
 
 export const addHuman = (backlog: Backlog, note: string): Backlog => ({
   ...backlog,

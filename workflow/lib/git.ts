@@ -97,3 +97,6 @@ export const resetToHead = async (cwd: string) => {
   await git(cwd, "clean", "-fd", "--quiet");
   return headSha(cwd);
 };
+
+/** Where `branch` left `base`: the commit a review of the whole branch compares with. */
+export const mergeBase = (cwd: string, base: string, branch = "HEAD") => git(cwd, "merge-base", base, branch);
