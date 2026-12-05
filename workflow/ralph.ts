@@ -15,6 +15,23 @@ const { workflow, step, agent, ask, stop, title, tags } = T3;
 
 const SPEC_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
+// The journal stores strict JSON: drop keys whose value is undefined (an optional field the
+// agent left out) before a step returns its value.
+const plain = <A>(value: A): A => JSON.parse(JSON.stringify(value));
+
+// Explicit defaults: a project or server default may be a provider without plan mode (Pi), or one
+// that waits on approvals, and an agent step has nobody to approve it.
+const DEFAULT_DISPATCHER = {
+  instanceId: "claudeAgent",
+  model: "claude-opus-5-5",
+  options: [{ id: "effort", value: "high" }],
+};
+const DEFAULT_WORKER = {
+  instanceId: "codex",
+  model: "gpt-6.2-sol",
+  options: [{ id: "reasoningEffort", value: "high" }],
+};
+
 // ---- workflow ------------------------------------------------------------------------------
 
 export default workflow(
@@ -72,7 +89,7 @@ export default workflow(
           project: setup.repo,
           workspace,
           interactionMode: "plan",
-          ...(payload.dispatcher ? { model: payload.dispatcher } : {}),
+          model: payload.dispatcher ?? DEFAULT_DISPATCHER,
           title: `ralph ${setup.specId}: dispatcher ${cycle}`,
           brief: Brief.dispatcher(context, backlog, rejection),
           returns: Selection,
@@ -93,7 +110,7 @@ export default workflow(
             }
             const result = B.applySelection(backlog, dispatcher.value as B.Selection, setup.specDigest, cycle);
             if (result.ok) await B.save(setup.worktree, result.backlog);
-            return result;
+            return plain(result);
           }),
         );
         const result = applied as unknown as ReturnType<typeof B.applySelection>;
@@ -123,7 +140,8 @@ export default workflow(
             : {
                 project: setup.repo,
                 workspace,
-                ...(payload.worker ? { model: payload.worker } : {}),
+                runtimeMode: "full-access",
+                model: payload.worker ?? DEFAULT_WORKER,
                 title: `ralph ${setup.specId}: ${id}`,
                 brief: Brief.worker(context, backlog, B.find(backlog, id)!),
                 returns: WorkerResult,
@@ -146,7 +164,7 @@ export default workflow(
         const report = yield* step(
           `gates-${cycle}-${attempt}`,
           { returns: Json },
-          io(() => runGates(setup.worktree, B.find(backlog, id)!, previous!.status === "complete")),
+          io(async () => plain(await runGates(setup.worktree, B.find(backlog, id)!, previous!.status === "complete"))),
         );
         const settled = B.recordAttempt(backlog, id, previous, report as unknown as B.GateReport);
         const task = B.find(backlog, id)!;
@@ -160,7 +178,7 @@ export default workflow(
               next = B.markCommitted(next, id, cycle, sha);
             }
             await B.save(setup.worktree, next);
-            return next;
+            return plain(next);
           }),
         )) as unknown as B.Backlog;
 
@@ -190,7 +208,7 @@ export default workflow(
           await resetToHead(setup.worktree);
           const next = B.endCycle(backlog, id, cycle, cycleEnd, endReason);
           await B.save(setup.worktree, next);
-          return next;
+          return plain(next);
         }),
       )) as unknown as B.Backlog;
 
@@ -222,7 +240,7 @@ export default workflow(
           io(async () => {
             const next = B.addHuman(backlog, note);
             await B.save(setup.worktree, next);
-            return next;
+            return plain(next);
           }),
         )) as unknown as B.Backlog;
       }
