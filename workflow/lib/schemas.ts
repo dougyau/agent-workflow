@@ -1,0 +1,94 @@
+// Schemas of the ralph workflow: its payload, what its agents return, and its journal.
+// `Schema` is a global the T3 server sets before it loads workflow files and their helpers.
+
+export const Model = Schema.Struct({
+  instanceId: Schema.String,
+  model: Schema.String,
+  options: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ id: Schema.String, value: Schema.Union([Schema.String, Schema.Number, Schema.Boolean]) }),
+    ),
+  ),
+});
+
+export const Payload = Schema.Struct({
+  /** Absolute path of the repository, registered as a T3 project. */
+  repo: Schema.String,
+  /** The spec: a Markdown file, absolute or relative to `repo`. Its name (without .md) is the spec id. */
+  spec: Schema.String,
+  /** Where the run's branch starts. Default HEAD of `repo`. */
+  base: Schema.optional(Schema.String),
+  maxCycles: Schema.optional(Schema.Number),
+  /** Worker attempts per cycle on the selected task. */
+  maxAttempts: Schema.optional(Schema.Number),
+  dispatcher: Schema.optional(Model),
+  worker: Schema.optional(Model),
+});
+
+export const Gate = Schema.Struct({
+  id: Schema.String,
+  command: Schema.String,
+  cwd: Schema.optional(Schema.String),
+  timeoutMs: Schema.optional(Schema.Number),
+});
+
+export const Metric = Schema.Struct({ command: Schema.String, unit: Schema.String, target: Schema.Number });
+
+export const NewTask = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  goal: Schema.String,
+  expectedResult: Schema.String,
+  specRefs: Schema.Array(Schema.String),
+  dependsOn: Schema.Array(Schema.String),
+  gates: Schema.Array(Gate),
+  metric: Schema.NullOr(Metric),
+});
+
+export const Change = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("add"), task: NewTask, reason: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("split"), id: Schema.String, tasks: Schema.Array(NewTask), reason: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("obsolete"), id: Schema.String, reason: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("update"),
+    id: Schema.String,
+    patch: Schema.Struct({
+      title: Schema.optional(Schema.String),
+      goal: Schema.optional(Schema.String),
+      expectedResult: Schema.optional(Schema.String),
+      specRefs: Schema.optional(Schema.Array(Schema.String)),
+      dependsOn: Schema.optional(Schema.Array(Schema.String)),
+      gates: Schema.optional(Schema.Array(Gate)),
+      metric: Schema.optional(Schema.NullOr(Metric)),
+    }),
+    reason: Schema.String,
+  }),
+]);
+
+export const Selection = Schema.Struct({
+  select: Schema.NullOr(Schema.String),
+  changes: Schema.Array(Change),
+  reason: Schema.String,
+});
+
+export const WorkerResult = Schema.Struct({
+  work: Schema.String,
+  status: Schema.Literals(["complete", "continue", "gaps", "blocked"]),
+  remaining: Schema.Array(Schema.String),
+  findings: Schema.optional(Schema.Array(Schema.String)),
+  handoff: Schema.optional(Schema.String),
+});
+
+export const Setup = Schema.Struct({
+  repo: Schema.String,
+  specId: Schema.String,
+  specText: Schema.String,
+  specDigest: Schema.String,
+  worktree: Schema.String,
+  branch: Schema.String,
+  backlog: Schema.Json,
+});
+
+// Backlog, gate reports and selections are validated by lib/backlog.ts; the journal keeps them as JSON.
+export const Json = Schema.Json;
+

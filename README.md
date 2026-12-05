@@ -8,9 +8,82 @@ The repo has two parts. What decides where something goes is who drives it.
 
 Workflows that T3's engine runs (`effect/workflow`): the ralph loop, review,
 architecture, pre-PR. T3 loads `.ts` files from `~/.t3/workflows/`, or from the
-folder named by `T3CODE_WORKFLOWS`. Point that variable at `workflow/`.
-Subfolders are not loaded as workflows, but workflows can import from them, so
-shared helpers (gates, git, skill loading) live in `workflow/lib/`.
+folder named by `T3CODE_WORKFLOWS`. Subfolders are not loaded as workflows, but
+workflows can import from them, so shared helpers live in `workflow/lib/` and
+tests in `workflow/test/`.
+
+Install one workflow with a symlink (imports resolve to this repo):
+
+```sh
+ln -s "$PWD/workflow/ralph.ts" ~/.t3/workflows/ralph.ts
+```
+
+T3 reloads a workflow file when it changes, but not the helpers it imports:
+restart the T3 server after editing `workflow/lib/`.
+
+### `ralph`: the ralph loop
+
+Port of Pitako's `/execute` core, without per-task review or the final phase
+yet. Each cycle:
+
+1. A dispatcher (plan mode, read-only) reads the spec and the backlog, edits the
+   backlog (`add`, `split`, `obsolete`, `update`) and selects one task.
+2. A worker implements it in the run's worktree, for up to `maxAttempts`
+   attempts in the same thread.
+3. The workflow runs the task's metric and gates itself, and checks that the
+   gates did not change any file.
+4. If the gates pass, the workflow commits the task. Otherwise the task's
+   uncommitted work is discarded. Three attempts without improvement count as a
+   stall; a second stall on the same task, or a blocked worker, asks a person
+   (in **Needs you**) whether to give the dispatcher a note or stop.
+
+The run ends when the dispatcher selects nothing (`complete`), after
+`maxCycles` (`partial`), or when a person stops it.
+
+```sh
+t3 workflow start ralph --key <spec-id> \
+  --input '{"repo":"/abs/path/repo","spec":"specs/<spec-id>.md"}'
+```
+
+- `repo` must be a registered T3 project. `spec` is any Markdown file; its
+  name is the spec id.
+- Work happens on branch `ralph/<spec-id>` in
+  `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`, from `base` (default HEAD).
+- The backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of
+  git. It survives between runs and can be edited by hand between them.
+- Optional: `maxCycles` (3), `maxAttempts` (3), and `dispatcher` / `worker` as
+  `{ "instanceId": "...", "model": "...", "options": [{ "id": "reasoningEffort", "value": "high" }] }`.
+
+### `review`: council review
+
+The council skill (below) as a workflow, for automated use: members from at
+least two providers (default Claude Opus 5.5 and GPT-6.2 Sol, high effort)
+review the same target in parallel, in plan mode, without seeing each other.
+Each returns a score out of 10 and findings. If there are findings, a
+synthesizer checks each one against the code and gives it a disposition
+(`include` / `discard` / `uncertain`); evidence decides, not agreement. One run
+is one round:
+
+- `admit`: nothing to fix and every score at least `threshold` (8).
+- `revise`: at least one in-scope defect to fix.
+- `contested`: nothing to fix, but a member scored below the threshold.
+- `incomplete`: a member or the synthesis failed, or a reviewer changed the checkout.
+
+The result includes the council table for a PR description. After fixing,
+start a new run with `prior` describing what was admitted, discarded and
+changed.
+
+```sh
+t3 workflow start review --key <name> --input '{"project":"/abs/path/repo",
+  "target":{"kind":"diff","reference":"what this is","base":"main"},
+  "brief":"requirements, non-goals and verification done"}'
+```
+
+`target.kind` is `diff` (the checkout against `base`, uncommitted changes
+included), or `plan`, `solution` or `codebase` with the text or paths in
+`target.material`. `checkout` reviews a worktree instead of the project root.
+
+Tests: `node --test workflow/test/`.
 
 ## `skills/`: the conversation drives
 
@@ -23,8 +96,10 @@ scripts/install-skills.sh                    # ~/.claude/skills and ~/.codex/ski
 scripts/install-skills.sh ~/some/other/dir   # other targets
 ```
 
-Workflows that need a skill's text in a brief (for example a reviewer that
-applies `verify-behavior`) read it from `skills/` instead of copying it.
+`council` is the interactive review: say "council" in a thread and that
+thread orchestrates two delegates from different providers, checks their
+findings and fixes in rounds. The `review` workflow does the same with code
+in charge of the rounds.
 
 ### Pending
 
