@@ -22,12 +22,17 @@ const SOL: ModelChoice = {
  * server default may be a provider without plan mode (Pi), or one that waits on approvals.
  */
 export const DEFAULTS = {
-  ralph: { dispatcher: OPUS, worker: SOL },
-  review: { members: [OPUS, SOL] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 8 },
+  ralph: { dispatcher: OPUS, worker: SOL, compliance: OPUS },
+  review: { members: [OPUS, SOL] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
 } as const;
 
 export interface ModelsFile {
-  readonly ralph?: { readonly dispatcher?: ModelChoice; readonly worker?: ModelChoice };
+  readonly ralph?: {
+    readonly dispatcher?: ModelChoice;
+    readonly worker?: ModelChoice;
+    /** Checks the finished branch against every obligation of the spec. */
+    readonly compliance?: ModelChoice;
+  };
   readonly review?: {
     readonly members?: ReadonlyArray<ModelChoice>;
     readonly synthesizer?: ModelChoice | null;
@@ -50,10 +55,11 @@ export const readModelsFile = async (path = MODELS_FILE): Promise<ModelsFile> =>
 /** ralph's agents, and the council (from models.json's `review`) it reviews each task with. */
 export const ralphModels = (
   file: ModelsFile,
-  payload: { readonly dispatcher?: ModelChoice; readonly worker?: ModelChoice },
+  payload: { readonly dispatcher?: ModelChoice; readonly worker?: ModelChoice; readonly compliance?: ModelChoice },
 ) => ({
   dispatcher: payload.dispatcher ?? file.ralph?.dispatcher ?? DEFAULTS.ralph.dispatcher,
   worker: payload.worker ?? file.ralph?.worker ?? DEFAULTS.ralph.worker,
+  compliance: payload.compliance ?? file.ralph?.compliance ?? DEFAULTS.ralph.compliance,
   review: reviewSettings(file, {}),
 });
 

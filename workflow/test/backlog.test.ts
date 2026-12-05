@@ -17,14 +17,19 @@ const task = (id: string, extra: Partial<B.NewTask> = {}): B.NewTask => ({
 
 const add = (t: B.NewTask): B.Change => ({ kind: "add", task: t, reason: "spec" });
 
-const applied = (backlog: B.Backlog, selection: B.Selection, cycle = 1) => {
-  const result = B.applySelection(backlog, selection, backlog.specDigest, cycle);
+// A selection that keeps the acceptance commands unless it names them.
+type Input = Omit<B.Selection, "acceptance"> & { readonly acceptance?: B.Selection["acceptance"] };
+const full = (selection: Input): B.Selection => ({ acceptance: null, ...selection });
+const suite: B.Gate[] = [{ id: "all", command: "npm test" }];
+
+const applied = (backlog: B.Backlog, selection: Input, cycle = 1) => {
+  const result = B.applySelection(backlog, full(selection), backlog.specDigest, cycle);
   assert.ok(result.ok, result.ok ? "" : result.reason);
   return result;
 };
 
-const rejected = (backlog: B.Backlog, selection: B.Selection) => {
-  const result = B.applySelection(backlog, selection, backlog.specDigest, 1);
+const rejected = (backlog: B.Backlog, selection: Input) => {
+  const result = B.applySelection(backlog, full(selection), backlog.specDigest, 1);
   assert.equal(result.ok, false);
   return result.ok ? "" : result.reason;
 };
@@ -76,11 +81,38 @@ test("a passing complete attempt is ready; committing marks it done", () => {
   assert.equal(B.find(ready.backlog, "a")?.status, "pending");
   assert.deepEqual(ready.backlog.findings, ["use X"]);
   assert.equal(ready.backlog.handoffs.a, "in src/a");
-  const done = B.markCommitted(ready.backlog, "a", 1, "abc123", [[{ member: "opus", score: 9 }]]);
+  const scores = { completeness: 10, correctness: 10, scope: 9 };
+  const done = B.markCommitted(ready.backlog, "a", 1, "abc123", [[{ member: "opus", scores }]]);
   assert.equal(B.find(done, "a")?.status, "done");
   assert.equal(B.find(done, "a")?.commit, "abc123");
-  assert.equal(B.find(done, "a")?.reviews?.[0]?.[0]?.score, 9);
-  assert.equal(applied(done, { select: null, changes: [], reason: "all done" }).select, null);
+  assert.equal(B.find(done, "a")?.reviews?.[0]?.[0]?.scores?.scope, 9);
+  assert.match(rejected(done, { select: null, changes: [], reason: "all done" }), /no acceptance commands/);
+  const finished = applied(done, { select: null, changes: [], acceptance: suite, reason: "all done" });
+  assert.equal(finished.select, null);
+  assert.deepEqual(finished.backlog.acceptance, suite);
+  assert.equal(applied(finished.backlog, { select: null, changes: [], reason: "still done" }).select, null);
+});
+
+test("acceptance commands must be valid gates", () => {
+  const start = B.empty("spec", "d1");
+  const select = { select: null, changes: [], reason: "x" };
+  assert.match(rejected(start, { ...select, acceptance: [] }), /acceptance needs at least one gate/);
+  assert.match(rejected(start, { ...select, acceptance: [...suite, ...suite] }), /repeats a gate id/);
+  assert.match(rejected(start, { ...select, acceptance: [{ id: "x", command: " " }] }), /without a command/);
+});
+
+test("final-phase gaps must become tasks before anything else", () => {
+  const start = applied(B.empty("spec", "d1"), { select: null, changes: [], acceptance: suite, reason: "x" }).backlog;
+  const gapped = B.recordFinalGaps(start, ["Compliance: median of an empty list (spec 2.1). Not handled."]);
+  assert.match(rejected(gapped, { select: null, changes: [], reason: "fine as is" }), /final phase found gaps/);
+  const fixed = applied(gapped, { select: "empty", changes: [add(task("empty"))], reason: "close the gap" });
+  assert.equal(fixed.select, "empty");
+  assert.deepEqual(fixed.backlog.finalGaps, []);
+});
+
+test("a finding reaches the dispatcher and later workers", () => {
+  const backlog = B.addFinding(B.empty("spec", "d1"), "a: the review still found problems");
+  assert.deepEqual(backlog.findings, ["a: the review still found problems"]);
 });
 
 test("gates that write files never count as done", () => {
@@ -123,6 +155,6 @@ test("split replaces a pending task with children", () => {
 
 test("a changed spec requires at least one change", () => {
   const start = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], reason: "x" }).backlog;
-  const result = B.applySelection(start, { select: "a", changes: [], reason: "x" }, "d2", 2);
+  const result = B.applySelection(start, full({ select: "a", changes: [], reason: "x" }), "d2", 2);
   assert.equal(result.ok, false);
 });

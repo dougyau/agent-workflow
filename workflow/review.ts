@@ -22,7 +22,7 @@ const Payload = Schema.Struct({
   brief: Schema.String,
   members: Schema.optional(Schema.Array(Model)),
   synthesizer: Schema.optional(Model),
-  /** Minimum score for "admit". Default from models.json, else 8. */
+  /** Minimum score on each question for "admit". Default from models.json, else 10. */
   threshold: Schema.optional(Schema.Number),
   /** For a round after fixes: earlier findings and dispositions, and what changed since. */
   prior: Schema.optional(Schema.String),

@@ -1,6 +1,10 @@
-// Ralph loop: dispatcher → worker → gates → commit, one task per cycle, up to maxCycles.
-// Each task that passes its gates is reviewed by the council (lib/council.ts) before its commit.
-// Port of Pitako's /execute core without the final phase.
+// Ralph loop, ported from Pitako's /execute. Each cycle:
+//   dispatcher (read-only) builds and keeps the backlog and selects ONE task
+//   → worker implements it → the workflow runs the task's gates
+//   → the council reviews it for completeness, correctness and scope → the workflow commits it.
+// When nothing is pending, the cycle is the final phase instead: the backlog's acceptance commands,
+// a council review of the whole branch and a compliance check of every obligation of the spec.
+// What the final phase finds missing goes back to the dispatcher as gaps to turn into tasks.
 //
 // Start: t3 workflow start ralph --key <spec-id> --input '{"repo":"/abs/repo","spec":"specs/x.md"}'
 import { readFile } from "node:fs/promises";
@@ -9,11 +13,11 @@ import * as B from "./lib/backlog.ts";
 import * as Brief from "./lib/briefs.ts";
 import * as Council from "./lib/council.ts";
 import * as Core from "./lib/council-core.ts";
-import { runGates } from "./lib/gates.ts";
-import { commitAll, ensureExcluded, ensureWorktree, resetToHead, status } from "./lib/git.ts";
+import { runAcceptance, runGates } from "./lib/gates.ts";
+import { commitAll, ensureExcluded, ensureWorktree, mergeBase, resetToHead, status } from "./lib/git.ts";
 import { io } from "./lib/io.ts";
 import { ralphModels, readModelsFile } from "./lib/models.ts";
-import { Json, Payload, RalphModels, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
+import { Compliance, Json, Payload, RalphModels, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
 
 const { workflow, step, agent, ask, stop, title, tags } = T3;
 
@@ -23,22 +27,39 @@ const SPEC_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 // agent left out) before a step returns its value.
 const plain = <A>(value: A): A => JSON.parse(JSON.stringify(value));
 
+type ComplianceReport = typeof Compliance.Type;
+
+/** The obligations a compliance report leaves open, or why the report cannot be trusted. */
+const complianceGaps = (report: ComplianceReport): { gaps: string[] } | { invalid: string } => {
+  if (report.verdict === "blocked") return { invalid: `compliance could not check: ${report.summary}` };
+  if (report.obligations.length === 0) return { invalid: "compliance returned no obligations" };
+  if (report.obligations.every((item) => item.status === "not-applicable")) {
+    return { invalid: "compliance found every obligation not applicable" };
+  }
+  // The obligations decide, not the verdict the agent wrote.
+  return {
+    gaps: report.obligations
+      .filter((item) => item.status === "gap")
+      .map((item) => `Compliance: ${item.requirement} (${item.source}). ${item.evidence}`),
+  };
+};
 
 // ---- workflow ------------------------------------------------------------------------------
 
 export default workflow(
   "ralph",
   {
-    version: 1,
+    version: 2,
     payload: Payload,
     asks: {
       blocked: "Worker blocked",
       "needs-decision": "Task keeps stalling",
       "review-incomplete": "Review could not finish",
+      "final-incomplete": "Final check could not finish",
     },
   },
   Effect.fn(function* (payload) {
-    const maxCycles = payload.maxCycles ?? 3;
+    const maxCycles = payload.maxCycles ?? 30;
     const maxAttempts = payload.maxAttempts ?? 3;
     const reviewOn = payload.review ?? true;
     const maxRepairs = payload.maxRepairs ?? 1;
@@ -61,7 +82,16 @@ export default workflow(
         await ensureExcluded(repo, ".ralph/");
         const specDigest = B.digest(specText);
         const backlog = await B.load(worktree.path, specId, specDigest);
-        return { repo, specId, specText, specDigest, worktree: worktree.path, branch: worktree.branch, backlog };
+        return {
+          repo,
+          specId,
+          specText,
+          specDigest,
+          worktree: worktree.path,
+          branch: worktree.branch,
+          baseSha: worktree.baseSha,
+          backlog,
+        };
       }),
     );
     const models = yield* step(
@@ -77,7 +107,18 @@ export default workflow(
     const context: Brief.Context = { specId: setup.specId, specText: setup.specText, branch: setup.branch };
     const workspace = { type: "existing_worktree" as const, worktreePath: setup.worktree };
     let backlog = setup.backlog as unknown as B.Backlog;
-    const finish = (outcome: string, cycles: number) => ({
+    const saved = (name: string, edit: (current: B.Backlog) => B.Backlog) =>
+      step(
+        name,
+        { returns: Json },
+        io(async () => {
+          const next = edit(backlog);
+          await B.save(setup.worktree, next);
+          return plain(next);
+        }),
+      ).pipe(Effect.map((value) => value as unknown as B.Backlog));
+
+    const finish = (outcome: string, cycles: number, final?: Record<string, unknown>) => ({
       outcome,
       cycles,
       branch: setup.branch,
@@ -89,6 +130,7 @@ export default workflow(
           .filter((task) => task.status === "done" && (task.reviews?.length ?? 0) > 0)
           .map((task) => [task.id, Core.councilTable(task.reviews!)]),
       ),
+      ...(final ? { final } : {}),
     });
 
     for (let cycle = 1; cycle <= maxCycles; cycle++) {
@@ -133,12 +175,112 @@ export default workflow(
         rejection = result.reason;
       }
       if (selected === undefined) continue; // two rejected selections use up the cycle
-      if (selected === null) return finish("complete", cycle);
+
+      // -- final phase: nothing is pending ---------------------------------------------------------
+      if (selected === null) {
+        const acceptance = yield* step(
+          `final-${cycle}-acceptance`,
+          { returns: Json },
+          io(async () =>
+            plain({
+              ...(await runAcceptance(setup.worktree, backlog.acceptance ?? [])),
+              base: await mergeBase(setup.worktree, setup.baseSha),
+            }),
+          ),
+        );
+        const accepted = acceptance as unknown as Awaited<ReturnType<typeof runAcceptance>> & { base: string };
+        if (!accepted.passed) {
+          const failures = accepted.gates
+            .filter((gate) => gate.status !== "pass")
+            .map((gate) => `Acceptance ${gate.id}: ${gate.status} (exit ${gate.exit})\n${gate.tail}`);
+          if (accepted.mutated) failures.unshift("Acceptance: the commands changed files; they must not write");
+          backlog = yield* saved(`final-${cycle}-gaps`, (current) => B.recordFinalGaps(current, failures));
+          continue;
+        }
+
+        const round = reviewOn
+          ? yield* Council.round(`final-${cycle}-review`, {
+              project: setup.repo,
+              checkout: setup.worktree,
+              target: { kind: "diff", reference: `branch ${setup.branch}`, base: accepted.base },
+              brief: Brief.finalReview(context, backlog),
+              members: models.review.members,
+              synthesizer: models.review.synthesizer ?? undefined,
+              threshold: models.review.threshold,
+            })
+          : undefined;
+        const compliance = yield* agent.try(`final-${cycle}-compliance`, {
+          project: setup.repo,
+          workspace,
+          interactionMode: "plan",
+          model: models.compliance,
+          title: `ralph ${setup.specId}: compliance ${cycle}`,
+          brief: Brief.compliance(context, backlog),
+          returns: Compliance,
+          timeout: "1 hour",
+        });
+        const dirty = yield* step(
+          `final-${cycle}-check`,
+          { returns: Schema.String },
+          io(async () => {
+            const changed = await status(setup.worktree);
+            if (changed !== "") await resetToHead(setup.worktree);
+            return changed;
+          }),
+        );
+
+        const checked =
+          compliance.outcome === "failed"
+            ? { invalid: `compliance failed: ${compliance.reason}` }
+            : dirty !== ""
+              ? { invalid: `the compliance check changed the checkout:\n${dirty}` }
+              : complianceGaps(compliance.value as ComplianceReport);
+        const problems = [
+          ...(round?.verdict === "incomplete" ? [`review: ${round.reason}`] : []),
+          ...("invalid" in checked ? [checked.invalid] : []),
+        ];
+        const final = {
+          cycle,
+          review: round ? { verdict: round.verdict, reason: round.reason, table: Core.councilTable([round.scores]) } : null,
+          compliance: compliance.outcome === "done" ? (compliance.value as ComplianceReport) : null,
+        };
+
+        if (problems.length > 0) {
+          const answer = yield* ask(`final-decide-${cycle}`, {
+            title: `ralph ${setup.specId}: the final check could not finish`,
+            kind: "final-incomplete",
+            data: { problems, final },
+            choices: [
+              { value: "retry", description: "Run the final phase again in the next cycle" },
+              { value: "accept", description: "Finish the run as complete anyway", requireReason: true },
+              { value: "stop", description: "End the run here" },
+            ],
+            timeout: "7 days",
+          });
+          const choice = Option.isNone(answer) ? "stop" : answer.value.choice;
+          if (choice === "stop") return yield* stop(`final check incomplete: ${problems.join("; ")}`.slice(0, 500));
+          if (choice === "accept") {
+            const reason = Option.isSome(answer) ? (answer.value.reason ?? "") : "";
+            return finish("complete", cycle, { ...final, acceptedBy: `a person: ${reason}`, problems });
+          }
+          continue;
+        }
+
+        const gaps = [
+          ...(round?.verdict === "revise" ? Core.includedFindings(round).map((text) => `Review ${text}`) : []),
+          ...(round?.verdict === "conflict" ? [`Review: ${round.reason}`] : []),
+          ...("gaps" in checked ? checked.gaps : []),
+        ];
+        if (gaps.length === 0) return finish("complete", cycle, final);
+        backlog = yield* saved(`final-${cycle}-gaps`, (current) => B.recordFinalGaps(current, gaps));
+        continue;
+      }
       const id = selected;
 
       // -- worker attempts on the selected task: gates, then the council, then the commit --------
       let end: B.CycleEnd | "done" = "gaps";
       let endReason = `no attempt finished the task in ${maxAttempts} attempts`;
+      let endFinding: string | undefined;
       let thread: Parameters<typeof agent>[1]["thread"];
       let previous: B.WorkerResult | undefined;
       let diagnosis = "";
@@ -189,14 +331,7 @@ export default workflow(
           io(async () => plain(await runGates(setup.worktree, B.find(backlog, id)!, previous!.status === "complete"))),
         );
         const settled = B.recordAttempt(backlog, id, previous, report as unknown as B.GateReport);
-        backlog = (yield* step(
-          `settle-${cycle}-${attempt}`,
-          { returns: Json },
-          io(async () => {
-            await B.save(setup.worktree, settled.backlog);
-            return plain(settled.backlog);
-          }),
-        )) as unknown as B.Backlog;
+        backlog = yield* saved(`settle-${cycle}-${attempt}`, () => settled.backlog);
 
         if (!settled.ready) {
           diagnosis = settled.diagnosis;
@@ -234,7 +369,7 @@ export default workflow(
             if (round.verdict === "contested") note = round.reason;
             break;
           }
-          if (round.verdict === "revise") break;
+          if (round.verdict === "revise" || round.verdict === "conflict") break;
           // incomplete: a member or the synthesis failed, or a reviewer changed the checkout.
           const answer = yield* ask(`review-decide-${cycle}-${index}`, {
             title: `ralph ${setup.specId}: review of ${id} could not finish`,
@@ -259,8 +394,8 @@ export default workflow(
         }
 
         if (admitted) {
-          const scores = rounds.map((round) => round.scores.map(({ member, score }) => ({ member, score })));
-          backlog = (yield* step(
+          const scores = rounds.map((round) => round.scores.map(({ member, scores }) => ({ member, scores })));
+          backlog = yield* step(
             `commit-${cycle}-${attempt}`,
             { returns: Json },
             io(async () => {
@@ -270,39 +405,51 @@ export default workflow(
               await B.save(setup.worktree, next);
               return plain(next);
             }),
-          )) as unknown as B.Backlog;
+          ).pipe(Effect.map((value) => value as unknown as B.Backlog));
           end = "done";
           break;
         }
 
         const last = rounds[rounds.length - 1];
+        if (last.verdict === "conflict") {
+          // No repair can satisfy it: the task's definition has to change.
+          end = "conflict";
+          endReason = last.reason;
+          endFinding = `${id}: the review found the task cannot be done as defined. ${last.reason}`;
+          break;
+        }
         if (last.verdict === "revise" && repairs < maxRepairs) {
           repairs++;
           repairFindings = Core.repairText(last);
           backlog = B.noteReview(backlog, id, cycle, "review-revise", last.reason);
           continue;
         }
-        end = last.verdict === "revise" ? "rejected" : "failed";
-        endReason =
-          last.verdict === "revise"
-            ? `the review still found defects after ${repairs} repair(s):\n${Core.repairText(last)}`
-            : `the review could not finish and the attempt was discarded: ${last.reason}`;
+        if (last.verdict === "revise") {
+          end = "rejected";
+          endReason = `the review still found problems after ${repairs} repair(s)`;
+          endFinding = `${id}: the review still found problems after ${repairs} repair(s):\n${Core.repairText(last)}`;
+        } else {
+          end = "failed";
+          endReason = `the review could not finish and the attempt was discarded: ${last.reason}`;
+        }
         break;
       }
       if (end === "done") continue;
 
       // -- the task did not finish: drop its uncommitted work and record why -----------------
       const cycleEnd = end;
-      backlog = (yield* step(
+      const finding = endFinding;
+      backlog = yield* step(
         `end-${cycle}`,
         { returns: Json },
         io(async () => {
           await resetToHead(setup.worktree);
-          const next = B.endCycle(backlog, id, cycle, cycleEnd, endReason);
+          let next = B.endCycle(backlog, id, cycle, cycleEnd, endReason);
+          if (finding) next = B.addFinding(next, finding);
           await B.save(setup.worktree, next);
           return plain(next);
         }),
-      )) as unknown as B.Backlog;
+      ).pipe(Effect.map((value) => value as unknown as B.Backlog));
 
       const stalls = B.find(backlog, id)!.progress.stalls;
       const question =
@@ -326,15 +473,7 @@ export default workflow(
           return yield* stop(`${id}: ${cycleEnd}. ${endReason}`.slice(0, 500));
         }
         const note = `${id}: ${answer.value.reason ?? ""}`;
-        backlog = (yield* step(
-          `human-${cycle}`,
-          { returns: Json },
-          io(async () => {
-            const next = B.addHuman(backlog, note);
-            await B.save(setup.worktree, next);
-            return plain(next);
-          }),
-        )) as unknown as B.Backlog;
+        backlog = yield* saved(`human-${cycle}`, (current) => B.addHuman(current, note));
       }
     }
     return finish("partial", maxCycles);
