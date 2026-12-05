@@ -53,6 +53,9 @@ t3 workflow start ralph --key <spec-id> \
   git. It survives between runs and can be edited by hand between them.
 - Optional: `maxCycles` (3), `maxAttempts` (3), and `dispatcher` / `worker` as
   `{ "instanceId": "...", "model": "...", "options": [{ "id": "reasoningEffort", "value": "high" }] }`.
+  Defaults: Claude Opus 5.5 (`claudeAgent`) for the dispatcher, in plan mode, and
+  GPT-6.2 Sol (`codex`) for the worker, in full access. They are explicit because
+  the server default may be a provider without plan mode, such as Pi.
 
 ### `review`: council review
 
