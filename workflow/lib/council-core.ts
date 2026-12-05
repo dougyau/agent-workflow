@@ -38,12 +38,6 @@ export interface ModelChoice {
   readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string | number | boolean }>;
 }
 
-/** Latest flagship of each enabled provider, at high effort. */
-export const DEFAULT_MEMBERS: ReadonlyArray<ModelChoice> = [
-  { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "high" }] },
-  { instanceId: "codex", model: "gpt-6.2-sol", options: [{ id: "reasoningEffort", value: "high" }] },
-];
-
 export const MIN_PROVIDERS = 2;
 
 /** Why these members cannot form a council, or undefined when they can. */

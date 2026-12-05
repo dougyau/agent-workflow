@@ -9,7 +9,8 @@ import * as Brief from "./lib/briefs.ts";
 import { runGates } from "./lib/gates.ts";
 import { commitAll, ensureExcluded, ensureWorktree, resetToHead, status } from "./lib/git.ts";
 import { io } from "./lib/io.ts";
-import { Json, Payload, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
+import { ralphModels, readModelsFile } from "./lib/models.ts";
+import { Json, Payload, RalphModels, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
 
 const { workflow, step, agent, ask, stop, title, tags } = T3;
 
@@ -19,18 +20,6 @@ const SPEC_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 // agent left out) before a step returns its value.
 const plain = <A>(value: A): A => JSON.parse(JSON.stringify(value));
 
-// Explicit defaults: a project or server default may be a provider without plan mode (Pi), or one
-// that waits on approvals, and an agent step has nobody to approve it.
-const DEFAULT_DISPATCHER = {
-  instanceId: "claudeAgent",
-  model: "claude-opus-5-5",
-  options: [{ id: "effort", value: "high" }],
-};
-const DEFAULT_WORKER = {
-  instanceId: "codex",
-  model: "gpt-6.2-sol",
-  options: [{ id: "reasoningEffort", value: "high" }],
-};
 
 // ---- workflow ------------------------------------------------------------------------------
 
@@ -66,6 +55,11 @@ export default workflow(
         return { repo, specId, specText, specDigest, worktree: worktree.path, branch: worktree.branch, backlog };
       }),
     );
+    const models = yield* step(
+      "models",
+      { returns: RalphModels },
+      io(async () => plain(ralphModels(await readModelsFile(), payload))),
+    );
     yield* title(`ralph ${setup.specId}`);
     yield* tags(["ralph"]);
 
@@ -89,7 +83,7 @@ export default workflow(
           project: setup.repo,
           workspace,
           interactionMode: "plan",
-          model: payload.dispatcher ?? DEFAULT_DISPATCHER,
+          model: models.dispatcher,
           title: `ralph ${setup.specId}: dispatcher ${cycle}`,
           brief: Brief.dispatcher(context, backlog, rejection),
           returns: Selection,
@@ -141,7 +135,7 @@ export default workflow(
                 project: setup.repo,
                 workspace,
                 runtimeMode: "full-access",
-                model: payload.worker ?? DEFAULT_WORKER,
+                model: models.worker,
                 title: `ralph ${setup.specId}: ${id}`,
                 brief: Brief.worker(context, backlog, B.find(backlog, id)!),
                 returns: WorkerResult,

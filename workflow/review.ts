@@ -6,9 +6,11 @@
 //   "target":{"kind":"diff","reference":"my change","base":"main"},"brief":"what it must do"}'
 import * as Core from "./lib/council-core.ts";
 import { round, Target } from "./lib/council.ts";
-import { Model } from "./lib/schemas.ts";
+import { io } from "./lib/io.ts";
+import { readModelsFile, reviewSettings } from "./lib/models.ts";
+import { Model, ReviewSettings } from "./lib/schemas.ts";
 
-const { workflow, stop, title, tags } = T3;
+const { workflow, step, stop, title, tags } = T3;
 
 const Payload = Schema.Struct({
   /** Registered T3 project (folder or id). */
@@ -20,7 +22,7 @@ const Payload = Schema.Struct({
   brief: Schema.String,
   members: Schema.optional(Schema.Array(Model)),
   synthesizer: Schema.optional(Model),
-  /** Minimum score for "admit". Default 8. */
+  /** Minimum score for "admit". Default from models.json, else 8. */
   threshold: Schema.optional(Schema.Number),
   /** For a round after fixes: earlier findings and dispositions, and what changed since. */
   prior: Schema.optional(Schema.String),
@@ -30,8 +32,12 @@ export default workflow(
   "review",
   { version: 1, payload: Payload },
   Effect.fn(function* (payload) {
-    const members = payload.members ?? Core.DEFAULT_MEMBERS;
-    const problem = Core.membersProblem(members);
+    const settings = yield* step(
+      "models",
+      { returns: ReviewSettings },
+      io(async () => JSON.parse(JSON.stringify(reviewSettings(await readModelsFile(), payload)))),
+    );
+    const problem = Core.membersProblem(settings.members);
     if (problem) return yield* stop(problem);
     yield* title(`council: ${payload.target.reference}`.slice(0, 200));
     yield* tags(["council"]);
@@ -41,9 +47,9 @@ export default workflow(
       checkout: payload.checkout ?? payload.project,
       target: payload.target,
       brief: payload.brief,
-      members,
-      synthesizer: payload.synthesizer,
-      threshold: payload.threshold ?? 8,
+      members: settings.members,
+      synthesizer: settings.synthesizer ?? undefined,
+      threshold: settings.threshold,
       prior: payload.prior,
     });
     return { ...result, table: Core.councilTable([result.scores]) };
