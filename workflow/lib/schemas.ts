@@ -29,6 +29,8 @@ export const Payload = Schema.Struct({
   review: Schema.optional(Schema.Boolean),
   /** Repairs a task gets after the council asks for one, before it is rejected. Default 1. */
   maxRepairs: Schema.optional(Schema.Number),
+  /** Notes for the dispatcher and workers, as if a person had answered them (host facts, rulings). */
+  notes: Schema.optional(Schema.Array(Schema.String)),
 });
 
 export const Gate = Schema.Struct({

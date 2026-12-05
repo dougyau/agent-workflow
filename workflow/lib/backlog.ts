@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, normalize } from "node:path";
 
 export interface Gate {
   readonly id: string;
@@ -189,6 +189,10 @@ const gatesProblem = (owner: string, gates: ReadonlyArray<Gate>): string | undef
   if (gates.length === 0) return `${owner} needs at least one gate`;
   if (new Set(gates.map((gate) => gate.id)).size !== gates.length) return `${owner} repeats a gate id`;
   if (gates.some((gate) => !gate.command.trim())) return `${owner} has a gate without a command`;
+  const outside = gates.find(
+    (gate) => gate.cwd !== undefined && (isAbsolute(gate.cwd) || normalize(gate.cwd).split(/[\\/]/)[0] === ".."),
+  );
+  if (outside) return `${owner}: gate ${outside.id} cwd must be a folder inside the checkout, relative to its root`;
   return undefined;
 };
 
@@ -418,6 +422,10 @@ export const addHuman = (backlog: Backlog, note: string): Backlog => ({
   ...backlog,
   human: [...backlog.human, clip(note)],
 });
+
+/** Notes given when a run starts; a note the backlog already has is not added again. */
+export const addNotes = (backlog: Backlog, notes: ReadonlyArray<string>): Backlog =>
+  notes.reduce((next, note) => (next.human.includes(clip(note)) ? next : addHuman(next, note)), backlog);
 
 export const summary = (backlog: Backlog) => ({
   done: backlog.tasks.filter((task) => task.status === "done").map((task) => task.id),

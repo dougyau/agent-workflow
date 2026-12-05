@@ -139,8 +139,10 @@ t3 workflow start ralph --key <spec-id> \
   --input '{"repo":"/abs/path/repo","spec":"specs/<spec-id>.md"}'
 ```
 
-- `repo` must be a registered T3 project. `spec` is any Markdown file; its
-  name is the spec id.
+- `repo` must be a registered T3 project. `spec` is any Markdown file, relative
+  to `repo` or absolute; its name is the spec id. `notes` (a list of strings)
+  are added once to the backlog's human notes: host facts or rulings the agents
+  must follow.
 - Work happens on branch `ralph/<spec-id>` in
   `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`, from `base` (default HEAD).
 - The backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of

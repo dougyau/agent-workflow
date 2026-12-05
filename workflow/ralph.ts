@@ -81,7 +81,9 @@ export default workflow(
         });
         await ensureExcluded(repo, ".ralph/");
         const specDigest = B.digest(specText);
-        const backlog = await B.load(worktree.path, specId, specDigest);
+        const loaded = await B.load(worktree.path, specId, specDigest);
+        const backlog = B.addNotes(loaded, payload.notes ?? []);
+        if (backlog !== loaded) await B.save(worktree.path, backlog);
         return {
           repo,
           specId,
