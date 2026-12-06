@@ -14,6 +14,12 @@ Everything is installed as symlinks into this checkout, so pulling updates it.
    the user to turn on **Settings → Labs → Workflows** in T3 Code. Do not edit
    T3's settings yourself. T3 needs the `claudeAgent` and `codex` providers
    enabled, because the default models use both (see [Models](#models)).
+   Recommended: the [Ponytail](https://github.com/DietrichGebert/ponytail)
+   plugin in both, installed as its README says. In Codex, also open `codex`,
+   trust its hooks under `/hooks`, and start a new thread; until then Codex
+   agents have its skills but not its session rules. The workflows' briefs ask
+   for `ponytail` (dispatcher, worker) and `ponytail-review` (reviewers) when
+   the agent has them.
 2. **Install from a stable checkout.** Use the clone the user keeps, on the
    branch they want, not a temporary worktree: the links point at this folder.
 3. **Run the installer** from the repository root:
@@ -24,7 +30,8 @@ Everything is installed as symlinks into this checkout, so pulling updates it.
 
    It links every `workflow/*.ts` into `~/.t3/workflows/` (or
    `$T3CODE_WORKFLOWS`) and the ready skills, `ralph`, `council`,
-   `architecture`, `plan` and `grilling`, into
+   `architecture`, `plan`, `grilling`, `verify-behavior` and
+   `scope-discipline`, into
    `~/.claude/skills/` and `~/.codex/skills/`. It never replaces a real file or
    folder: it reports it as `skip` and exits 1. If the user has their own
    skill with one of those names, ask before moving it aside.
@@ -38,7 +45,7 @@ Everything is installed as symlinks into this checkout, so pulling updates it.
      `architecture.ts` pointing here.
    - T3 loads them without restarting. If it rejects a file, the Workflows page
      (command palette: **Open workflows**) shows the error under Definitions.
-   - `ls -l ~/.claude/skills/ ~/.codex/skills/` shows the five skills.
+   - `ls -l ~/.claude/skills/ ~/.codex/skills/` shows the seven skills.
      New agent sessions pick them up; running ones may not.
    - Optional: `node --test workflow/test/` (Node 22.18 or later) runs the
      workflow tests.
@@ -276,10 +283,15 @@ Four skills drive the workflows from a thread:
   balance, and writes exactly one spec for `ralph`. Declined scope goes to the
   spec's Exclusions, never to a second spec.
 
+The agents the workflows start load these skills by name when they have them:
+`verify-behavior` (worker, reviewers, synthesis, compliance) and
+`scope-discipline` (dispatcher, worker, reviewers, synthesis), plus Ponytail's
+`ponytail` and `ponytail-review` from its plugin.
+
 ### Pending
 
 - Several skills still mention Pitako, CodeGraph or LSP (`how`, `blast-radius`,
-  `why`, `verify-behavior` and the `## Pitako` section in each `principle-*`).
+  `why` and the `## Pitako` section in each `principle-*`).
   They need to be adapted to the MCP tools available in Claude or Codex.
 
 Attribution for third-party skills: [THIRD_PARTY.md](THIRD_PARTY.md).

@@ -2,6 +2,7 @@
 // with plain `node --test`. Adapted from tstack's council skill (MIT, see THIRD_PARTY.md) for two
 // providers, with Pitako's three review questions (completeness, correctness, scope) and its
 // per-finding dispositions as the synthesis.
+import { skills } from "./skills.ts";
 
 /** The three questions every member answers, each scored out of 10. */
 export const DIMENSIONS = ["completeness", "correctness", "scope"] as const;
@@ -270,6 +271,11 @@ How to review:
   improvement the brief did not ask for, is at most a "nit" whose claim starts with "Out of scope:",
   and it does not lower a score.
 
+${skills([
+  ["ponytail-review", "the quality of the change: logic, safety, risky code without tests, lines not needed"],
+  ["verify-behavior", "mode review-diff: whether the evidence shows the behavior the brief requires"],
+  ["scope-discipline", "whether a demand traces to the brief before you raise it"],
+])}\
 Return { scores, summary, findings }:
 - scores: { completeness, correctness, scope }, each out of 10. 10 = nothing to fix on that
   question. Any score below 10 needs at least one finding of that dimension that explains it.
@@ -312,6 +318,10 @@ Return { dispositions, conflict, summary }:
   which ones collide. A defect the author can fix is never a conflict.
 - summary: the useful findings, the disagreements between members, and the next steps.
 
+${skills([
+  ["verify-behavior", "mode review-diff: whether a finding's evidence holds"],
+  ["scope-discipline", "whether a finding's demand traces to the brief"],
+])}\
 ${section("Findings", JSON.stringify(input.findings, null, 2))}\
 ${section(
   "Member summaries",
