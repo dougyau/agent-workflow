@@ -27,15 +27,57 @@ const compact = (tasks: ReadonlyArray<Task>) =>
         },
   );
 
-export const dispatcher = (context: Context, backlog: Backlog, rejection: string | undefined) => `\
+export interface AnswerFile {
+  /** Where the dispatcher writes its answer. */
+  readonly path: string;
+  /** The answer's JSON Schema. */
+  readonly schema: string;
+  /** An unapplied answer an earlier dispatcher left, if any. */
+  readonly draft: string | null;
+  /** Why the last answer was rejected, if it was. */
+  readonly rejection: string | undefined;
+}
+
+const EXAMPLE = {
+  select: "parse-dates",
+  changes: [
+    {
+      kind: "add",
+      task: {
+        id: "parse-dates",
+        title: "Parse ISO dates in the importer",
+        goal: "importer/parse.ts accepts ISO 8601 dates (spec R2).",
+        expectedResult: "Rows with ISO dates import; invalid dates are reported with the row number.",
+        specRefs: ["R2"],
+        dependsOn: [],
+        gates: [{ id: "tests", command: "npm test -- importer/parse", timeoutMs: 600000 }],
+        metric: null,
+      },
+      reason: "Spec R2; everything else reads dates.",
+    },
+  ],
+  acceptance: [{ id: "all", command: "npm test && npm run lint", timeoutMs: 3600000 }],
+  guide: "Tests live next to the code they cover. Never change the public CLI flags (spec Exclusions).",
+  reason: "Empty backlog: built from the spec; dates first because the other tasks depend on them.",
+};
+
+export const dispatcher = (context: Context, backlog: Backlog, answer: AnswerFile) => `\
 You are the dispatcher of a ralph loop for spec "${context.specId}". Each cycle you choose ONE task;
 a fresh worker implements it, the workflow runs its gates, a review council checks it for
 completeness, correctness and scope, and the workflow commits it.
 
-You are read-only. Read the spec, the backlog and the code in this checkout (branch ${context.branch})
-as much as you need, but do not edit files, run commands that write, commit, or delegate.
+You do not change the code. Read the spec, the backlog and the code in this checkout (branch
+${context.branch}) as much as you need. The only file you write is your answer:
 
-Return { select, changes, acceptance, reason }:
+    ${answer.path}
+
+Do not edit any other file, run commands that write, commit, or delegate: if anything else in the
+checkout changed, the workflow rejects the answer and reverts the checkout. Do not write a plan
+anywhere else. Write the answer in as many edits as you need. When the file holds the complete
+answer as valid JSON, return { summary }: one or two sentences on what you chose.
+
+The answer is one JSON object { select, changes, acceptance, guide, reason }, as the JSON Schema
+and the example at the end show:
 
 - changes: edits to the backlog, applied in order before select.
   - { kind: "add", task, reason }: a new task. Ids are never reused.
@@ -52,6 +94,11 @@ Return { select, changes, acceptance, reason }:
   lint, build; whatever the project and the spec require before the work counts as finished. Set it
   when the backlog has none or it needs to change; otherwise null keeps it. It is required before
   select can be null.
+- guide: instructions that hold for every task: rules of the spec a worker must follow everywhere,
+  where records go, a shared procedure, host facts. Every worker and every review gets the guide
+  with its task, so do not repeat it in the tasks: a task's goal says only what is particular to
+  it. Set it when the backlog has none or it needs to change; otherwise null keeps it. At most
+  16,000 characters.
 - reason: why this task now.
 
 Rules for tasks:
@@ -70,13 +117,25 @@ Rules for tasks:
 - Final-phase gaps: add tasks that close them before anything else; every gap must end up covered by
   a task, or explain in reason why it is not a real gap.
 
-${section("Previous output was rejected", rejection ? `Fix this and answer again:\n\n${rejection}` : "")}\
+${section("Previous answer was rejected", answer.rejection ? `Fix this and answer again:\n\n${answer.rejection}` : "")}\
+${section("Earlier draft", answer.draft ? `An earlier dispatcher left an answer that was never applied, possibly unfinished, at ${answer.draft}. Reuse what still holds; it is not your answer until you write it to ${answer.path}.` : "")}\
 ${section("Final-phase gaps", list(backlog.finalGaps ?? []))}\
+${section("Guide", backlog.guide ?? "None yet.")}\
 ${section("Acceptance", (backlog.acceptance ?? []).length > 0 ? fenced(backlog.acceptance) : "None yet.")}\
 ${section("Human notes", list(backlog.human))}\
 ${section("Findings", list(backlog.findings))}\
 ${section("Backlog", fenced(compact(backlog.tasks)))}\
-${section(`Spec ${context.specId}`, context.specText)}`;
+${section(`Spec ${context.specId}`, context.specText)}\
+${section("Answer schema", `\`\`\`json\n${answer.schema}\n\`\`\``)}\
+${section("Example answer", fenced(EXAMPLE))}`;
+
+/** The same dispatcher, after the workflow rejected its answer file. */
+export const dispatcherRetry = (path: string, rejection: string) => `\
+The workflow rejected your answer in ${path}:
+
+${rejection}
+
+Fix the file and return { summary } again. The same rules hold: write only that file.`;
 
 export const worker = (context: Context, backlog: Backlog, task: Task) => {
   const deps = task.dependsOn
@@ -102,6 +161,7 @@ Return { work, status, remaining, findings?, handoff? }:
 - findings: only facts that change how this or another task should be done.
 - handoff: the current state of the code for this task (files, seams, metric value), not a narrative.
 
+${section("Guide for every task", backlog.guide ?? "")}\
 ${section("Task", fenced(task))}\
 ${section("Done dependencies", list(deps))}\
 ${section("Handoff from earlier attempts", backlog.handoffs[task.id] ?? "")}\
@@ -134,6 +194,7 @@ The workflow already ran the task's gates on this change and all of them passed:
 ${task.gates.map((gate) => `- ${gate.id}: ${gate.command}`).join("\n")}
 
 ${section("Task", fenced({ id: task.id, title: task.title, goal: task.goal, expectedResult: task.expectedResult, specRefs: task.specRefs }))}\
+${section("Guide the dispatcher gave every task", backlog.guide ?? "")}\
 ${section("Other tasks", list(others))}\
 ${section(`Spec ${context.specId}`, context.specText)}`;
 };
@@ -165,6 +226,7 @@ The workflow already ran the project's acceptance commands on this branch and al
 ${(backlog.acceptance ?? []).map((gate) => `- ${gate.id}: ${gate.command}`).join("\n")}
 
 ${section("Done tasks", list(doneTasks(backlog)))}\
+${section("Guide the dispatcher gave every task", backlog.guide ?? "")}\
 ${section("Human notes", list(backlog.human))}\
 ${section(`Spec ${context.specId}`, context.specText)}`;
 

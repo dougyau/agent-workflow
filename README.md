@@ -70,7 +70,7 @@ Each agent role takes its model from, in order: the run's input, then
 
 | Workflow | Role | Default |
 | --- | --- | --- |
-| `ralph` | `dispatcher` (plan mode) | Claude Opus 5.5, high |
+| `ralph` | `dispatcher` (writes only its answer file) | Claude Opus 5.5, high |
 | `ralph` | `worker` (full access) | GPT-6.2 Sol, high |
 | `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.5, high |
 | `review` (and ralph's reviews) | `members` (two providers or more) | Claude Opus 5.5 and GPT-6.2 Sol, high |
@@ -88,9 +88,16 @@ Port of Pitako's `/execute`: a dispatcher keeps the backlog, workers take one
 task at a time, a council reviews each task, and a final phase checks the whole
 branch against the spec. Each cycle:
 
-1. A dispatcher (plan mode, read-only) reads the spec and the backlog, edits the
-   backlog (`add`, `split`, `obsolete`, `update`), sets the project's
-   acceptance commands, and selects one task.
+1. A dispatcher reads the spec, the backlog and the code, and writes its answer
+   to `.ralph/<spec-id>.dispatch.json` in the run's worktree: edits to the
+   backlog (`add`, `split`, `obsolete`, `update`), the project's acceptance
+   commands, a guide that every worker and review gets with its task, and the
+   one task to do next. It may write nothing else; the workflow validates the
+   answer against its schema and rejects it, and reverts the checkout, if
+   anything else changed. A rejected answer goes back to the same dispatcher
+   once. Applied answers are kept as `.ralph/<spec-id>.dispatch-<cycle>.json`;
+   an answer a stopped run never applied is offered to the next dispatcher as a
+   draft.
 2. A worker implements it in the run's worktree, for up to `maxAttempts`
    attempts in the same thread.
 3. The workflow runs the task's metric and gates itself, and checks that the
@@ -130,7 +137,10 @@ must add tasks for them before anything else. If the review or compliance
 cannot finish, a person chooses: run the final phase again, finish anyway, or
 stop.
 
-The run also ends after `maxCycles` (`partial`), or when a person stops it.
+The run also ends when it runs out of cycles (`partial`), or when a person stops
+it. Unless `maxCycles` fixes the limit, a run gets 2 cycles per task in the
+backlog plus 3, recounted every cycle, so the limit grows as the dispatcher adds
+tasks.
 Its result includes the council table of each reviewed task and the final
 phase's review and compliance, for the PR description.
 
@@ -147,7 +157,7 @@ t3 workflow start ralph --key <spec-id> \
   `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`, from `base` (default HEAD).
 - The backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of
   git. It survives between runs and can be edited by hand between them.
-- Optional: `maxCycles` (30, and the final phase uses a cycle), `maxAttempts`
+- Optional: `maxCycles` (a fixed limit; default 2 per task plus 3), `maxAttempts`
   (3), `review` (true; false skips the council, not acceptance or compliance),
   `maxRepairs` (1), and `dispatcher` / `worker` / `compliance` as
   `{ "instanceId": "...", "model": "...", "options": [{ "id": "reasoningEffort", "value": "high" }] }`.

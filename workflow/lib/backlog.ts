@@ -86,6 +86,8 @@ export interface Backlog {
   readonly acceptance?: ReadonlyArray<Gate>;
   /** What the last final phase found missing. The next selection must add tasks for it. */
   readonly finalGaps?: ReadonlyArray<string>;
+  /** Instructions for every task, set by the dispatcher; workers and reviews get them with each task. */
+  readonly guide?: string;
 }
 
 export type Change =
@@ -104,6 +106,8 @@ export interface Selection {
   readonly changes: ReadonlyArray<Change>;
   /** Replaces the backlog's acceptance commands; null keeps them. */
   readonly acceptance: ReadonlyArray<Gate> | null;
+  /** Replaces the backlog's guide; null keeps it. */
+  readonly guide: string | null;
   readonly reason: string;
 }
 
@@ -134,6 +138,16 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const MAX_FINDINGS = 20;
 const MAX_TEXT = 2048;
 const MAX_HISTORY = 8;
+export const MAX_GUIDE = 16_000;
+/** Without a fixed maxCycles, a run gets this many cycles per task in the backlog, plus the extra. */
+export const CYCLES_PER_TASK = 2;
+export const EXTRA_CYCLES = 3;
+
+/**
+ * How many cycles a run may use: room for one retry per task, plus the final phase and the gaps it
+ * finds. It grows as the dispatcher adds tasks; an empty backlog leaves room to build it.
+ */
+export const cycleBudget = (backlog: Backlog) => CYCLES_PER_TASK * backlog.tasks.length + EXTRA_CYCLES;
 export const STALL_AFTER = 3;
 export const DECIDE_AFTER_STALLS = 2;
 
@@ -227,6 +241,12 @@ export const applySelection = (
     return fail("the final phase found gaps; add at least one task that closes them");
   }
   let next: Backlog = { ...backlog, specDigest, ...(gaps.length > 0 ? { finalGaps: [] } : {}) };
+  if (selection.guide !== null) {
+    if (selection.guide.length > MAX_GUIDE) {
+      return fail(`guide is ${selection.guide.length} characters; keep it under ${MAX_GUIDE}`);
+    }
+    next = { ...next, guide: selection.guide };
+  }
   if (selection.acceptance !== null) {
     const problem = gatesProblem("acceptance", selection.acceptance);
     if (problem) return fail(problem);
