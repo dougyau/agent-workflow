@@ -156,7 +156,11 @@ t3 workflow start ralph --key <spec-id> \
   to `repo` or absolute; its name is the spec id. `notes` (a list of strings)
   are added once to the backlog's human notes: host facts or rulings the agents
   must follow.
-- Work happens on branch `ralph/<spec-id>` in
+- With `worktree` (an existing linked worktree of `repo`, such as the starting
+  thread's), work happens there, on the branch checked out there, from its HEAD.
+  It must be on a branch, with nothing uncommitted; the run discards
+  uncommitted work in it, so nobody edits there while it runs. Without
+  `worktree`, work happens on branch `ralph/<spec-id>` in
   `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`, from `base` (default HEAD).
 - The backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of
   git. It survives between runs and can be edited by hand between them.

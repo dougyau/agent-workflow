@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { groupPaths, IGNORED_CHANGED_MAX, IGNORED_LIST_MAX, ignoredChanges } from "../lib/git.ts";
+import { groupPaths, IGNORED_CHANGED_MAX, IGNORED_LIST_MAX, ignoredChanges, useWorktree } from "../lib/git.ts";
 
 const repo = () => {
   const dir = mkdtempSync(join(tmpdir(), "ralph-git-"));
@@ -69,4 +69,33 @@ test("ignoredChanges is empty when nothing ignored changed", async () => {
   const dir = repo();
   write(dir, ".investigations/old.md", new Date(Date.now() - 3_600_000));
   assert.deepEqual(await ignoredChanges(dir, Date.now() - 60_000), []);
+});
+
+const committed = () => {
+  const dir = repo();
+  const run = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
+  run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", "init");
+  return { dir, run };
+};
+
+test("useWorktree takes a clean linked worktree on a branch, and its HEAD as the base", async () => {
+  const { dir, run } = committed();
+  const path = join(dir, "..", `${dir.split("/").pop()}-wt`);
+  run("worktree", "add", "--quiet", "-b", "feat/x", path);
+  const head = run("rev-parse", "HEAD");
+  assert.deepEqual(await useWorktree({ repo: dir, path }), { path, branch: "feat/x", baseSha: head });
+
+  writeFileSync(join(path, "new.txt"), "x");
+  await assert.rejects(useWorktree({ repo: dir, path }), /uncommitted changes/);
+});
+
+test("useWorktree refuses the main checkout, a detached HEAD and another repository", async () => {
+  const { dir, run } = committed();
+  await assert.rejects(useWorktree({ repo: dir, path: dir }), /main checkout/);
+  const detached = join(dir, "..", `${dir.split("/").pop()}-detached`);
+  run("worktree", "add", "--quiet", "--detach", detached);
+  await assert.rejects(useWorktree({ repo: dir, path: detached }), /detached HEAD/);
+  const other = committed();
+  await assert.rejects(useWorktree({ repo: other.dir, path: detached }), /not a worktree of/);
+  await assert.rejects(useWorktree({ repo: dir, path: join(dir, "missing") }), /does not exist/);
 });

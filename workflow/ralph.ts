@@ -15,7 +15,7 @@ import * as Brief from "./lib/briefs.ts";
 import * as Council from "./lib/council.ts";
 import * as Core from "./lib/council-core.ts";
 import { runAcceptance, runGates } from "./lib/gates.ts";
-import { commitAll, ensureExcluded, ensureWorktree, mergeBase, resetToHead, status } from "./lib/git.ts";
+import { commitAll, ensureExcluded, ensureWorktree, mergeBase, resetToHead, status, useWorktree } from "./lib/git.ts";
 import { io } from "./lib/io.ts";
 import { ralphModels, readModelsFile } from "./lib/models.ts";
 import { Compliance, DispatchDone, Json, Payload, RalphModels, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
@@ -73,13 +73,16 @@ export default workflow(
         const specId = basename(specPath).replace(/\.md$/, "");
         if (!SPEC_ID.test(specId)) throw new Error(`spec id "${specId}" must match ${SPEC_ID}`);
         const specText = await readFile(specPath, "utf8");
-        const worktree = await ensureWorktree({
-          repo,
-          path: join(dirname(repo), "worktrees", basename(repo), `ralph-${specId}`),
-          branch: `ralph/${specId}`,
-          base: payload.base ?? "HEAD",
-        });
+        if (payload.worktree && payload.base) throw new Error("give base or worktree, not both");
         await ensureExcluded(repo, ".ralph/");
+        const worktree = payload.worktree
+          ? await useWorktree({ repo, path: payload.worktree })
+          : await ensureWorktree({
+              repo,
+              path: join(dirname(repo), "worktrees", basename(repo), `ralph-${specId}`),
+              branch: `ralph/${specId}`,
+              base: payload.base ?? "HEAD",
+            });
         const specDigest = B.digest(specText);
         const loaded = await B.load(worktree.path, specId, specDigest);
         const backlog = B.addNotes(loaded, payload.notes ?? []);

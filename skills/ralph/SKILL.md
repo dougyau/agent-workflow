@@ -1,6 +1,6 @@
 ---
 name: ralph
-description: Start the ralph loop, a durable T3 Code workflow that implements a spec one task at a time (dispatcher, worker, gates, council review, commit) on its own branch and worktree. Use when the user says 'ralph', or asks to execute, implement or run a spec through the loop. Also use to check on, answer or resume a ralph run.
+description: Start the ralph loop, a durable T3 Code workflow that implements a spec one task at a time (dispatcher, worker, gates, council review, commit) in the thread's worktree or on its own branch and worktree. Use when the user says 'ralph', or asks to execute, implement or run a spec through the loop. Also use to check on, answer or resume a ralph run.
 ---
 
 # Ralph
@@ -28,10 +28,18 @@ spec yourself.
    vague checks.
 2. The repository must be a T3 project. Run `t3 project add <repo>`. An
    "already exists" error means it is registered, which is fine.
-3. Commit the spec if the user agrees. The run's branch starts from `base`
-   (default: the repository's HEAD), and the dispatcher reads the spec from the
+3. Commit the spec if the user agrees. The dispatcher reads the spec from the
    path given, so an uncommitted spec still works but is easy to lose.
-4. Ask the user whether there are notes the agents need from the first cycle
+4. Choose where the run works. If this thread runs in a linked worktree of the
+   repository (`git rev-parse --show-toplevel` is not the main checkout that
+   `git worktree list` prints first), pass that folder as `worktree`: the run
+   commits on its branch, and the thread shows the work. It must be on a branch
+   with nothing uncommitted; if it is not, ask the user to commit or discard
+   first, or to run in a new worktree instead. Tell the user not to edit in it
+   while the run works: the run discards uncommitted work there. In the main
+   checkout, leave `worktree` out: the run makes its own worktree on branch
+   `ralph/<spec-id>`, starting from `base` (default: the repository's HEAD).
+5. Ask the user whether there are notes the agents need from the first cycle
    that the spec does not say: facts about this host (drivers, tools that are
    missing, slow commands), rulings from an earlier attempt, what an earlier
    attempt learned. Pass them as `notes`. Do not invent notes; none is a fine
@@ -52,7 +60,8 @@ t3 workflow start ralph --key <key> --input '<json>'
   | --- | --- | --- |
   | `repo` | yes | Absolute path of the repository (the T3 project). |
   | `spec` | yes | The spec file, absolute or relative to `repo`. |
-  | `base` | no | Where the branch starts. Default `HEAD`. |
+  | `worktree` | no | An existing linked worktree of `repo` to work in, on its current branch. Default: a new worktree on `ralph/<spec-id>`. |
+  | `base` | no | Where the new branch starts, without `worktree`. Default `HEAD`. |
   | `maxCycles` | no | A fixed limit of cycles for this run. Default: 2 per task in the backlog, plus 3, recounted each cycle. |
   | `maxAttempts` | no | Worker attempts per task per cycle. Default 3. |
   | `review` | no | Council reviews of each task and of the final branch. Default `true`. Acceptance and compliance run either way. |
@@ -67,9 +76,9 @@ t3 workflow start ralph --key <key> --input '<json>'
   file (`readlink -f ~/.t3/workflows/ralph.ts`). Change models there, not per
   run, unless the user asks for this run only.
 
-The work happens on branch `ralph/<spec-id>` in
-`<repo>/../worktrees/<repo-name>/ralph-<spec-id>`. The backlog is
-`.ralph/<spec-id>.backlog.json` in that worktree, kept out of git. The
+The work happens in `worktree` on its branch, or else on branch
+`ralph/<spec-id>` in `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`. The
+backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of git. The
 dispatcher writes each answer to `.ralph/<spec-id>.dispatch.json` there; applied
 answers are kept as `.ralph/<spec-id>.dispatch-<cycle>.json`.
 
