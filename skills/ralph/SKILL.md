@@ -94,16 +94,19 @@ while one is running there.
 
 ## Progress in this thread
 
-With `thread`, the run sends this thread a message after each cycle, before
-each question it asks, and when it ends. Each message holds the event as JSON:
-the task's result (commit, attempts, repairs, gates, each review round's verdict
-and scores) or why it did not finish, final-phase gaps, a question waiting for a
-person, or the end; plus the backlog (done, pending with titles, obsolete) and
-the cycle budget. Show the user what matters, briefly: a compact table for
+With `thread`, the run sends this thread a message when it picks a task, after
+each attempt's gates, after each review round, after each cycle, before each
+question it asks, and when it ends. Each message holds the event as JSON: the
+selected task and its gates; an attempt's gate results and what comes next
+(review, retry, end); a review round's verdict and each member's scores; the
+task's result (commit, attempts, repairs, gates, review rounds) or why it did
+not finish; final-phase gaps; a question waiting for a person; or the end. Each
+also has the backlog (done, pending with titles, obsolete) and the cycle budget. Show the user what matters, briefly: a compact table for
 scores, the reason for a failure, how far the backlog is, what comes next. You
 may read files to explain; change nothing and start nothing. The run does not
-wait for you: a cycle's message goes out while the next dispatcher works, and a
-message that waits more than 10 minutes behind another turn here is dropped.
+wait for you: a message goes out while the next agent (worker, reviewers or
+dispatcher) works, and a message that waits more than 10 minutes behind another
+turn here is dropped.
 
 The user follows the run on the Workflows page (command palette: **Open
 workflows**), where each agent's thread can be opened. When the user asks, check

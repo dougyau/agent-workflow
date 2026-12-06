@@ -40,6 +40,15 @@ test("a task note keeps gates and review scores; long reasons and gap lists are 
   assert.ok(gaps.event.kind === "final-gaps" && gaps.event.gaps.length === 10);
 });
 
+test("selected, gates and review notes keep what the thread shows; a long review reason is cut", () => {
+  const selected = P.note(run, 1, 9, { kind: "selected", task: { id: "b", title: "Add b", gates: ["has-b"] } }, backlog);
+  assert.deepEqual(selected.event, { kind: "selected", task: { id: "b", title: "Add b", gates: ["has-b"] } });
+  const gates = P.note(run, 1, 9, { kind: "gates", task: "b", attempt: 2, gates: [{ id: "has-b", status: "pass" }], metric: null, next: "review" }, backlog);
+  assert.ok(gates.event.kind === "gates" && gates.event.next === "review");
+  const review = P.note(run, 1, 9, { kind: "review", task: "b", round: 1, verdict: "revise", reason: "r".repeat(2000), scores: [] }, backlog);
+  assert.ok(review.event.kind === "review" && review.event.reason.length <= 600);
+});
+
 test("the brief asks the thread to show what matters, change nothing, and gives the JSON on one line", () => {
   const text = P.brief(P.note(run, 1, 4, { kind: "ended", outcome: "complete" }, backlog));
   assert.match(text, /spec s/);

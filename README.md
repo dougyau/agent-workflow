@@ -177,11 +177,11 @@ t3 workflow start ralph --key <spec-id> \
 - The backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of
   git. It survives between runs and can be edited by hand between them.
 - With `thread` (the starting thread's `T3CODE_THREAD_ID`), the run sends that
-  thread each cycle's result, each question it asks and its end, as JSON. Each
-  message is a turn of the thread's agent, which shows the user what matters;
-  T3 has no way to post into a thread without one. A cycle's message goes out
-  while the next dispatcher works; one that waits more than 10 minutes behind
-  another turn is dropped.
+  thread the task it picks, each attempt's gates, each review round, each
+  cycle's result, each question it asks and its end, as JSON. Each message is a
+  turn of the thread's agent, which shows the user what matters; T3 has no way
+  to post into a thread without one. A message goes out while the next agent
+  works; one that waits more than 10 minutes behind another turn is dropped.
 - Optional: `maxCycles` (a fixed limit; default 2 per task plus 3), `maxAttempts`
   (3), `review` (true; false skips the council, not acceptance or compliance),
   `maxRepairs` (1), and `dispatcher` / `worker` / `compliance` as
