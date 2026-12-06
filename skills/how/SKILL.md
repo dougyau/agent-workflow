@@ -1,33 +1,20 @@
 ---
 name: how
-description: "Use for \"how does X work\", code walkthroughs before changing something, and placement / ownership / layering questions. Explains subsystem architecture and runtime flow from the actual repository. Use why for motivation."
+description: "Use for \"how does X work\", code walkthroughs before changing something, and placement / ownership / layering questions (\"where should this live\", \"which package owns this\", \"is this the right layer\"). Explains subsystem architecture, runtime flow, onboarding mental models. Use why for motivation."
 ---
 
 # How
 
-Answer "how does this currently work?" from the repository. Produce an architectural explanation at the level of a senior engineer onboarding onto a subsystem. Enough for a working mental model, not annotated source.
+Explore the codebase to answer "how does X work?" questions.
 
-This is a single-agent skill. Do not spawn subagents, explorers, or an arena.
+If the scope is ambiguous, state your interpretation and explore. The user can redirect.
 
-## Explore
+## 1. Explain
 
-If the scope is ambiguous, state your interpretation and continue. The user can redirect. When in doubt, take the narrow path.
+Spawn one read-only subagent with your native tool (Claude: `Agent`, type `Explore`; Codex: `spawn_agent`) that explores and explains in one pass. If the repository has a `.codegraph/` folder, tell it to use CodeGraph (`codegraph_explore`, or `codegraph explore "<query>"` in a shell) before grep. Give it the user's question and this brief:
 
-1. Name the symbols, files, or flows in the question.
-2. Use CodeGraph first: `codegraph_search`, then `codegraph_explore` or `codegraph_node`, then `codegraph_callers` / `codegraph_callees` when the path matters.
-3. Confirm a known location with LSP (`lsp_goto_definition`, `lsp_find_references`, `lsp_symbols`).
-4. Read only the files those tools point at.
+> You are writing an architectural explanation for a senior engineer. Explore the codebase and write an explanation that a senior engineer unfamiliar with this area could read and walk away with a solid mental model. They should understand the architecture well enough to start working in it confidently. You have read-only access to the codebase.
 
-Do not walk the whole tree. Do not invent callers.
+## 2. Present
 
-## Output
-
-Drop sections that do not apply:
-
-- **Overview.** What this is and what it is not.
-- **Key concepts.** Types, ownership, invariants.
-- **How it works.** Runtime flow, with real `file:line` or symbol names.
-- **Where things live.** Modules and boundaries.
-- **Gotchas.** Non-obvious constraints the next edit must respect.
-
-Cite evidence. Separate observed fact from inference. Do not edit files unless the user asked for a change.
+Present the subagent's output. Light edits for clarity or context from the conversation are fine. Do not substantially rewrite it.
