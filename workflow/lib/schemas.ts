@@ -16,8 +16,13 @@ export const Payload = Schema.Struct({
   repo: Schema.String,
   /** The spec: a Markdown file, absolute or relative to `repo`. Its name (without .md) is the spec id. */
   spec: Schema.String,
-  /** Where the run's branch starts. Default HEAD of `repo`. */
+  /** Where the run's branch starts. Default HEAD of `repo`. Not with `worktree`. */
   base: Schema.optional(Schema.String),
+  /**
+   * An existing worktree of `repo` to run in, on the branch checked out there (the thread's own
+   * worktree). Default: a new worktree on branch ralph/<spec-id>.
+   */
+  worktree: Schema.optional(Schema.String),
   /** A fixed limit of cycles for this run. Default: 2 per task in the backlog, plus 3, recounted each cycle. */
   maxCycles: Schema.optional(Schema.Number),
   /** Worker attempts per cycle on the selected task. */

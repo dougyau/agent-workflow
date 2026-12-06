@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, lstat, mkdir, readdir, readFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { mustRun, runCommand } from "./exec.ts";
 
@@ -34,6 +34,34 @@ export const ensureWorktree = async (input: {
   }
   const baseSha = await git(input.repo, "rev-parse", input.base);
   return { path: input.path, branch: input.branch, baseSha };
+};
+
+/**
+ * Run in a worktree that already exists, such as the one of the thread that starts the run: the
+ * run commits on the branch checked out there. It must be a linked worktree of `repo` (not its
+ * main checkout), on a branch, with nothing uncommitted.
+ */
+export const useWorktree = async (input: {
+  readonly repo: string;
+  readonly path: string;
+}): Promise<{ readonly path: string; readonly branch: string; readonly baseSha: string }> => {
+  const path = await realpath(input.path).catch(() => {
+    throw new Error(`worktree ${input.path} does not exist`);
+  });
+  const top = await realpath(await git(path, "rev-parse", "--show-toplevel"));
+  if (top !== path) throw new Error(`${input.path} is not the root of a checkout (that is ${top})`);
+  const common = async (cwd: string) => realpath(resolve(cwd, await git(cwd, "rev-parse", "--git-common-dir")));
+  if ((await common(path)) !== (await common(input.repo))) {
+    throw new Error(`${input.path} is not a worktree of ${input.repo}`);
+  }
+  if (path === (await realpath(await git(input.repo, "rev-parse", "--show-toplevel")))) {
+    throw new Error(`${input.path} is the main checkout of ${input.repo}; give a linked worktree, or no worktree`);
+  }
+  const branch = await git(path, "rev-parse", "--abbrev-ref", "HEAD");
+  if (branch === "HEAD") throw new Error(`${input.path} is not on a branch (detached HEAD)`);
+  const dirty = await status(path);
+  if (dirty !== "") throw new Error(`${input.path} has uncommitted changes; commit or discard them first:\n${dirty}`);
+  return { path, branch, baseSha: await headSha(path) };
 };
 
 export const headSha = (cwd: string) => git(cwd, "rev-parse", "HEAD");
