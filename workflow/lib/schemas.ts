@@ -18,7 +18,7 @@ export const Payload = Schema.Struct({
   spec: Schema.String,
   /** Where the run's branch starts. Default HEAD of `repo`. */
   base: Schema.optional(Schema.String),
-  /** Cycles in this run: one per task, plus one per final phase. Default 30. */
+  /** A fixed limit of cycles for this run. Default: 2 per task in the backlog, plus 3, recounted each cycle. */
   maxCycles: Schema.optional(Schema.Number),
   /** Worker attempts per cycle on the selected task. */
   maxAttempts: Schema.optional(Schema.Number),
@@ -77,8 +77,12 @@ export const Selection = Schema.Struct({
   select: Schema.NullOr(Schema.String),
   changes: Schema.Array(Change),
   acceptance: Schema.NullOr(Schema.Array(Gate)),
+  guide: Schema.NullOr(Schema.String),
   reason: Schema.String,
 });
+
+/** What the dispatcher returns once its answer file is written. */
+export const DispatchDone = Schema.Struct({ summary: Schema.String });
 
 export const WorkerResult = Schema.Struct({
   work: Schema.String,

@@ -31,6 +31,11 @@ spec yourself.
 3. Commit the spec if the user agrees. The run's branch starts from `base`
    (default: the repository's HEAD), and the dispatcher reads the spec from the
    path given, so an uncommitted spec still works but is easy to lose.
+4. Ask the user whether there are notes the agents need from the first cycle
+   that the spec does not say: facts about this host (drivers, tools that are
+   missing, slow commands), rulings from an earlier attempt, what an earlier
+   attempt learned. Pass them as `notes`. Do not invent notes; none is a fine
+   answer.
 
 ## Start
 
@@ -48,24 +53,25 @@ t3 workflow start ralph --key <key> --input '<json>'
   | `repo` | yes | Absolute path of the repository (the T3 project). |
   | `spec` | yes | The spec file, absolute or relative to `repo`. |
   | `base` | no | Where the branch starts. Default `HEAD`. |
-  | `maxCycles` | no | Cycles in this run: one per task, plus one per final phase. Default 30. |
+  | `maxCycles` | no | A fixed limit of cycles for this run. Default: 2 per task in the backlog, plus 3, recounted each cycle. |
   | `maxAttempts` | no | Worker attempts per task per cycle. Default 3. |
   | `review` | no | Council reviews of each task and of the final branch. Default `true`. Acceptance and compliance run either way. |
   | `maxRepairs` | no | Repairs after the council asks for one, before the task is rejected. Default 1. |
   | `notes` | no | Notes for the dispatcher, workers and checks, ranked like a person's answers: host facts, rulings, what an earlier attempt learned. Added to the backlog once. |
   | `dispatcher`, `worker`, `compliance` | no | Models for this run only, as `{ "instanceId", "model", "options": [{ "id", "value" }] }`. |
 
-  The default fits most specs: one cycle per task, plus one for each final
-  phase, with slack for tasks the final phase adds. Lower it only to cap a run.
-  A run that runs out of cycles ends `partial`; a new run with a new key
-  continues from the same backlog.
+  Leave `maxCycles` out unless the user wants to cap a run: the default grows
+  with the backlog. A run that runs out of cycles ends `partial`; a new run with
+  a new key continues from the same backlog.
 - Models normally come from the workflow's `models.json`, next to the installed
   file (`readlink -f ~/.t3/workflows/ralph.ts`). Change models there, not per
   run, unless the user asks for this run only.
 
 The work happens on branch `ralph/<spec-id>` in
 `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`. The backlog is
-`.ralph/<spec-id>.backlog.json` in that worktree, kept out of git.
+`.ralph/<spec-id>.backlog.json` in that worktree, kept out of git. The
+dispatcher writes each answer to `.ralph/<spec-id>.dispatch.json` there; applied
+answers are kept as `.ralph/<spec-id>.dispatch-<cycle>.json`.
 
 ## After starting
 

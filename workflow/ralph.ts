@@ -1,5 +1,5 @@
 // Ralph loop, ported from Pitako's /execute. Each cycle:
-//   dispatcher (read-only) builds and keeps the backlog and selects ONE task
+//   dispatcher (changes no code; writes its answer to .ralph/) keeps the backlog and selects ONE task
 //   → worker implements it → the workflow runs the task's gates
 //   → the council reviews it for completeness, correctness and scope → the workflow commits it.
 // When nothing is pending, the cycle is the final phase instead: the backlog's acceptance commands,
@@ -7,7 +7,8 @@
 // What the final phase finds missing goes back to the dispatcher as gaps to turn into tasks.
 //
 // Start: t3 workflow start ralph --key <spec-id> --input '{"repo":"/abs/repo","spec":"specs/x.md"}'
-import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readFile, rename, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import * as B from "./lib/backlog.ts";
 import * as Brief from "./lib/briefs.ts";
@@ -17,7 +18,7 @@ import { runAcceptance, runGates } from "./lib/gates.ts";
 import { commitAll, ensureExcluded, ensureWorktree, mergeBase, resetToHead, status } from "./lib/git.ts";
 import { io } from "./lib/io.ts";
 import { ralphModels, readModelsFile } from "./lib/models.ts";
-import { Compliance, Json, Payload, RalphModels, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
+import { Compliance, DispatchDone, Json, Payload, RalphModels, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
 
 const { workflow, step, agent, ask, stop, title, tags } = T3;
 
@@ -59,7 +60,6 @@ export default workflow(
     },
   },
   Effect.fn(function* (payload) {
-    const maxCycles = payload.maxCycles ?? 30;
     const maxAttempts = payload.maxAttempts ?? 3;
     const reviewOn = payload.review ?? true;
     const maxRepairs = payload.maxRepairs ?? 1;
@@ -135,25 +135,58 @@ export default workflow(
       ...(final ? { final } : {}),
     });
 
-    for (let cycle = 1; cycle <= maxCycles; cycle++) {
+    // The dispatcher writes its answer to a file the workflow names, inside the run's worktree and
+    // out of git: a large backlog is built in several edits, and a stopped run leaves its draft.
+    const ralphDir = join(setup.worktree, ".ralph");
+    const answerFile = join(ralphDir, `${setup.specId}.dispatch.json`);
+    const draftFile = join(ralphDir, `${setup.specId}.dispatch.draft.json`);
+    const answerSchema = JSON.stringify(Schema.toJsonSchemaDocument(Selection), null, 1);
+
+    // A fixed maxCycles, or a budget that follows the backlog as the dispatcher grows it.
+    const cycleLimit = () => payload.maxCycles ?? B.cycleBudget(backlog);
+    let cycles = 0;
+    for (let cycle = 1; cycle <= cycleLimit(); cycle++) {
+      cycles = cycle;
       // -- dispatcher: one task, with one retry on a rejected selection ------------------------
+      // An answer file still here was never applied (a stopped run): keep it as a draft to reuse.
+      const prepared = yield* step(
+        `dispatch-prepare-${cycle}`,
+        { returns: Schema.Struct({ draft: Schema.NullOr(Schema.String) }) },
+        io(async () => {
+          if (existsSync(answerFile)) await rename(answerFile, draftFile);
+          return { draft: existsSync(draftFile) ? draftFile : null };
+        }),
+      );
       let selected: string | null | undefined;
       let rejection: string | undefined;
+      let dispatchThread: Parameters<typeof agent>[1]["thread"];
       for (const suffix of ["", "-retry"]) {
-        const dispatcher = yield* agent.try(`dispatcher-${cycle}${suffix}`, {
-          project: setup.repo,
-          workspace,
-          interactionMode: "plan",
-          model: models.dispatcher,
-          title: `ralph ${setup.specId}: dispatcher ${cycle}`,
-          brief: Brief.dispatcher(context, backlog, rejection),
-          returns: Selection,
-          timeout: "1 hour",
-        });
+        const dispatcher = yield* agent.try(
+          `dispatcher-${cycle}${suffix}`,
+          dispatchThread && rejection
+            ? { thread: dispatchThread, brief: Brief.dispatcherRetry(answerFile, rejection), returns: DispatchDone, timeout: "2 hours" }
+            : {
+                project: setup.repo,
+                workspace,
+                runtimeMode: "full-access",
+                model: models.dispatcher,
+                title: `ralph ${setup.specId}: dispatcher ${cycle}`,
+                brief: Brief.dispatcher(context, backlog, {
+                  path: answerFile,
+                  schema: answerSchema,
+                  draft: prepared.draft,
+                  rejection,
+                }),
+                returns: DispatchDone,
+                timeout: "2 hours",
+              },
+        );
         if (dispatcher.outcome === "failed") {
           rejection = dispatcher.reason;
+          dispatchThread = undefined;
           continue;
         }
+        dispatchThread = dispatcher.thread;
         const applied = yield* step(
           `apply-${cycle}${suffix}`,
           { returns: Json },
@@ -161,10 +194,25 @@ export default workflow(
             const dirty = await status(setup.worktree);
             if (dirty !== "") {
               await resetToHead(setup.worktree);
-              return { ok: false, reason: `the dispatcher is read-only but changed:\n${dirty}` };
+              return { ok: false, reason: `the dispatcher may write only ${answerFile}, but changed:\n${dirty}` };
             }
-            const result = B.applySelection(backlog, dispatcher.value as B.Selection, setup.specDigest, cycle);
-            if (result.ok) await B.save(setup.worktree, result.backlog);
+            // A re-run after the answer was archived reads the archive.
+            const archive = join(ralphDir, `${setup.specId}.dispatch-${cycle}.json`);
+            const file = existsSync(answerFile) ? answerFile : archive;
+            if (!existsSync(file)) return { ok: false, reason: `there is no answer at ${answerFile}` };
+            let selection: B.Selection;
+            try {
+              selection = Schema.decodeUnknownSync(Selection)(JSON.parse(await readFile(file, "utf8"))) as B.Selection;
+            } catch (cause) {
+              const message = cause instanceof Error ? cause.message : String(cause);
+              return { ok: false, reason: `${answerFile} is not a valid answer: ${message}`.slice(0, 4000) };
+            }
+            const result = B.applySelection(backlog, selection, setup.specDigest, cycle);
+            if (result.ok) {
+              await B.save(setup.worktree, result.backlog);
+              if (file === answerFile) await rename(answerFile, archive);
+              await rm(draftFile, { force: true });
+            }
             return plain(result);
           }),
         );
@@ -478,6 +526,6 @@ export default workflow(
         backlog = yield* saved(`human-${cycle}`, (current) => B.addHuman(current, note));
       }
     }
-    return finish("partial", maxCycles);
+    return finish("partial", cycles);
   }),
 );

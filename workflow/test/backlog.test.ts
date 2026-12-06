@@ -18,8 +18,8 @@ const task = (id: string, extra: Partial<B.NewTask> = {}): B.NewTask => ({
 const add = (t: B.NewTask): B.Change => ({ kind: "add", task: t, reason: "spec" });
 
 // A selection that keeps the acceptance commands unless it names them.
-type Input = Omit<B.Selection, "acceptance"> & { readonly acceptance?: B.Selection["acceptance"] };
-const full = (selection: Input): B.Selection => ({ acceptance: null, ...selection });
+type Input = Omit<B.Selection, "acceptance" | "guide"> & Partial<Pick<B.Selection, "acceptance" | "guide">>;
+const full = (selection: Input): B.Selection => ({ acceptance: null, guide: null, ...selection });
 const suite: B.Gate[] = [{ id: "all", command: "npm test" }];
 
 const applied = (backlog: B.Backlog, selection: Input, cycle = 1) => {
@@ -173,4 +173,19 @@ test("start notes are added once", () => {
   const twice = B.addNotes(once, ["GPU tests need Lavapipe", "new note"]);
   assert.deepEqual(twice.human, ["GPU tests need Lavapipe", "Docker lacks cmake", "new note"]);
   assert.equal(B.addNotes(twice, []), twice);
+});
+
+test("the guide is set once and kept until replaced", () => {
+  const start = B.empty("spec", "d1");
+  const set = applied(start, { select: "a", changes: [add(task("a"))], guide: "Records go in audit/<crate>.md.", reason: "x" });
+  assert.equal(set.backlog.guide, "Records go in audit/<crate>.md.");
+  assert.equal(applied(set.backlog, { select: "a", changes: [], reason: "keep" }).backlog.guide, "Records go in audit/<crate>.md.");
+  assert.match(rejected(start, { select: "a", changes: [add(task("a"))], guide: "x".repeat(B.MAX_GUIDE + 1), reason: "x" }), /keep it under/);
+});
+
+test("the cycle budget follows the backlog", () => {
+  const start = B.empty("spec", "d1");
+  assert.equal(B.cycleBudget(start), 3);
+  const two = applied(start, { select: "a", changes: [add(task("a")), add(task("b"))], reason: "x" }).backlog;
+  assert.equal(B.cycleBudget(two), 7);
 });
