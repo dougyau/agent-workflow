@@ -455,7 +455,7 @@ export const summary = (backlog: Backlog) => ({
   obsolete: backlog.tasks.filter((task) => task.status === "obsolete").map((task) => task.id),
 });
 
-const fileOf = (worktree: string, specId: string) => join(worktree, ".ralph", `${specId}.backlog.json`);
+export const fileOf = (worktree: string, specId: string) => join(worktree, ".ralph", `${specId}.backlog.json`);
 
 export const load = async (worktree: string, specId: string, specDigest: string): Promise<Backlog> => {
   const file = fileOf(worktree, specId);

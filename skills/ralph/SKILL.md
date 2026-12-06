@@ -122,6 +122,10 @@ t3 workflow questions           # questions waiting on a person
 
 The run stops and asks a person, under **Needs you**, when:
 
+- the dispatcher could not run at all, twice in one cycle (`dispatch-decide-<cycle>`):
+  `retry` (try again in the next cycle) or `stop`. The reason says why, such as
+  a brief too long to start the thread. On the last cycle the run stops instead
+  of asking;
 - a worker reports it is blocked, or a task stalls twice (`decide-<cycle>`):
   `replan` (with a note for the dispatcher, required) or `stop`;
 - a review round could not finish (`review-decide-<cycle>-<round>`): `retry`,

@@ -31,23 +31,31 @@ export interface Context {
   readonly codegraph?: boolean;
 }
 
-/** Pending tasks in full; done and obsolete ones only as far as they still matter. */
-const compact = (tasks: ReadonlyArray<Task>) =>
-  tasks.map((task) =>
-    task.status === "pending"
-      ? task
-      : {
-          id: task.id,
-          title: task.title,
-          status: task.status,
-          ...(task.commit ? { commit: task.commit.slice(0, 12) } : {}),
-          ...(task.history.length > 0 ? { last: task.history[task.history.length - 1].reason } : {}),
-        },
-  );
+// One line per task, gap or finding. The full text stays in the backlog file: 45 detailed tasks already pass
+// the 120,000 characters T3 accepts in one message.
+const clip = (text: string) => (text.length <= 300 ? text : `${text.slice(0, 299)}…`);
+
+const index = (tasks: ReadonlyArray<Task>) =>
+  tasks
+    .map((task) => {
+      const last = task.history[task.history.length - 1]?.reason ?? "";
+      return [
+        `- ${task.id} [${task.status}] ${task.title}`,
+        task.status === "pending" && task.dependsOn.length > 0 ? ` after: ${task.dependsOn.join(", ")}` : "",
+        task.progress.stalls > 0 ? ` stalls: ${task.progress.stalls}` : "",
+        task.commit ? ` commit: ${task.commit.slice(0, 12)}` : "",
+        last ? ` last: ${clip(last)}` : "",
+      ]
+        .filter(Boolean)
+        .join(";");
+    })
+    .join("\n");
 
 export interface AnswerFile {
   /** Where the dispatcher writes its answer. */
   readonly path: string;
+  /** The backlog file, with every task in full. */
+  readonly backlog: string;
   /** The answer's JSON Schema. */
   readonly schema: string;
   /** An unapplied answer an earlier dispatcher left, if any. */
@@ -138,12 +146,12 @@ Rules for tasks:
 
 ${section("Previous answer was rejected", answer.rejection ? `Fix this and answer again:\n\n${answer.rejection}` : "")}\
 ${section("Earlier draft", answer.draft ? `An earlier dispatcher left an answer that was never applied, possibly unfinished, at ${answer.draft}. Reuse what still holds; it is not your answer until you write it to ${answer.path}.` : "")}\
-${section("Final-phase gaps", list(backlog.finalGaps ?? []))}\
+${section("Final-phase gaps", (backlog.finalGaps ?? []).length > 0 ? `Each in full under finalGaps in ${answer.backlog}:\n\n${list((backlog.finalGaps ?? []).map((gap) => clip(gap)))}` : "")}\
 ${section("Guide", backlog.guide ?? "None yet.")}\
 ${section("Acceptance", (backlog.acceptance ?? []).length > 0 ? fenced(backlog.acceptance) : "None yet.")}\
 ${section("Human notes", list(backlog.human))}\
-${section("Findings", list(backlog.findings))}\
-${section("Backlog", fenced(compact(backlog.tasks)))}\
+${section("Findings", backlog.findings.length > 0 ? `Each in full under findings in ${answer.backlog}:\n\n${list(backlog.findings.map((finding) => clip(finding)))}` : "")}\
+${section("Backlog", `Every task in full (goal, expectedResult, gates, history) is in ${answer.backlog}; read it for the tasks you consider. Do not edit it. Index:\n\n${index(backlog.tasks) || "Empty."}`)}\
 ${skills([
   ["ponytail", "tasks that ask for the smallest change that does the whole job"],
   ["scope-discipline", "every task and change traces to the spec, a human note or a finding"],

@@ -68,6 +68,7 @@ export default workflow(
     payload: Payload,
     asks: {
       blocked: "Worker blocked",
+      "dispatcher-failed": "Dispatcher could not run",
       "needs-decision": "Task keeps stalling",
       "review-incomplete": "Review could not finish",
       "final-incomplete": "Final check could not finish",
@@ -273,6 +274,8 @@ export default workflow(
           await rm(archiveOf(cycle), { force: true });
           // Left by acceptance commands or a cancelled run; apply would blame the dispatcher for it.
           if ((await status(setup.worktree)) !== "") await resetToHead(setup.worktree, setup.branch);
+          // The brief sends the dispatcher to this file for the full tasks; make sure it holds them.
+          await B.save(setup.worktree, backlog);
           if (existsSync(answerFile)) await rename(answerFile, draftFile);
           return { draft: existsSync(draftFile) ? draftFile : null };
         }),
@@ -280,6 +283,7 @@ export default workflow(
       let selected: string | null | undefined;
       let rejection: string | undefined;
       let dispatchThread: Parameters<typeof agent>[1]["thread"];
+      let answered = false;
       for (const suffix of ["", "-retry"]) {
         const call = agent.try(
           `dispatcher-${cycle}${suffix}`,
@@ -293,6 +297,7 @@ export default workflow(
                 title: `ralph ${setup.specId}: dispatcher ${cycle}`,
                 brief: Brief.dispatcher(context, backlog, {
                   path: answerFile,
+                  backlog: B.fileOf(setup.worktree, setup.specId),
                   schema: answerSchema,
                   draft: prepared.draft,
                   rejection,
@@ -307,6 +312,7 @@ export default workflow(
           dispatchThread = undefined;
           continue;
         }
+        answered = true;
         dispatchThread = dispatcher.thread;
         const applied = yield* step(
           `apply-${cycle}${suffix}`,
@@ -348,6 +354,21 @@ export default workflow(
           break;
         }
         rejection = result.reason;
+      }
+      if (selected === undefined && !answered) {
+        // The dispatcher never ran (it could not start, crashed or timed out): another cycle would
+        // fail the same way, so a person decides.
+        const askName = `dispatch-decide-${cycle}`;
+        const title = `ralph ${setup.specId}: the dispatcher could not run`;
+        if (cycle >= cycleLimit()) return yield* halt(cycle, `${title}, and no cycle is left: ${rejection ?? ""}`.slice(0, 500));
+        const choices = [
+          { value: "retry", description: "Run the dispatcher again in the next cycle" },
+          { value: "stop", description: "End the run here" },
+        ];
+        yield* waiting(askName, cycle, `${title}: ${rejection ?? ""}`.slice(0, 500), choices);
+        const answer = yield* ask(askName, { title, kind: "dispatcher-failed", data: { reason: rejection ?? "" }, choices, timeout: "7 days" });
+        if (Option.isNone(answer) || answer.value.choice === "stop") return yield* halt(cycle, `the dispatcher could not run: ${rejection ?? ""}`.slice(0, 500));
+        continue;
       }
       if (selected === undefined) {
         // Two rejected selections use up the cycle.
