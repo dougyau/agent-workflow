@@ -1,1 +1,300 @@
-# skills
+# agent-workflow
+
+Pitako's workflows and skills, moved to plain T3 Code with Claude and Codex (no Pi).
+
+The repo has two parts. What decides where something goes is who drives it.
+
+## Install
+
+These steps are written for an agent to follow; a person can run them too.
+Everything is installed as symlinks into this checkout, so pulling updates it.
+
+1. **Check the requirements.** `t3 --version` must work (T3 Code 0.1.14 or
+   later). `t3 workflow list` must not say "Workflows are off"; if it does, ask
+   the user to turn on **Settings → Labs → Workflows** in T3 Code. Do not edit
+   T3's settings yourself. T3 needs the `claudeAgent` and `codex` providers
+   enabled, because the default models use both (see [Models](#models)).
+   Recommended: the [Ponytail](https://github.com/DietrichGebert/ponytail)
+   plugin in both, installed as its README says. In Codex, also open `codex`,
+   trust its hooks under `/hooks`, and start a new thread; until then Codex
+   agents have its skills but not its session rules. The workflows' briefs ask
+   for `ponytail` (dispatcher, worker) and `ponytail-review` (reviewers) when
+   the agent has them.
+2. **Install from a stable checkout.** Use the clone the user keeps, on the
+   branch they want, not a temporary worktree: the links point at this folder.
+3. **Run the installer** from the repository root:
+
+   ```sh
+   scripts/install.sh
+   ```
+
+   It links every `workflow/*.ts` into `~/.t3/workflows/` (or
+   `$T3CODE_WORKFLOWS`) and every skill in `skills/` into
+   `~/.claude/skills/` and `~/.codex/skills/`. It never replaces a real file or
+   folder: it reports it as `skip` and exits 1. If the user has their own
+   skill with one of those names, ask before moving it aside.
+
+   Options: `--skills a,b`, `--workflow-dir DIR`,
+   `--skill-dir DIR` (repeat for several), `--uninstall` (removes only links
+   into this repository).
+4. **Verify.**
+   - `ls -l ~/.t3/workflows/` shows `ralph.ts`, `review.ts` and
+     `architecture.ts` pointing here.
+   - T3 loads them without restarting. If it rejects a file, the Workflows page
+     (command palette: **Open workflows**) shows the error under Definitions.
+   - `ls -l ~/.claude/skills/ ~/.codex/skills/` shows the skills, `ralph`,
+     `plan` and `pre-pr` among them.
+     New agent sessions pick them up; running ones may not.
+   - Optional: `node --test workflow/test/` (Node 22.18 or later) runs the
+     workflow tests.
+5. **Tell the user** what was linked and anything reported as `skip` or
+   `warn`.
+
+To use it: say "plan" in a thread to plan work into a spec, "ralph" to run a
+spec through the loop, "architecture" to settle a design, or "council" for a
+review. The rest of this file explains both parts.
+
+## `workflow/`: code drives
+
+Workflows that T3's engine runs (`effect/workflow`): the ralph loop, review,
+architecture, pre-PR. T3 loads `.ts` files from `~/.t3/workflows/`, or from the
+folder named by `T3CODE_WORKFLOWS`. Subfolders are not loaded as workflows, but
+workflows can import from them, so shared helpers live in `workflow/lib/` and
+tests in `workflow/test/`.
+
+[Install](#install) links each workflow file; its imports resolve to this
+repository.
+
+T3 reloads a workflow file when it or a helper it imports changes. If a change
+to `workflow/lib/` does not seem to apply, restart the T3 server.
+
+### Models
+
+Each agent role takes its model from, in order: the run's input, then
+[`workflow/models.json`](workflow/models.json), then the defaults in
+`workflow/lib/models.ts`. A model is
+`{ "instanceId", "model", "options": [{ "id", "value" }] }`; the effort option is
+`effort` for `claudeAgent` and `reasoningEffort` for `codex`.
+
+| Workflow | Role | Default |
+| --- | --- | --- |
+| `ralph` | `dispatcher` (writes only its answer file) | Claude Opus 5.5, high |
+| `ralph` | `worker` (full access) | GPT-6.2 Sol, high |
+| `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.5, high |
+| `review` (and ralph's reviews) | `members` (two providers or more) | Claude Opus 5.5 and GPT-6.2 Sol, high |
+| `review` | `synthesizer` | `null`: the first member |
+| `review` | `threshold` (every question) | 10 |
+| `architecture` | `authors` (exactly two) | Claude Opus 5.5 and GPT-6.2 Sol, high |
+| `architecture` | `judge` | GPT-6.2 Astra, high |
+
+Each run reads `models.json` once, in its `models` step, so edits apply to the
+next run without a restart and a resumed run keeps the models it started with.
+The defaults are explicit because the server default may be a provider without
+plan mode, such as Pi.
+
+### `ralph`: the ralph loop
+
+Port of Pitako's `/execute`: a dispatcher keeps the backlog, workers take one
+task at a time, a council reviews each task, and a final phase checks the whole
+branch against the spec. Each cycle:
+
+1. A dispatcher reads the spec, the backlog and the code, and writes its answer
+   to `.ralph/<spec-id>.dispatch.json` in the run's worktree: edits to the
+   backlog (`add`, `split`, `obsolete`, `update`), the project's acceptance
+   commands, a guide that every worker and review gets with its task, and the
+   one task to do next. It may write nothing else; the workflow validates the
+   answer against its schema and rejects it, and reverts the checkout, if
+   anything else changed. A rejected answer goes back to the same dispatcher
+   once. Applied answers are kept as `.ralph/<spec-id>.dispatch-<cycle>.json`;
+   an answer a stopped run never applied is offered to the next dispatcher as a
+   draft.
+2. A worker implements it in the run's worktree, for up to `maxAttempts`
+   attempts in the same thread.
+3. The workflow runs the task's metric and gates itself, and checks that the
+   gates did not change any file.
+4. When the gates pass, the council (the same round as the `review` workflow)
+   reviews the uncommitted change for completeness against the task's expected
+   result, correctness, and scope: work the task did not ask for, or that the
+   spec excludes, is a finding to remove. Besides the diff, the reviewers get the
+   files git ignores that changed since the dispatcher's answer, because a task
+   can keep its output out of git (records, measurements). Large sets are grouped
+   by folder; `.ralph/` and CodeGraph's `.codegraph/` index are left out. When
+   the worktree has a CodeGraph index, every brief tells the agent to search
+   with it first.
+   - `admit`: the workflow commits the task.
+   - `contested` (nothing to fix, but a score below 10 without a finding that
+     held up): it commits too, and records the dissent in the task's history.
+   - `revise`: the worker fixes the admitted findings in its thread, then the
+     gates and a new round with the earlier rounds as context run again. After
+     `maxRepairs` repairs (1) the task goes back to the dispatcher, pending,
+     with the findings.
+   - `conflict` (the task cannot be done as defined, for example its goal
+     needs something the spec excludes): no repair; the task goes back to the
+     dispatcher with the reason.
+   - `incomplete` (a reviewer failed or changed the checkout): asks a person
+     whether to retry the round, commit anyway, discard the attempt or stop.
+5. A task that does not end committed has its uncommitted work discarded.
+   Three attempts without improvement count as a stall; a second stall on the
+   same task, or a blocked worker, asks a person (in **Needs you**) whether to
+   give the dispatcher a note or stop.
+
+When nothing is pending, the dispatcher selects nothing and the cycle is the
+final phase, on the committed branch:
+
+1. The backlog's acceptance commands (the whole suite, type check, lint).
+2. A council review of the whole branch against the spec.
+3. A compliance agent derives every obligation of the spec and gives each one
+   evidence, or marks it as a gap.
+
+If all three pass, the run ends `complete`. Failed acceptance commands, the
+review's admitted findings and compliance gaps go back to the dispatcher, which
+must add tasks for them before anything else. If the review or compliance
+cannot finish, a person chooses: run the final phase again, finish anyway, or
+stop.
+
+The run also ends when it runs out of cycles (`partial`), or when a person stops
+it. Unless `maxCycles` fixes the limit, a run gets 2 cycles per task in the
+backlog plus 3, recounted every cycle, so the limit grows as the dispatcher adds
+tasks.
+Its result includes the council table of each reviewed task and the final
+phase's review and compliance, for the PR description.
+
+```sh
+t3 workflow start ralph --key <spec-id> \
+  --input '{"repo":"/abs/path/repo","spec":"specs/<spec-id>.md"}'
+```
+
+- `repo` must be a registered T3 project. `spec` is any Markdown file, relative
+  to `repo` or absolute; its name is the spec id. `notes` (a list of strings)
+  are added once to the backlog's human notes: host facts or rulings the agents
+  must follow.
+- With `worktree` (an existing linked worktree of `repo`, such as the starting
+  thread's), work happens there, on the branch checked out there, from its HEAD.
+  It must be on a branch, with nothing uncommitted; the run discards
+  uncommitted work in it, so nobody edits there while it runs. Without
+  `worktree`, work happens on branch `ralph/<spec-id>` in
+  `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`, from `base` (default HEAD).
+- The backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of
+  git. It survives between runs and can be edited by hand between them.
+- With `thread` (the starting thread's `T3CODE_THREAD_ID`), the run sends that
+  thread the task it picks, each attempt's gates, each review round, each
+  cycle's result, each question it asks and its end, as JSON. Each message is a
+  turn of the thread's agent, which shows the user what matters; T3 has no way
+  to post into a thread without one. A message goes out while the next agent
+  works; one that waits more than 10 minutes behind another turn is dropped.
+- Optional: `maxCycles` (a fixed limit; default 2 per task plus 3), `maxAttempts`
+  (3), `review` (true; false skips the council, not acceptance or compliance),
+  `maxRepairs` (1), and `dispatcher` / `worker` / `compliance` as
+  `{ "instanceId": "...", "model": "...", "options": [{ "id": "reasoningEffort", "value": "high" }] }`.
+  See [Models](#models).
+
+### `review`: council review
+
+The council skill (below) as a workflow, for automated use: members from at
+least two providers (see [Models](#models))
+review the same target in parallel, in plan mode, without seeing each other.
+Each scores three questions out of 10 (completeness, correctness, scope against
+the brief) and returns findings; a score below 10 needs a finding. If there are
+findings, a synthesizer checks each one against the code and gives it a
+disposition (`include` / `discard` / `uncertain`); evidence decides, not
+agreement. One run is one round:
+
+- `admit`: nothing to fix and every score at least `threshold` (10).
+- `revise`: at least one in-scope defect, missed requirement or out-of-scope
+  change to fix.
+- `contested`: nothing to fix, but a member scored below the threshold.
+- `conflict`: the brief cannot be met as written; a fix of the target cannot
+  satisfy it.
+- `incomplete`: a member or the synthesis failed, or a reviewer changed the checkout.
+
+The result includes the council table for a PR description. After fixing,
+start a new run with `prior` describing what was admitted, discarded and
+changed.
+
+```sh
+t3 workflow start review --key <name> --input '{"project":"/abs/path/repo",
+  "target":{"kind":"diff","reference":"what this is","base":"main"},
+  "brief":"requirements, non-goals and verification done"}'
+```
+
+`target.kind` is `diff` (the checkout against `base`, uncommitted changes
+included), or `plan`, `solution` or `codebase` with the text or paths in
+`target.material`. `checkout` reviews a worktree instead of the project root.
+
+### `architecture`: one plan for a decision
+
+Two architects from different providers each write a plan for the decision in
+a Markdown file, then each attacks the other's plan. A strict judge checks every
+attack against the code, accepts, rejects or marks it uncertain, and writes one
+plan. Then both architects attack that plan and the judge fixes it, round after
+round, while it accepts a blocker or major attack, for at most 5 rounds
+(`maxRounds`). The result is `.architecture/<id>/memo.md` in the checkout: the
+final plan first, then each round's attacks with their dispositions, the
+person's answers and the open disagreements. Outcome `complete`, or
+`unresolved` when the judge still accepted serious attacks after the last round,
+an agent did not answer, or the judge did not take in the person's answers.
+
+- Always one plan: the briefs forbid splitting the work into a plan and a
+  follow-up or `-extra` plan, and an option the person declines goes to the
+  plan's "Not in this plan".
+- The architects and the judge run with full access because Claude's plan mode
+  writes outside the checkout; each may write only its own file under
+  `.architecture/<id>/`, which git ignores. If anything else in the checkout
+  changes, the run stops; nothing is reverted.
+- Questions only a person can settle go to the thread named by `thread` (the
+  thread that started the run): it asks them in its chat, the run waits for the
+  answers, and the judge updates the plan. The same thread is told when the memo
+  is ready. Without `thread`, or if that thread is gone, they go to **Needs
+  you**.
+
+```sh
+t3 workflow start architecture --key <id>-1 --input '{"repo":"/abs/path/repo",
+  "decision":"/abs/path/.architecture/<id>.md","thread":"<T3CODE_THREAD_ID>"}'
+```
+
+Optional: `checkout` (a worktree to read instead of `repo`), `previous` (the memo
+of an earlier consultation), `maxRounds`, `authors`, `judge`. The `architecture`
+skill writes the decision file and starts the run.
+
+Tests: `node --test workflow/test/`.
+
+## `skills/`: the conversation drives
+
+Skills an agent reads inside a thread. The layout is flat, one level deep
+(`skills/<name>/SKILL.md`), because that is how Claude Code and Codex find
+skills. [Install](#install) links them.
+
+Four skills drive the workflows from a thread:
+
+- `ralph` starts the `ralph` workflow for a spec (with the `t3` CLI, since T3
+  does not give agents in threads its workflow tool), reports the run, relays
+  answers to the run's questions and summarizes the result.
+- `council` is the review on its own: say "council" in a thread and that
+  thread orchestrates two delegates from different providers, checks their
+  findings and fixes in rounds. The `review` workflow does the same with code
+  in charge of the rounds; `ralph` uses it for every task.
+- `architecture` anchors the problem, scouts the facts with read-only
+  subagents, grills the user (`grilling`), writes the decision file and starts
+  the `architecture` workflow with `thread` set, so the run's questions and its
+  memo come back to the same thread.
+- `plan` runs `architecture`, confirms the shared understanding with a scope
+  balance, and writes exactly one spec for `ralph`. Declined scope goes to the
+  spec's Exclusions, never to a second spec.
+
+`pre-pr` comes after: it pins the branch's base, cleans the diff (Ponytail,
+`verify-behavior`), runs the project's gates (`GATES.md`, which `gates`
+writes), gets a `council` review of the final diff, and reports
+`READY_TO_PUSH`, `READY_WITH_CAVEAT` or `BLOCKED`. It never commits or pushes.
+
+The rest are skills an agent loads on its own: investigation (`how`, `why`,
+`blast-radius`, `investigate-first`), design (`architecture-design`), the 20
+`principle-*`, writing (`technical-writing`, `unslop`), languages (`rust-*`,
+`typescript-best-practices`), verification skills for an app
+(`create-verification-skill`, `maintain-verification-skill`) and `reflect`.
+
+The agents the workflows start load these skills by name when they have them:
+`verify-behavior` (worker, reviewers, synthesis, compliance) and
+`scope-discipline` (dispatcher, worker, reviewers, synthesis), plus Ponytail's
+`ponytail` and `ponytail-review` from its plugin.
+
+Attribution for third-party skills: [THIRD_PARTY.md](THIRD_PARTY.md).

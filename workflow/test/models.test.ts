@@ -1,0 +1,39 @@
+// Run: node --test workflow/test/
+import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { DEFAULTS, MODELS_FILE, ralphModels, readModelsFile, reviewSettings } from "../lib/models.ts";
+
+const haiku = { instanceId: "claudeAgent", model: "claude-haiku-5-5" };
+const luna = { instanceId: "codex", model: "gpt-6-luna" };
+
+test("payload beats models.json beats the defaults", () => {
+  const file = { ralph: { worker: luna }, review: { threshold: 9 } };
+  const ralph = ralphModels(file, {});
+  assert.deepEqual(ralph.dispatcher, DEFAULTS.ralph.dispatcher);
+  assert.deepEqual(ralph.compliance, DEFAULTS.ralph.compliance);
+  assert.deepEqual(ralph.worker, luna);
+  assert.equal(ralph.review.threshold, 9);
+  assert.deepEqual(ralphModels(file, { worker: haiku }).worker, haiku);
+  const review = reviewSettings(file, { members: [haiku, luna] });
+  assert.deepEqual(review.members, [haiku, luna]);
+  assert.equal(review.synthesizer, null);
+  assert.equal(review.threshold, 9);
+  assert.equal(reviewSettings({}, { threshold: 7 }).threshold, 7);
+});
+
+test("a missing file means defaults; invalid JSON fails loudly", async () => {
+  assert.deepEqual(await readModelsFile(join(tmpdir(), "no-such-models.json")), {});
+  const broken = join(tmpdir(), `models-${process.pid}.json`);
+  await writeFile(broken, "{ nope");
+  await assert.rejects(readModelsFile(broken), /not valid JSON/);
+});
+
+test("the repository's models.json names every role", async () => {
+  const file = await readModelsFile(MODELS_FILE);
+  assert.ok(file.ralph?.dispatcher && file.ralph.worker && file.ralph.compliance);
+  assert.equal(file.review?.threshold, 10);
+  assert.ok((file.review?.members?.length ?? 0) >= 2);
+});

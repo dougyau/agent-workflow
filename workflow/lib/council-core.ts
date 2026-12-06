@@ -1,0 +1,343 @@
+// Council review: the pure parts (verdict, score table, briefs). No T3 globals, so it is testable
+// with plain `node --test`. Adapted from tstack's council skill (MIT, see THIRD_PARTY.md) for two
+// providers, with Pitako's three review questions (completeness, correctness, scope) and its
+// per-finding dispositions as the synthesis.
+import { skills } from "./skills.ts";
+
+/** The three questions every member answers, each scored out of 10. */
+export const DIMENSIONS = ["completeness", "correctness", "scope"] as const;
+export type Dimension = (typeof DIMENSIONS)[number];
+export type Scores = Readonly<Record<Dimension, number>>;
+
+export interface Finding {
+  readonly dimension: Dimension;
+  readonly severity: "blocker" | "major" | "minor" | "nit";
+  readonly file?: string;
+  readonly line?: number;
+  readonly claim: string;
+  readonly evidence: string;
+  readonly fix?: string;
+}
+
+export interface MemberReport {
+  /** null only when the member could not review. */
+  readonly scores: Scores | null;
+  readonly summary: string;
+  readonly findings: ReadonlyArray<Finding>;
+}
+
+export interface Disposition {
+  readonly id: string;
+  readonly decision: "include" | "discard" | "uncertain";
+  readonly classification: "scoped-defect" | "related-improvement" | "out-of-scope" | "uncertain";
+  readonly requirement: string | null;
+  readonly reason: string;
+}
+
+export interface Target {
+  readonly kind: "diff" | "plan" | "solution" | "codebase";
+  readonly reference: string;
+  readonly base?: string;
+  readonly material?: string;
+  readonly ignoredSince?: number;
+}
+
+export interface ModelChoice {
+  readonly instanceId: string;
+  readonly model: string;
+  readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string | number | boolean }>;
+}
+
+export const MIN_PROVIDERS = 2;
+
+/** Why these members cannot form a council, or undefined when they can. */
+export const membersProblem = (members: ReadonlyArray<ModelChoice>) => {
+  const providers = new Set(members.map((member) => member.instanceId));
+  return providers.size < MIN_PROVIDERS
+    ? `council needs members from at least ${MIN_PROVIDERS} providers; got ${[...providers].join(", ") || "none"}`
+    : undefined;
+};
+
+export const labelOf = (member: ModelChoice) => member.model;
+
+export interface MemberScore {
+  readonly member: string;
+  readonly scores: Scores | null;
+  readonly failed?: string;
+}
+
+/** The lowest of a member's three scores, or null when it gave none. */
+export const lowest = (scores: Scores | null) =>
+  scores === null ? null : Math.min(...DIMENSIONS.map((dimension) => scores[dimension]));
+
+export interface NumberedFinding extends Finding {
+  readonly id: string;
+  readonly member: string;
+}
+
+export type Verdict = "admit" | "revise" | "contested" | "conflict" | "incomplete";
+
+export interface Decision {
+  readonly verdict: Verdict;
+  readonly reason: string;
+  readonly dispositions: ReadonlyArray<Disposition>;
+}
+
+/** Number every member's findings `m<member>-<n>`, in member order. */
+export const numberFindings = (
+  reports: ReadonlyArray<{ readonly member: string; readonly report: MemberReport | null }>,
+): NumberedFinding[] =>
+  reports.flatMap(({ member, report }, index) =>
+    (report?.findings ?? []).map((finding, n) => ({ ...finding, id: `m${index + 1}-${n + 1}`, member })),
+  );
+
+/**
+ * Decide the round. Evidence decides through the dispositions; scores only gate admission.
+ * - incomplete: fewer than two members answered, the synthesis is missing, or the checkout changed.
+ * - conflict: the synthesis found that the brief cannot be met as written (a requirement collides
+ *   with an exclusion or another requirement), so no fix of the target can satisfy it.
+ * - revise: the synthesis included at least one finding.
+ * - contested: nothing included, but a member scored a question below the threshold without a
+ *   finding that held up.
+ * - admit: nothing included and every member scored every question at least the threshold.
+ */
+export const decide = (input: {
+  readonly scores: ReadonlyArray<MemberScore>;
+  readonly findings: ReadonlyArray<NumberedFinding>;
+  readonly dispositions: ReadonlyArray<Disposition> | null;
+  /** The synthesis's `conflict`, when it ran. */
+  readonly conflict?: string | null;
+  readonly threshold: number;
+  readonly mutated: boolean;
+}): Decision => {
+  // A member that gave no scores could not review: it does not count toward the minimum.
+  const answered = input.scores.filter((score) => score.failed === undefined && score.scores !== null);
+  const known = new Set(input.findings.map((finding) => finding.id));
+  // Keep one disposition per known finding; a missing one is uncertain, never an include.
+  const given = new Map((input.dispositions ?? []).filter((d) => known.has(d.id)).map((d) => [d.id, d]));
+  const dispositions: Disposition[] = input.findings.map((finding) => {
+    const found = given.get(finding.id);
+    if (!found) {
+      return { id: finding.id, decision: "uncertain", classification: "uncertain", requirement: null, reason: "no disposition" };
+    }
+    // Only an in-scope defect that is not a nit can be included.
+    const includable = found.classification === "scoped-defect" && finding.severity !== "nit";
+    return found.decision === "include" && !includable
+      ? { ...found, decision: found.classification === "uncertain" ? "uncertain" : "discard" }
+      : found;
+  });
+
+  if (input.mutated) {
+    return { verdict: "incomplete", reason: "a reviewer changed the checkout during the review", dispositions };
+  }
+  if (answered.length < MIN_PROVIDERS) {
+    const missing = input.scores.filter((score) => !answered.includes(score));
+    return {
+      verdict: "incomplete",
+      reason: `only ${answered.length} member(s) reviewed: ${missing.map((score) => `${score.member}: ${score.failed ?? "no scores"}`).join("; ")}`,
+      dispositions,
+    };
+  }
+  if (input.findings.length > 0 && input.dispositions === null) {
+    return { verdict: "incomplete", reason: "the synthesis did not finish", dispositions };
+  }
+  if (input.conflict) {
+    return { verdict: "conflict", reason: `the brief cannot be met as written: ${input.conflict}`, dispositions };
+  }
+  const included = dispositions.filter((d) => d.decision === "include");
+  if (included.length > 0) {
+    return { verdict: "revise", reason: `${included.length} finding(s) to fix: ${included.map((d) => d.id).join(", ")}`, dispositions };
+  }
+  const low = answered.filter((score) => {
+    const min = lowest(score.scores);
+    return min === null || min < input.threshold;
+  });
+  if (low.length > 0) {
+    return {
+      verdict: "contested",
+      reason: `no finding was included, but ${low.map((score) => `${score.member} gave ${scoreText(score.scores)}`).join(", ")} (threshold ${input.threshold})`,
+      dispositions,
+    };
+  }
+  return { verdict: "admit", reason: `no finding to fix; every score is at least ${input.threshold}`, dispositions };
+};
+
+/** What a round decided, as much as the next round and a repair need. */
+export interface RoundSummary {
+  readonly verdict: Verdict;
+  readonly findings: ReadonlyArray<NumberedFinding>;
+  readonly dispositions: ReadonlyArray<Disposition>;
+}
+
+/** "completeness 10, correctness 9, scope 10", or "no scores". */
+export const scoreText = (scores: Scores | null) =>
+  scores === null ? "no scores" : DIMENSIONS.map((dimension) => `${dimension} ${scores[dimension]}`).join(", ");
+
+const where = (finding: Finding) =>
+  finding.file ? ` (${finding.file}${finding.line !== undefined ? `:${finding.line}` : ""})` : "";
+
+const withDecision = (round: RoundSummary, decision: Disposition["decision"]) =>
+  round.findings.flatMap((finding) => {
+    const disposition = round.dispositions.find((d) => d.id === finding.id);
+    return disposition?.decision === decision ? [{ finding, disposition }] : [];
+  });
+
+/** Each finding the synthesis included, as text: what to fix, the evidence and why it counts. */
+export const includedFindings = (round: RoundSummary) =>
+  withDecision(round, "include").map(
+    ({ finding, disposition }) =>
+      `[${finding.id}] ${finding.dimension}, ${finding.severity}${where(finding)}: ${finding.claim}\n  Evidence: ${finding.evidence}` +
+      `${finding.fix ? `\n  Suggested fix: ${finding.fix}` : ""}\n  Why it counts: ${disposition.reason}`,
+  );
+
+/** The findings a repair must fix, for the worker. */
+export const repairText = (round: RoundSummary) =>
+  includedFindings(round)
+    .map((text) => `- ${text}`)
+    .join("\n");
+
+/** Earlier rounds and the repair since, for the next round's members. */
+export const priorText = (rounds: ReadonlyArray<RoundSummary>, changes: string) =>
+  [
+    ...rounds.map((round, index) => {
+      const lines = (decision: Disposition["decision"]) =>
+        withDecision(round, decision).map(({ finding, disposition }) => `- [${finding.id}] ${finding.claim} (${disposition.reason})`);
+      const admitted = lines("include");
+      const discarded = lines("discard");
+      return [
+        `Round ${index + 1}: ${round.verdict}.`,
+        admitted.length > 0 ? `Admitted, to be fixed:\n${admitted.join("\n")}` : "Nothing admitted.",
+        discarded.length > 0 ? `Discarded:\n${discarded.join("\n")}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }),
+    changes.trim() ? `Changes since, as the author reports them:\n${changes.trim()}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+/** The council table for a PR description, one column per round. */
+export const councilTable = (rounds: ReadonlyArray<ReadonlyArray<Pick<MemberScore, "member" | "scores">>>) => {
+  const members = [...new Set(rounds.flatMap((round) => round.map((score) => score.member)))];
+  const cell = (round: ReadonlyArray<Pick<MemberScore, "member" | "scores">>, member: string) => {
+    const scores = round.find((entry) => entry.member === member)?.scores;
+    return scores == null ? "no scores" : DIMENSIONS.map((dimension) => scores[dimension]).join(" · ");
+  };
+  return [
+    "## Council review",
+    "",
+    `Rounds: ${rounds.length}. Scores out of 10: completeness · correctness · scope.`,
+    "",
+    `| Delegate | ${rounds.map((_, index) => `Round ${index + 1}`).join(" | ")} |`,
+    `| --- | ${rounds.map(() => "---").join(" | ")} |`,
+    ...members.map((member) => `| ${member} | ${rounds.map((round) => cell(round, member)).join(" | ")} |`),
+  ].join("\n");
+};
+
+const section = (heading: string, body: string | undefined) =>
+  body?.trim() ? `## ${heading}\n\n${body.trim()}\n\n` : "";
+
+const targetSection = (target: Target, material: string) =>
+  `${section(`Target: ${target.kind}`, `${target.reference}${target.base ? ` (against ${target.base})` : ""}`)}${section("Material", material)}`;
+
+export const memberBrief = (input: {
+  readonly members: number;
+  readonly target: Target;
+  readonly material: string;
+  readonly brief: string;
+  readonly prior?: string;
+}) => `\
+You are one of ${input.members} members of a review council. Each member uses a model from a
+different provider and reviews the same target independently; you will not see the others' reports.
+
+You are read-only: do not edit files, commit, or delegate. Read anything in this checkout and run
+commands that write nothing (tests are fine if they only write ignored build output).
+
+Answer three questions about the target, against the brief. The brief's requirements define the scope.
+- completeness: does the target do everything the brief requires? A requirement it misses or only
+  half meets is a finding.
+- correctness: does what it does work, without breaking an existing guarantee or introducing a
+  failure? A concrete wrong behavior is a finding.
+- scope: does it stay inside the brief? Work the brief did not ask for (an unrequested feature,
+  refactor, rename, dependency or cleanup), work that belongs to another part of a larger plan, or
+  anything the brief excludes is a finding; its fix is to remove it.
+
+How to review:
+- Report only problems you can reach: a concrete input or path, a file and line, a failing command.
+  No speculative guards.
+- The trigger must happen in normal use: something a person does following the documentation, or
+  something agents commonly do (commit, create or switch branches, leave processes running, time
+  out). Say in evidence how likely it is: common, plausible or rare. A trigger that needs the
+  repository or environment set up on purpose (crafted ref or file names, unusual git or system
+  settings, an agent sabotaging the work) is at most a "nit", unless the damage would be grave and
+  unrecoverable, such as lost data.
+- Do not deduct points for missing permanent tests on narrow fixes, UI polish, or exotic edges when
+  the brief gives verification proof. Flag low-value or redundant new tests in the target.
+- Do not ask for more than the brief requires. A problem in code the target did not touch, or an
+  improvement the brief did not ask for, is at most a "nit" whose claim starts with "Out of scope:",
+  and it does not lower a score.
+
+${skills([
+  ["ponytail-review", "the quality of the change: logic, safety, risky code without tests, lines not needed"],
+  ["verify-behavior", "mode review-diff: whether the evidence shows the behavior the brief requires"],
+  ["scope-discipline", "whether a demand traces to the brief before you raise it"],
+])}\
+Return { scores, summary, findings }:
+- scores: { completeness, correctness, scope }, each out of 10. 10 = nothing to fix on that
+  question. Any score below 10 needs at least one finding of that dimension that explains it.
+  null only if you could not review.
+- findings: { dimension, severity, file?, line?, claim, evidence, fix? }. dimension is the question
+  it answers. severity is "blocker" (wrong behavior, data loss or a security hole), "major" (a real
+  defect, a missed requirement, or work outside the scope), "minor" or "nit". An empty list is a
+  valid answer.
+
+${section("Earlier rounds", input.prior ? `${input.prior}\n\nCheck that what was admitted is fixed. Do not raise again what was discarded unless you have new evidence.` : undefined)}\
+${section("Brief", input.brief)}\
+${targetSection(input.target, input.material)}`;
+
+export const synthesisBrief = (input: {
+  readonly target: Target;
+  readonly material: string;
+  readonly brief: string;
+  readonly reports: ReadonlyArray<{ readonly member: string; readonly report: MemberReport | null }>;
+  readonly findings: ReadonlyArray<NumberedFinding>;
+}) => `\
+You are the synthesizer of a review council. ${input.reports.length} members from different providers
+reviewed the same target independently. You are read-only: do not edit files, commit, or delegate.
+
+Check every finding against the code in this checkout yourself. Evidence decides, not how many
+members raised it: two members agreeing is not proof, and a split is not a tie to break by preference.
+
+Return { dispositions, conflict, summary }:
+- dispositions: exactly one per finding id below:
+  { id, decision: "include" | "discard" | "uncertain",
+    classification: "scoped-defect" | "related-improvement" | "out-of-scope" | "uncertain",
+    requirement, reason }
+  - scoped-defect: the target misses a requirement of the brief, breaks a requirement or an existing
+    guarantee, or does work outside the brief's scope. Cite the requirement, scope or exclusion in
+    requirement (null otherwise). Only a scoped-defect can be "include", and never a nit.
+  - related-improvement / out-of-scope: a suggestion beyond what the brief asks. Never include.
+  - A claim you could not confirm or refute is uncertain, never include.
+  - A defect whose trigger needs a contrived setup (the repository or environment prepared on
+    purpose, not normal use by a person or an agent) is discarded, unless the damage would be grave
+    and unrecoverable, such as lost data.
+  - Duplicates: include or keep one, discard the rest with reason "duplicate of <id>".
+- conflict: null, unless the brief cannot be met as written: meeting one of its requirements would
+  break an exclusion or another requirement, so no fix of the target can satisfy both. Then say
+  which ones collide. A defect the author can fix is never a conflict.
+- summary: the useful findings, the disagreements between members, and the next steps.
+
+${skills([
+  ["verify-behavior", "mode review-diff: whether a finding's evidence holds"],
+  ["scope-discipline", "whether a finding's demand traces to the brief"],
+])}\
+${section("Findings", JSON.stringify(input.findings, null, 2))}\
+${section(
+  "Member summaries",
+  input.reports
+    .map(({ member, report }) => `- ${member}: ${report ? `${scoreText(report.scores)}. ${report.summary}` : "did not answer"}`)
+    .join("\n"),
+)}\
+${section("Brief", input.brief)}\
+${targetSection(input.target, input.material)}`;

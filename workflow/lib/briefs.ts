@@ -1,0 +1,287 @@
+// Briefs for the ralph loop's agents. An agent sees only its brief and its checkout.
+import type { Backlog, Task, WorkerResult } from "./backlog.ts";
+import { skills } from "./skills.ts";
+
+const section = (heading: string, body: string) => (body.trim() ? `## ${heading}\n\n${body.trim()}\n\n` : "");
+
+const list = (items: ReadonlyArray<string>) => items.map((item) => `- ${item}`).join("\n");
+
+const CODEGRAPH = `This checkout has a CodeGraph index (.codegraph/). Use it first to find code, its callers and which
+module owns it: the codegraph_explore tool, or \`codegraph explore "<symbols or question>"\` in a shell.
+Use grep for literal text only.`;
+
+/** The spec, with the file it came from: the only copy that counts, wherever others live. */
+const spec = (context: Context) =>
+  (context.codegraph ? section("Code search", CODEGRAPH) : "") +
+  section(
+    `Spec ${context.specId}`,
+    `From ${context.specPath}. This text is the spec; another copy of it elsewhere does not count. ` +
+      `Other specs it names by id are looked for in the same folder first.\n\n${context.specText}`,
+  );
+
+const fenced = (value: unknown) => `\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\``;
+
+export interface Context {
+  readonly specId: string;
+  /** The spec file the run was started with. */
+  readonly specPath: string;
+  readonly specText: string;
+  readonly branch: string;
+  /** The checkout has a CodeGraph index (.codegraph/). */
+  readonly codegraph?: boolean;
+}
+
+/** Pending tasks in full; done and obsolete ones only as far as they still matter. */
+const compact = (tasks: ReadonlyArray<Task>) =>
+  tasks.map((task) =>
+    task.status === "pending"
+      ? task
+      : {
+          id: task.id,
+          title: task.title,
+          status: task.status,
+          ...(task.commit ? { commit: task.commit.slice(0, 12) } : {}),
+          ...(task.history.length > 0 ? { last: task.history[task.history.length - 1].reason } : {}),
+        },
+  );
+
+export interface AnswerFile {
+  /** Where the dispatcher writes its answer. */
+  readonly path: string;
+  /** The answer's JSON Schema. */
+  readonly schema: string;
+  /** An unapplied answer an earlier dispatcher left, if any. */
+  readonly draft: string | null;
+  /** Why the last answer was rejected, if it was. */
+  readonly rejection: string | undefined;
+}
+
+const EXAMPLE = {
+  select: "parse-dates",
+  changes: [
+    {
+      kind: "add",
+      task: {
+        id: "parse-dates",
+        title: "Parse ISO dates in the importer",
+        goal: "importer/parse.ts accepts ISO 8601 dates (spec R2).",
+        expectedResult: "Rows with ISO dates import; invalid dates are reported with the row number.",
+        specRefs: ["R2"],
+        dependsOn: [],
+        gates: [{ id: "tests", command: "npm test -- importer/parse", timeoutMs: 600000 }],
+        metric: null,
+      },
+      reason: "Spec R2; everything else reads dates.",
+    },
+  ],
+  acceptance: [{ id: "all", command: "npm test && npm run lint", timeoutMs: 3600000 }],
+  guide: "Tests live next to the code they cover. Never change the public CLI flags (spec Exclusions).",
+  reason: "Empty backlog: built from the spec; dates first because the other tasks depend on them.",
+};
+
+export const dispatcher = (context: Context, backlog: Backlog, answer: AnswerFile) => `\
+You are the dispatcher of a ralph loop for spec "${context.specId}". Each cycle you choose ONE task;
+a fresh worker implements it, the workflow runs its gates, a review council checks it for
+completeness, correctness and scope, and the workflow commits it.
+
+You do not change the code. Read the spec, the backlog and the code in this checkout (branch
+${context.branch}) as much as you need. The only file you write is your answer:
+
+    ${answer.path}
+
+Do not edit any other file, run commands that write, commit, or delegate: if anything else in the
+checkout changed, the workflow rejects the answer and reverts the checkout. Do not write a plan
+anywhere else. Write the answer in as many edits as you need. When the file holds the complete
+answer as valid JSON, return { summary }: one or two sentences on what you chose.
+
+The answer is one JSON object { select, changes, acceptance, guide, reason }, as the JSON Schema
+and the example at the end show:
+
+- changes: edits to the backlog, applied in order before select.
+  - { kind: "add", task, reason }: a new task. Ids are never reused.
+  - { kind: "split", id, tasks, reason }: replace a pending task with smaller ones.
+  - { kind: "obsolete", id, reason }: drop a pending task that is no longer needed.
+  - { kind: "update", id, patch, reason }: change a pending task's title, goal, expectedResult,
+    specRefs, dependsOn, gates or metric.
+  Done and obsolete tasks cannot change.
+- select: the id of one pending task whose dependsOn are all done. null only when no task is pending
+  and the spec is fully covered by done tasks. Then the workflow runs the final phase on the whole
+  branch: the acceptance commands, a council review against the spec, and a compliance check of
+  every obligation of the spec. What they find missing comes back to you as final-phase gaps.
+- acceptance: the project's complete verification, as gates: the whole test suite, type check,
+  lint, build; whatever the project and the spec require before the work counts as finished. Set it
+  when the backlog has none or it needs to change; otherwise null keeps it. It is required before
+  select can be null.
+- guide: instructions that hold for every task: rules of the spec a worker must follow everywhere,
+  where records go, a shared procedure, host facts. Every worker and every review gets the guide
+  with its task, so do not repeat it in the tasks: a task's goal says only what is particular to
+  it. Set it when the backlog has none or it needs to change; otherwise null keeps it. At most
+  16,000 characters.
+- reason: why this task now.
+
+Rules for tasks:
+- One task is one small unit a worker can finish and verify in one sitting. Order them with dependsOn.
+- id: letters, digits, ".", "_" or "-". title: at most 80 characters.
+- gates: at least one focused shell command, run with bash from the checkout root (or a relative
+  cwd inside it); exit 0 is a pass. Gates must not write files git tracks or sees (ignored files
+  are fine). Not the whole suite unless the task needs it. A gate times out after 30 minutes unless
+  it sets timeoutMs; set it for anything slower, with margin.
+- metric (optional, else null): a command whose last stdout line is a number, and the target number.
+  Use it when progress is gradual (failing tests left, type errors left).
+- If the backlog is empty, build it from the spec with "add" changes.
+- A task with a "stall" in its history can only be selected again if this same output updates its
+  goal, expectedResult, gates, metric or dependsOn.
+- Human notes outrank findings; findings outrank handoffs. The code outranks all of them.
+- The guide and the tasks name the spec by the path given with it below, never another copy.
+- Final-phase gaps: add tasks that close them before anything else; every gap must end up covered by
+  a task, or explain in reason why it is not a real gap.
+
+${section("Previous answer was rejected", answer.rejection ? `Fix this and answer again:\n\n${answer.rejection}` : "")}\
+${section("Earlier draft", answer.draft ? `An earlier dispatcher left an answer that was never applied, possibly unfinished, at ${answer.draft}. Reuse what still holds; it is not your answer until you write it to ${answer.path}.` : "")}\
+${section("Final-phase gaps", list(backlog.finalGaps ?? []))}\
+${section("Guide", backlog.guide ?? "None yet.")}\
+${section("Acceptance", (backlog.acceptance ?? []).length > 0 ? fenced(backlog.acceptance) : "None yet.")}\
+${section("Human notes", list(backlog.human))}\
+${section("Findings", list(backlog.findings))}\
+${section("Backlog", fenced(compact(backlog.tasks)))}\
+${skills([
+  ["ponytail", "tasks that ask for the smallest change that does the whole job"],
+  ["scope-discipline", "every task and change traces to the spec, a human note or a finding"],
+])}\
+${spec(context)}\
+${section("Answer schema", `\`\`\`json\n${answer.schema}\n\`\`\``)}\
+${section("Example answer", fenced(EXAMPLE))}`;
+
+/** The same dispatcher, after the workflow rejected its answer file. */
+export const dispatcherRetry = (path: string, rejection: string) => `\
+The workflow rejected your answer in ${path}:
+
+${rejection}
+
+Fix the file and return { summary } again. The same rules hold: write only that file.`;
+
+export const worker = (context: Context, backlog: Backlog, task: Task) => {
+  const deps = task.dependsOn
+    .map((id) => backlog.tasks.find((candidate) => candidate.id === id))
+    .filter((dep): dep is Task => dep !== undefined)
+    .map((dep) => `${dep.id}: ${dep.title}${dep.commit ? ` (commit ${dep.commit.slice(0, 12)})` : ""}`);
+  return `\
+Implement ONE task of spec "${context.specId}" in this checkout (branch ${context.branch}).
+
+- Do only this task. Do not pick another one, and do not edit the backlog under .ralph/.
+- Stay inside its goal. A review council rejects work the task did not ask for: other tasks' work,
+  unrequested features, refactors, renames, dependencies or cleanups, and anything the spec
+  excludes. If the task cannot be done without such work, report it in findings instead.
+- Do not commit, switch branches or rewrite history. The workflow commits when the gates pass.
+- When you think it is done, run what you need to be confident, but not the whole suite. The
+  workflow then runs the task's gates itself.
+
+Return { work, status, remaining, findings?, handoff? }:
+- work: what you changed.
+- status: "complete" (ready for the gates), "continue" (progress made, more to do),
+  "gaps" (you cannot make further progress), or "blocked" (needs a human decision; say which in remaining).
+- remaining: what is still left, one item per entry. Empty when complete.
+- findings: only facts that change how this or another task should be done.
+- handoff: the current state of the code for this task (files, seams, metric value), not a narrative.
+
+${section("Guide for every task", backlog.guide ?? "")}\
+${section("Task", fenced(task))}\
+${section("Done dependencies", list(deps))}\
+${section("Handoff from earlier attempts", backlog.handoffs[task.id] ?? "")}\
+${section("Human notes", list(backlog.human))}\
+${section("Findings", list(backlog.findings))}\
+${skills([
+  ["ponytail", "the smallest change that does the whole task"],
+  ["scope-discipline", "before you widen the work or its verification"],
+  ["verify-behavior", "mode verify, before you report the task complete"],
+])}\
+${spec(context)}`;
+};
+
+export const retry = (attempt: number, previous: WorkerResult, diagnosis: string) => `\
+Attempt ${attempt} on the same task. The workflow ran the checks after your last report
+(status "${previous.status}") and the task is not done yet:
+
+${diagnosis || "(no failure detail)"}
+
+Continue the task. Return the same shape as before.`;
+
+/** The council's brief for one task's change: the task is the scope, the gates are the proof. */
+export const review = (context: Context, backlog: Backlog, task: Task) => {
+  const others = backlog.tasks
+    .filter((other) => other.id !== task.id && other.status !== "obsolete")
+    .map((other) => `${other.id} (${other.status}): ${other.title}`);
+  return `\
+This change implements ONE task of spec "${context.specId}", in a loop that commits one task at a time.
+- completeness: the task's goal and expected result, read with the spec below, are the requirements.
+  Work that belongs to another task of the backlog is not missing here.
+- scope: the task's goal and specRefs, and the spec's scope and exclusions, are the limits. Work
+  that belongs to another task, or that no task asks for, is outside the scope of this change.
+- The change includes the files git ignores listed after the diff, when the task or the spec keeps
+  its output out of git (records, measurements). Review them as part of the work; a task whose
+  whole output is ignored has an empty diff.
+
+The workflow already ran the task's gates on this change and all of them passed:
+${task.gates.map((gate) => `- ${gate.id}: ${gate.command}`).join("\n")}
+
+${section("Task", fenced({ id: task.id, title: task.title, goal: task.goal, expectedResult: task.expectedResult, specRefs: task.specRefs }))}\
+${section("Guide the dispatcher gave every task", backlog.guide ?? "")}\
+${section("Other tasks", list(others))}\
+${spec(context)}`;
+};
+
+export const repair = (attempt: number, findings: string) => `\
+Attempt ${attempt} on the same task. Your change passed the gates, but a review council found problems
+that must be fixed before it can be committed:
+
+${findings}
+
+Fix exactly these. A completeness finding is a requirement still missing; a scope finding is work to
+remove. Do not add tests, helpers or other changes beyond what the fixes need. The workflow runs the
+gates and the review again afterwards. Return the same shape as before.`;
+
+const doneTasks = (backlog: Backlog) =>
+  backlog.tasks
+    .filter((task) => task.status === "done")
+    .map((task) => `${task.id}: ${task.title}${task.commit ? ` (commit ${task.commit.slice(0, 12)})` : ""}`);
+
+/** The council's brief for the final review: the whole branch against the whole spec. */
+export const finalReview = (context: Context, backlog: Backlog) => `\
+This branch (${context.branch}) is meant to implement ALL of spec "${context.specId}", one task per
+commit; the loop now believes it is finished. Review the whole branch against the spec.
+- completeness: every requirement and acceptance criterion of the spec below.
+- correctness: the branch as a whole, including how the tasks fit together.
+- scope: the spec's scope and exclusions. Work the spec does not ask for is outside the scope.
+
+The workflow already ran the project's acceptance commands on this branch and all of them passed:
+${(backlog.acceptance ?? []).map((gate) => `- ${gate.id}: ${gate.command}`).join("\n")}
+
+${section("Done tasks", list(doneTasks(backlog)))}\
+${section("Guide the dispatcher gave every task", backlog.guide ?? "")}\
+${section("Human notes", list(backlog.human))}\
+${spec(context)}`;
+
+/** One read-only agent that checks every obligation of the spec against the finished branch. */
+export const compliance = (context: Context, backlog: Backlog) => `\
+You check whether branch ${context.branch}, in this checkout, fulfills spec "${context.specId}".
+You are read-only: do not edit files, commit, or delegate. Read anything and run commands that write
+nothing.
+
+1. Derive the inventory of ALL obligations from the spec below: requirements, acceptance criteria,
+   constraints, expected behavior and exclusions, wherever they appear in it. Not the task list: the
+   tasks are how the loop split the work, and they may have missed something.
+2. For each obligation, find the evidence in the code: a file and line, a test, a command you ran
+   and its output. A claim without evidence is not fulfilled.
+
+Return { obligations, verdict, summary }:
+- obligations: { requirement, source (the spec section or line), status, evidence }. status is
+  "fulfilled", "gap" (missing, partial or contradicted; evidence says what is missing), or
+  "not-applicable" (evidence says why).
+- verdict: "fulfilled" when there are obligations and none is a gap; "gaps" when at least one is;
+  "blocked" when you could not check (say why in summary).
+- summary: what is missing, briefly.
+
+${section("Done tasks", list(doneTasks(backlog)))}\
+${section("Human notes", list(backlog.human))}\
+${skills([["verify-behavior", "mode verify, to judge whether the evidence shows each obligation"]])}\
+${spec(context)}`;
