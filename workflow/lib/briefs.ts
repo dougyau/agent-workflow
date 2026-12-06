@@ -5,8 +5,13 @@ const section = (heading: string, body: string) => (body.trim() ? `## ${heading}
 
 const list = (items: ReadonlyArray<string>) => items.map((item) => `- ${item}`).join("\n");
 
+const CODEGRAPH = `This checkout has a CodeGraph index (.codegraph/). Use it first to find code, its callers and which
+module owns it: the codegraph_explore tool, or \`codegraph explore "<symbols or question>"\` in a shell.
+Use grep for literal text only.`;
+
 /** The spec, with the file it came from: the only copy that counts, wherever others live. */
 const spec = (context: Context) =>
+  (context.codegraph ? section("Code search", CODEGRAPH) : "") +
   section(
     `Spec ${context.specId}`,
     `From ${context.specPath}. This text is the spec; another copy of it elsewhere does not count. ` +
@@ -21,6 +26,8 @@ export interface Context {
   readonly specPath: string;
   readonly specText: string;
   readonly branch: string;
+  /** The checkout has a CodeGraph index (.codegraph/). */
+  readonly codegraph?: boolean;
 }
 
 /** Pending tasks in full; done and obsolete ones only as far as they still matter. */

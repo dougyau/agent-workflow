@@ -310,6 +310,7 @@ export default workflow(
           brief: A.threadQuestionsBrief(setup.id, planPath, questions),
           returns: ThreadReply,
           quiet: "7 days",
+          timeout: "8 days",
         })) as AgentResult;
         if (reply.outcome !== "done") return yield* inNeedsYou(batch, questions);
         return A.repliedAnswers(questions, reply.value as A.ThreadReply);
@@ -428,6 +429,7 @@ export default workflow(
           openQuestions,
           disagreements: judgment.disagreements,
         }),
+        timeout: "2 hours",
       });
     }
     return {

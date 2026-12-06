@@ -132,8 +132,11 @@ export const mergeBase = (cwd: string, base: string, branch = "HEAD") => git(cwd
 export const IGNORED_LIST_MAX = 100;
 export const IGNORED_CHANGED_MAX = 5_000;
 export const IGNORED_SCAN_MAX = 100_000;
-/** Ignored folders that are the workflow's own state, never a task's output. */
-const OWN_STATE = new Set([".ralph", ".git"]);
+/**
+ * Ignored folders that are never a task's output: the run's own state, git, and CodeGraph's
+ * index, which updates itself as files change.
+ */
+const OWN_STATE = new Set([".ralph", ".git", ".codegraph"]);
 
 /**
  * At most IGNORED_LIST_MAX lines for these paths: each path, or else the deepest folders that
