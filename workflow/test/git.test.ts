@@ -1,7 +1,7 @@
 // Run: node --test workflow/test/
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -22,7 +22,8 @@ import {
 } from "../lib/git.ts";
 
 const repo = () => {
-  const dir = mkdtempSync(join(tmpdir(), "ralph-git-"));
+  // git reports real paths, and on macOS tmpdir() sits behind the /var -> /private/var link.
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ralph-git-")));
   execFileSync("git", ["init", "--quiet", dir]);
   writeFileSync(join(dir, ".gitignore"), ".investigations/\ntarget/\n.ralph/\n*.log\n");
   return dir;

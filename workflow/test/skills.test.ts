@@ -11,7 +11,7 @@ const task = { id: "a", title: "A", goal: "g", expectedResult: "r", specRefs: []
 const skillsOf = (brief: string) => (brief.split("## Skills")[1] ?? "").split("\n## ")[0];
 
 test("each role asks for the skills Pitako gave it, by the names Claude and Codex use", () => {
-  const dispatcher = skillsOf(Brief.dispatcher(context, backlog, { path: "/a.json", schema: "{}", draft: null, rejection: undefined }));
+  const dispatcher = skillsOf(Brief.dispatcher(context, backlog, { path: "/a.json", backlog: "/b.json", schema: "{}", draft: null, rejection: undefined }));
   assert.match(dispatcher, /`ponytail:ponytail` in Claude, `\$ponytail:ponytail` in Codex/);
   assert.match(dispatcher, /scope-discipline/);
 
@@ -29,4 +29,19 @@ test("each role asks for the skills Pitako gave it, by the names Claude and Code
   const synthesis = skillsOf(C.synthesisBrief({ target, material: "m", brief: "b", reports: [], findings: [] }));
   assert.match(synthesis, /scope-discipline/);
   assert.doesNotMatch(synthesis, /ponytail/);
+});
+
+test("the dispatcher brief lists the tasks and gaps and points at the backlog file, so a large backlog still fits", () => {
+  // Like the run that broke: 45 tasks of about 3,400 characters each made a 214,000-character brief.
+  const big = (id: number): B.Task =>
+    ({ ...task, id: `t${id}`, title: `Task ${id}`, goal: "g".repeat(3000), dependsOn: id > 0 ? [`t${id - 1}`] : [], progress: { best: null, stalls: 0 }, history: [] }) as unknown as B.Task;
+  const tasks = Array.from({ length: 45 }, (_, id) => big(id));
+  const finalGaps = Array.from({ length: 45 }, (_, id) => `gap ${id} ${"h".repeat(2000)}`);
+  const findings = Array.from({ length: 20 }, (_, id) => `finding ${id} ${"f".repeat(2000)}`);
+  const brief = Brief.dispatcher(context, { ...backlog, tasks, finalGaps, findings }, { path: "/a.json", backlog: "/repo/.ralph/s.backlog.json", schema: "{}", draft: null, rejection: undefined });
+  assert.ok(brief.length < 30_000, `brief has ${brief.length} characters`);
+  assert.match(brief, /Every task in full .* is in \/repo\/\.ralph\/s\.backlog\.json/);
+  assert.match(brief, /^- t44 \[pending\] Task 44; after: t43$/m);
+  assert.match(brief, /Each in full under finalGaps in \/repo\/\.ralph\/s\.backlog\.json/);
+  assert.doesNotMatch(brief, /g{1000}|h{1000}|f{1000}/);
 });
