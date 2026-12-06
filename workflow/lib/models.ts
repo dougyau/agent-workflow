@@ -17,6 +17,12 @@ const SOL: ModelChoice = {
   options: [{ id: "reasoningEffort", value: "high" }],
 };
 
+const ASTRA: ModelChoice = {
+  instanceId: "codex",
+  model: "gpt-6.2-astra",
+  options: [{ id: "reasoningEffort", value: "high" }],
+};
+
 /**
  * Used when neither the payload nor models.json names a model. Always explicit: the project or
  * server default may be a provider without plan mode (Pi), or one that waits on approvals.
@@ -24,6 +30,8 @@ const SOL: ModelChoice = {
 export const DEFAULTS = {
   ralph: { dispatcher: OPUS, worker: SOL, compliance: OPUS },
   review: { members: [OPUS, SOL] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
+  // Astra judges: it tends to be the strictest.
+  architecture: { authors: [OPUS, SOL] as ReadonlyArray<ModelChoice>, judge: ASTRA },
 } as const;
 
 export interface ModelsFile {
@@ -37,6 +45,12 @@ export interface ModelsFile {
     readonly members?: ReadonlyArray<ModelChoice>;
     readonly synthesizer?: ModelChoice | null;
     readonly threshold?: number;
+  };
+  readonly architecture?: {
+    /** The two architects who each write a plan and attack the other's. */
+    readonly authors?: ReadonlyArray<ModelChoice>;
+    /** Verifies the attacks and writes the final plan. */
+    readonly judge?: ModelChoice;
   };
 }
 
@@ -74,4 +88,12 @@ export const reviewSettings = (
   members: payload.members ?? file.review?.members ?? DEFAULTS.review.members,
   synthesizer: payload.synthesizer ?? file.review?.synthesizer ?? DEFAULTS.review.synthesizer,
   threshold: payload.threshold ?? file.review?.threshold ?? DEFAULTS.review.threshold,
+});
+
+export const architectureModels = (
+  file: ModelsFile,
+  payload: { readonly authors?: ReadonlyArray<ModelChoice>; readonly judge?: ModelChoice },
+) => ({
+  authors: payload.authors ?? file.architecture?.authors ?? DEFAULTS.architecture.authors,
+  judge: payload.judge ?? file.architecture?.judge ?? DEFAULTS.architecture.judge,
 });

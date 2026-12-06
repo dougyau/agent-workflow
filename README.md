@@ -23,28 +23,31 @@ Everything is installed as symlinks into this checkout, so pulling updates it.
    ```
 
    It links every `workflow/*.ts` into `~/.t3/workflows/` (or
-   `$T3CODE_WORKFLOWS`) and the ready skills, `ralph` and `council`, into
+   `$T3CODE_WORKFLOWS`) and the ready skills, `ralph`, `council`,
+   `architecture`, `plan` and `grilling`, into
    `~/.claude/skills/` and `~/.codex/skills/`. It never replaces a real file or
    folder: it reports it as `skip` and exits 1. If the user has their own
-   `ralph` or `council` skill, ask before moving it aside.
+   skill with one of those names, ask before moving it aside.
 
    Options: `--all-skills` (every skill, including the ones still to adapt,
    see [Pending](#pending)), `--skills a,b`, `--workflow-dir DIR`,
    `--skill-dir DIR` (repeat for several), `--uninstall` (removes only links
    into this repository).
 4. **Verify.**
-   - `ls -l ~/.t3/workflows/` shows `ralph.ts` and `review.ts` pointing here.
+   - `ls -l ~/.t3/workflows/` shows `ralph.ts`, `review.ts` and
+     `architecture.ts` pointing here.
    - T3 loads them without restarting. If it rejects a file, the Workflows page
      (command palette: **Open workflows**) shows the error under Definitions.
-   - `ls -l ~/.claude/skills/ ~/.codex/skills/` shows `ralph` and `council`.
+   - `ls -l ~/.claude/skills/ ~/.codex/skills/` shows the five skills.
      New agent sessions pick them up; running ones may not.
    - Optional: `node --test workflow/test/` (Node 22.18 or later) runs the
      workflow tests.
 5. **Tell the user** what was linked and anything reported as `skip` or
    `warn`.
 
-To use it: say "ralph" in a thread to run a spec through the loop, or
-"council" for a review. The rest of this file explains both parts.
+To use it: say "plan" in a thread to plan work into a spec, "ralph" to run a
+spec through the loop, "architecture" to settle a design, or "council" for a
+review. The rest of this file explains both parts.
 
 ## `workflow/`: code drives
 
@@ -76,6 +79,8 @@ Each agent role takes its model from, in order: the run's input, then
 | `review` (and ralph's reviews) | `members` (two providers or more) | Claude Opus 5.5 and GPT-6.2 Sol, high |
 | `review` | `synthesizer` | `null`: the first member |
 | `review` | `threshold` (every question) | 10 |
+| `architecture` | `authors` (exactly two) | Claude Opus 5.5 and GPT-6.2 Sol, high |
+| `architecture` | `judge` | GPT-6.2 Astra, high |
 
 Each run reads `models.json` once, in its `models` step, so edits apply to the
 next run without a restart and a resumed run keeps the models it started with.
@@ -203,6 +208,41 @@ t3 workflow start review --key <name> --input '{"project":"/abs/path/repo",
 included), or `plan`, `solution` or `codebase` with the text or paths in
 `target.material`. `checkout` reviews a worktree instead of the project root.
 
+### `architecture`: one plan for a decision
+
+Two architects from different providers each write a plan for the decision in
+a Markdown file, then each attacks the other's plan. A strict judge checks every
+attack against the code, accepts, rejects or marks it uncertain, and writes one
+plan. Then both architects attack that plan and the judge fixes it, round after
+round, while it accepts a blocker or major attack, for at most 5 rounds
+(`maxRounds`). The result is `.architecture/<id>/memo.md` in the checkout: the
+final plan first, then each round's attacks with their dispositions, the
+person's answers and the open disagreements. Outcome `complete`, or
+`unresolved` when the judge still accepted serious attacks after the last round
+or an agent did not answer.
+
+- Always one plan: the briefs forbid splitting the work into a plan and a
+  follow-up or `-extra` plan, and an option the person declines goes to the
+  plan's "Not in this plan".
+- The architects and the judge run with full access because Claude's plan mode
+  writes outside the checkout; each may write only its own file under
+  `.architecture/<id>/`, which git ignores. If anything else in the checkout
+  changes, the run stops; nothing is reverted.
+- Questions only a person can settle go to the thread named by `thread` (the
+  thread that started the run): it asks them in its chat, the run waits for the
+  answers, and the judge updates the plan. The same thread is told when the memo
+  is ready. Without `thread`, or if that thread is gone, they go to **Needs
+  you**.
+
+```sh
+t3 workflow start architecture --key <id>-1 --input '{"repo":"/abs/path/repo",
+  "decision":"/abs/path/.architecture/<id>.md","thread":"<T3CODE_THREAD_ID>"}'
+```
+
+Optional: `checkout` (a worktree to read instead of `repo`), `previous` (the memo
+of an earlier consultation), `maxRounds`, `authors`, `judge`. The `architecture`
+skill writes the decision file and starts the run.
+
 Tests: `node --test workflow/test/`.
 
 ## `skills/`: the conversation drives
@@ -211,7 +251,7 @@ Skills an agent reads inside a thread. The layout is flat, one level deep
 (`skills/<name>/SKILL.md`), because that is how Claude Code and Codex find
 skills. [Install](#install) links them.
 
-Two skills drive the workflows from a thread:
+Four skills drive the workflows from a thread:
 
 - `ralph` starts the `ralph` workflow for a spec (with the `t3` CLI, since T3
   does not give agents in threads its workflow tool), reports the run, relays
@@ -220,13 +260,18 @@ Two skills drive the workflows from a thread:
   thread orchestrates two delegates from different providers, checks their
   findings and fixes in rounds. The `review` workflow does the same with code
   in charge of the rounds; `ralph` uses it for every task.
+- `architecture` anchors the problem, scouts the facts with read-only
+  subagents, grills the user (`grilling`), writes the decision file and starts
+  the `architecture` workflow with `thread` set, so the run's questions and its
+  memo come back to the same thread.
+- `plan` runs `architecture`, confirms the shared understanding with a scope
+  balance, and writes exactly one spec for `ralph`. Declined scope goes to the
+  spec's Exclusions, never to a second spec.
 
 ### Pending
 
 - Several skills still mention Pitako, CodeGraph or LSP (`how`, `blast-radius`,
   `why`, `verify-behavior` and the `## Pitako` section in each `principle-*`).
   They need to be adapted to the MCP tools available in Claude or Codex.
-- `plan` was not copied: it depends on pi-subagents and has to be rewritten so
-  it starts the `architecture` workflow.
 
 Attribution for third-party skills: [THIRD_PARTY.md](THIRD_PARTY.md).
