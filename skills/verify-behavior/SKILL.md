@@ -55,7 +55,7 @@ agent, phase, gate, model, loop, repair authority, or dependency certification.
 Start from behavior owned by the active project and its declared testing scope.
 Read one root `GATES.md`. Resolve the current Git worktree root, or canonical cwd
 outside Git. For an explicitly selected project, use that project instead.
-Never substitute the installed Pitako package or an unrelated ancestor.
+Never substitute an unrelated ancestor.
 
 Treat the guide as ordinary Markdown, without a required schema or headings.
 Use its prerequisites, focused and complete procedures, exact commands and cwd,
@@ -64,32 +64,13 @@ Cross-check consequential claims against manifests, CI, wrappers, or tests.
 Discover uncovered obligations when guidance is missing or stale. Ordinary
 verification does not authorize maintaining the guide.
 
-In Pitako, verify owned composition, rules, resources, adapters, and instruction
-assembly through controlled external boundaries. This does not certify Pi, SDK,
-pi-subagents, providers, classifiers, CodeGraph, or LSP. Reading an external
-boundary grants no certification or repair task. Other projects retain authorized
-integration requirements from their scope, contracts, and active guide.
+Verify what the project owns through its external boundaries. Reading a
+dependency, provider or tool grants no duty to certify or repair it. Integration
+requirements come from the project's scope, contracts and active guide.
 
 A guide cannot waive a required gate, authorize changes, replace independent
 review, or turn skipped or unrun checks into passes. Honor explicit user
 requirements and raise genuine conflicts rather than silently replacing them.
-
-### Repository codemode procedure
-
-If the active guide provides `scripts/verification-recipe-v1.js`, load it from
-the active project root. Follow that guide's complete source-loading example.
-Use actual `tools.read` without offset or limit, reject failed, non-string, or
-truncated reads before evaluation, and require `version === 1` and callable `run`.
-Pass the resolved root and a unique absolute owned evidence directory to ordinary
-built-in codemode. No plan binding, managed tool, or classifier is required.
-Projects without the asset retain ordinary discovery.
-
-Await nested calls. Leave routine bash timeout and codemode `timeout_ms` unset
-for the recipe. Inspect logs and observed exits, errors, interruptions, and
-capture failures. Enclosing script success alone is not check success. Stop the
-ordered procedure at the first failed or interrupted command and name unrun
-obligations. Preserve partial evidence and settle owned work before replacing it.
-Do not add a detached runner, heartbeat, settings change, or second factory.
 
 ## Select and observe evidence
 
@@ -131,12 +112,9 @@ gates. Diagnostic success does not waive final gates or independent review.
 An unavailable prerequisite leaves dependent checks unproven; useful independent
 checks may still run within authority. Do not impose arbitrary run caps.
 
-Known diagnosis stays within the assignment. For an authorized consultation or
-escalation, use `oracle` through pi-subagents with the scope, evidence, uncertainty,
-and specific question. Check that the profile is available before dispatch.
-If it is unavailable, report the blocker rather than substituting architect.
-The architecture and review skills are explicit workflows, not the default
-escalation route. A worker result is not coordinator acceptance.
+Known diagnosis stays within the assignment. When you are stuck, report the
+scope, evidence, uncertainty and the specific question to whoever assigned the
+work instead of widening it. A worker result is not coordinator acceptance.
 
 ### Triage a failing check before choosing an edit
 

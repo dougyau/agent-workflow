@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install this repository's T3 workflows and skills as symlinks, so a `git pull` updates them.
 #
-#   scripts/install.sh                  workflows + the ready skills (ralph, council, architecture, plan, grilling)
+#   scripts/install.sh                  workflows + the ready skills (ralph, council, architecture, plan, grilling,
+#                                       verify-behavior, scope-discipline)
 #   scripts/install.sh --all-skills     workflows + every skill in skills/
 #   scripts/install.sh --skills a,b     workflows + the named skills
 #   scripts/install.sh --uninstall      remove every link that points into this repository
@@ -15,7 +16,7 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Skills that work without Pitako. The others still mention Pitako, CodeGraph or LSP.
-ready_skills=(ralph council architecture plan grilling)
+ready_skills=(ralph council architecture plan grilling verify-behavior scope-discipline)
 
 workflow_dir="${T3CODE_WORKFLOWS:-$HOME/.t3/workflows}"
 skill_dirs=()

@@ -1,5 +1,6 @@
 // Briefs for the ralph loop's agents. An agent sees only its brief and its checkout.
 import type { Backlog, Task, WorkerResult } from "./backlog.ts";
+import { skills } from "./skills.ts";
 
 const section = (heading: string, body: string) => (body.trim() ? `## ${heading}\n\n${body.trim()}\n\n` : "");
 
@@ -143,6 +144,10 @@ ${section("Acceptance", (backlog.acceptance ?? []).length > 0 ? fenced(backlog.a
 ${section("Human notes", list(backlog.human))}\
 ${section("Findings", list(backlog.findings))}\
 ${section("Backlog", fenced(compact(backlog.tasks)))}\
+${skills([
+  ["ponytail", "tasks that ask for the smallest change that does the whole job"],
+  ["scope-discipline", "every task and change traces to the spec, a human note or a finding"],
+])}\
 ${spec(context)}\
 ${section("Answer schema", `\`\`\`json\n${answer.schema}\n\`\`\``)}\
 ${section("Example answer", fenced(EXAMPLE))}`;
@@ -185,6 +190,11 @@ ${section("Done dependencies", list(deps))}\
 ${section("Handoff from earlier attempts", backlog.handoffs[task.id] ?? "")}\
 ${section("Human notes", list(backlog.human))}\
 ${section("Findings", list(backlog.findings))}\
+${skills([
+  ["ponytail", "the smallest change that does the whole task"],
+  ["scope-discipline", "before you widen the work or its verification"],
+  ["verify-behavior", "mode verify, before you report the task complete"],
+])}\
 ${spec(context)}`;
 };
 
@@ -273,4 +283,5 @@ Return { obligations, verdict, summary }:
 
 ${section("Done tasks", list(doneTasks(backlog)))}\
 ${section("Human notes", list(backlog.human))}\
+${skills([["verify-behavior", "mode verify, to judge whether the evidence shows each obligation"]])}\
 ${spec(context)}`;
