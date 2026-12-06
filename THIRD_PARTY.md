@@ -15,7 +15,9 @@ relative links between skills were rewritten to match.
 
 `council` comes from [tstack](https://github.com/t3dotgg/tstack/tree/main/skills/council)
 (commit `1a1d7b076a63`, MIT, Copyright (c) 2026 Theo Browne), changed from three
-providers to two, with a note that two members agreeing is not proof. The
+providers to two, with a note that two members agreeing is not proof, and a
+rule that a finding needs a trigger from normal use, not a contrived setup,
+unless the damage would be grave and unrecoverable. The
 `review` workflow (`workflow/lib/council-core.ts`) adapts its reviewer rules.
 
 `verify-behavior` adapts three retired pstack skills into one contract.

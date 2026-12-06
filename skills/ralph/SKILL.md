@@ -88,7 +88,9 @@ answers are kept as `.ralph/<spec-id>.dispatch-<cycle>.json`.
 
 Report the run id, the branch and the worktree, then end your turn. A run takes
 minutes to hours. Do not poll it in a loop and do not edit, commit or check out
-anything in its worktree while it runs.
+anything in its worktree while it runs: the run discards uncommitted work and
+undoes any commit it did not make itself. Never start a second run in a worktree
+while one is running there.
 
 ## Progress in this thread
 
@@ -120,7 +122,9 @@ The run stops and asks a person, under **Needs you**, when:
 - a worker reports it is blocked, or a task stalls twice (`decide-<cycle>`):
   `replan` (with a note for the dispatcher, required) or `stop`;
 - a review round could not finish (`review-decide-<cycle>-<round>`): `retry`,
-  `admit` (commit anyway, reason required), `discard` or `stop`;
+  `admit` (commit anyway, reason required), `discard` or `stop`. If a reviewer
+  changed the checkout, `retry` and `admit` first run the task's gates again,
+  and the attempt is discarded if they fail;
 - the final phase's review or compliance check could not finish
   (`final-decide-<cycle>`): `retry` (run the final phase again), `accept`
   (finish as complete, reason required) or `stop`.

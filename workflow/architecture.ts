@@ -316,6 +316,8 @@ export default workflow(
         return A.repliedAnswers(questions, reply.value as A.ThreadReply);
       });
     let batch = 0;
+    // The judge did not take in the user's answers: its plan may contradict them.
+    let answersLost = false;
     const settleQuestions = Effect.gen(function* () {
       while (judgment.questions.length > 0 && batch < 3) {
         batch++;
@@ -327,7 +329,10 @@ export default workflow(
           returns: Judgment,
           timeout: "2 hours",
         })) as AgentResult;
-        if (updated.outcome !== "done") return;
+        if (updated.outcome !== "done") {
+          answersLost = true;
+          return;
+        }
         judgeThread = updated.thread;
         judgment = updated.value as A.Judgment;
       }
@@ -336,7 +341,8 @@ export default workflow(
     yield* intact("answers-0");
 
     // -- 4. both attack the final plan until the judge accepts nothing serious ---------------------
-    let outcome: "complete" | "unresolved" = "complete";
+    // Plans one architect did not cross-attack have not survived both.
+    let outcome: "complete" | "unresolved" = crossSilent.length > 0 ? "unresolved" : "complete";
     const earlier: A.Settled[] = rounds[0].settled.slice();
     for (let round = 1; round <= maxRounds; round++) {
       const reports = (yield* Effect.all(
@@ -365,6 +371,8 @@ export default workflow(
         break;
       }
       const roundName = `Round ${round} on the final plan${quiet.length > 0 ? ` (${quiet.join("; ")})` : ""}`;
+      // A plan one architect did not attack has not survived both.
+      if (quiet.length > 0) outcome = "unresolved";
       if (attacks.length === 0) {
         rounds.push({ name: roundName, settled: [] });
         break;
@@ -395,6 +403,9 @@ export default workflow(
       if (A.serious(settled).length === 0) break;
       if (round === maxRounds) outcome = "unresolved";
     }
+    if (answersLost) outcome = "unresolved";
+    // Questions the judge still asks after the last batch were never put to the user: they stay open.
+    else if (batch >= 3) answers.push(...A.repliedAnswers(judgment.questions, { answers: [] }));
 
     // -- memo ---------------------------------------------------------------------------------------
     yield* step(

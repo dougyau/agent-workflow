@@ -231,8 +231,8 @@ round, while it accepts a blocker or major attack, for at most 5 rounds
 (`maxRounds`). The result is `.architecture/<id>/memo.md` in the checkout: the
 final plan first, then each round's attacks with their dispositions, the
 person's answers and the open disagreements. Outcome `complete`, or
-`unresolved` when the judge still accepted serious attacks after the last round
-or an agent did not answer.
+`unresolved` when the judge still accepted serious attacks after the last round,
+an agent did not answer, or the judge did not take in the person's answers.
 
 - Always one plan: the briefs forbid splitting the work into a plan and a
   follow-up or `-extra` plan, and an option the person declines goes to the

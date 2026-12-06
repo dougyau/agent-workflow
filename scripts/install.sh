@@ -91,11 +91,18 @@ echo "# checks"
 if ! command -v t3 >/dev/null 2>&1; then
   echo "warn   t3 is not on PATH: the workflows need T3 Code and the skills call its CLI" >&2
   problems=$((problems + 1))
-elif t3 workflow list 2>&1 | grep -qi "workflows are off"; then
-  echo "warn   workflows are off: turn on Settings -> Labs -> Workflows in T3 Code" >&2
-  problems=$((problems + 1))
 else
-  echo "ok     t3 workflows are on"
+  listed=true
+  out="$(t3 workflow list 2>&1)" || listed=false
+  if grep -qi "workflows are off" <<<"$out"; then
+    echo "warn   workflows are off: turn on Settings -> Labs -> Workflows in T3 Code" >&2
+    problems=$((problems + 1))
+  elif ! $listed; then
+    echo "warn   t3 workflow list failed: $out" >&2
+    problems=$((problems + 1))
+  else
+    echo "ok     t3 workflows are on"
+  fi
 fi
 
 if [ "$problems" -gt 0 ]; then

@@ -63,11 +63,15 @@ passed. A failed required gate is `BLOCKED`.
 
 Run the `council` skill on the complete final diff against the base. Give it the
 scope, the requirements and the user's decisions with where they came from, and
-the gate results. Reviewers judge; you fix.
+the gate results. Here the council only returns findings: it does not edit
+files or a PR description. Reviewers judge; you fix.
 
 Before fixing a finding the council admits, write down the requirement or
 guarantee it breaks, its source, the consequence of leaving it, and the
-smallest fix. Improvements and out-of-scope observations do not block readiness
+smallest fix. A finding whose trigger needs a contrived setup (the `council`
+skill says which) goes in the report as a note and is not fixed here, unless
+the damage would be grave and unrecoverable, such as lost data: then it is
+material. Improvements and out-of-scope observations do not block readiness
 just because they are real; a grave out-of-scope risk (data loss, security) can
 block it, but does not authorize an out-of-scope fix. Ask the user before adding
 a product guarantee.
@@ -97,8 +101,9 @@ check with its result, and remaining risks or unavailable checks.
   clean (nothing staged, unstaged or relevantly untracked), and
   `git diff <base>...HEAD` is exactly the reviewed diff.
 - `READY_WITH_CAVEAT`: no known blocker, but a stated limit, such as a
-  provisional base or an unavailable optional check. A provisional base can
-  never be `READY_TO_PUSH`.
-- `BLOCKED`: no clear base or merge-base, an empty diff, uncommitted scoped
-  changes, secrets or residue, a failed or unavailable required gate, an open
+  provisional base, an unavailable optional check, or uncommitted fixes this
+  run made and the review covered (the user commits them). A provisional base
+  can never be `READY_TO_PUSH`.
+- `BLOCKED`: no clear base or merge-base, an empty diff, other uncommitted
+  scoped changes, secrets or residue, a failed or unavailable required gate, an open
   material finding, or no complete review.

@@ -31,19 +31,29 @@ export const runCommand = (
     let stdout = "";
     let stderr = "";
     let timedOut = false;
-    const child = spawn(command, args, { cwd: options.cwd, stdio: ["ignore", "pipe", "pipe"] });
+    // Its own process group, so a timeout also ends what it started in the background.
+    const child = spawn(command, args, { cwd: options.cwd, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const kill = (signal: "SIGTERM" | "SIGKILL") => {
+      try {
+        process.kill(-child.pid!, signal);
+      } catch {
+        child.kill(signal);
+      }
+    };
     const timer =
       options.timeoutMs === undefined
         ? undefined
         : setTimeout(() => {
             timedOut = true;
-            child.kill("SIGTERM");
-            setTimeout(() => child.kill("SIGKILL"), 5000).unref();
+            kill("SIGTERM");
+            setTimeout(() => kill("SIGKILL"), 5000).unref();
           }, options.timeoutMs);
     child.stdout.on("data", (chunk) => (stdout = tail(stdout + chunk, max * 2)));
     child.stderr.on("data", (chunk) => (stderr = tail(stderr + chunk, max * 2)));
     const finish = (code: number | null, extra = "") => {
       if (timer) clearTimeout(timer);
+      // Nothing the command started may go on writing once it has timed out.
+      if (timedOut) kill("SIGKILL");
       resolve({
         code,
         timedOut,

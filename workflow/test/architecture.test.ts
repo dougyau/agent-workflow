@@ -90,7 +90,7 @@ test("the memo puts the plan first, then the attacks per round, answers and disa
     disagreements: ["Z vs W"],
   });
   assert.ok(text.indexOf("Do Y.") < text.indexOf("## How this plan was reached"));
-  assert.match(text, /Status: unresolved \(the judge still accepted/);
+  assert.match(text, /Status: unresolved \(a serious attack still accepted/);
   assert.match(text, /\| x1-1 \| opus → plan of sol \| major \| flaw \| a \\\| b \| accept \| seen in a\.ts \|/);
   assert.match(text, /### Round 1 on the final plan\n\nNo attacks\./);
   assert.match(text, /- q1: Keep Z\? → accepted: yes/);

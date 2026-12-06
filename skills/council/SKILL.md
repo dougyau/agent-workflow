@@ -38,6 +38,17 @@ For a code review, ask each delegate for a score out of 10.
 Tell code-review delegates not to deduct points for missing permanent tests on
 narrow fixes, UI polish, or exotic edges when the author provides verification
 proof, and to flag low-value or redundant new tests in the diff.
+
+Tell code-review delegates that a finding must name a trigger that happens in
+normal use: something a person does following the documentation, or something
+agents commonly do (commit, create or switch branches, leave processes
+running, time out). A setting or action the documentation supports is normal
+use even when it is uncommon. Each finding states its likelihood: common,
+plausible or rare. A trigger that needs the repository or environment set up on purpose
+(crafted ref or file names, unusual git or system settings, an agent
+sabotaging the run) is a note, never a defect to fix, unless the damage would
+be grave and unrecoverable, such as lost data. Apply the same test when you
+check their findings.
 Count each full review pass as one round.
 A fresh review after fixes starts a new round.
 

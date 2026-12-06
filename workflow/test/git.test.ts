@@ -1,11 +1,25 @@
 // Run: node --test workflow/test/
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { groupPaths, IGNORED_CHANGED_MAX, IGNORED_LIST_MAX, ignoredChanges, useWorktree } from "../lib/git.ts";
+import { runShell } from "../lib/exec.ts";
+import {
+  commitAll,
+  fingerprint,
+  groupPaths,
+  headSha,
+  IGNORED_CHANGED_MAX,
+  IGNORED_LIST_MAX,
+  ignoredChanges,
+  ralphBase,
+  resetToHead,
+  status,
+  uncommitTo,
+  useWorktree,
+} from "../lib/git.ts";
 
 const repo = () => {
   const dir = mkdtempSync(join(tmpdir(), "ralph-git-"));
@@ -13,6 +27,12 @@ const repo = () => {
   writeFileSync(join(dir, ".gitignore"), ".investigations/\ntarget/\n.ralph/\n*.log\n");
   return dir;
 };
+
+const gitIn = (dir: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir });
+
+const branchOf = (dir: string) =>
+  execFileSync("git", ["symbolic-ref", "HEAD"], { cwd: dir, encoding: "utf8" }).trim().replace(/^refs\/heads\//, "");
 
 const write = (dir: string, path: string, mtime?: Date) => {
   mkdirSync(join(dir, path, ".."), { recursive: true });
@@ -98,4 +118,85 @@ test("useWorktree refuses the main checkout, a detached HEAD and another reposit
   const other = committed();
   await assert.rejects(useWorktree({ repo: other.dir, path: detached }), /not a worktree of/);
   await assert.rejects(useWorktree({ repo: dir, path: join(dir, "missing") }), /does not exist/);
+});
+
+
+test("fingerprint sees a change to any untracked file, however long the file list", async () => {
+  const dir = repo();
+  gitIn(dir, "add", ".gitignore");
+  gitIn(dir, "commit", "--quiet", "-m", "base");
+  // Over 8000 characters of paths: the first file sorts first, where a cut output would drop it.
+  for (let index = 0; index < 400; index++) write(dir, `untracked/${String(index).padStart(3, "0")}-${"n".repeat(20)}.txt`);
+  const before = await fingerprint(dir);
+  writeFileSync(join(dir, `untracked/000-${"n".repeat(20)}.txt`), "changed");
+  assert.notEqual(await fingerprint(dir), before);
+});
+
+test("an agent's commits become staged changes, and a reset to the cycle's start drops them", async () => {
+  const dir = repo();
+  gitIn(dir, "add", ".gitignore");
+  gitIn(dir, "commit", "--quiet", "-m", "base");
+  const start = await headSha(dir);
+  write(dir, "work.txt");
+  gitIn(dir, "add", "work.txt");
+  gitIn(dir, "commit", "--quiet", "-m", "agent");
+
+  await uncommitTo(dir, branchOf(dir), start);
+  assert.equal(await headSha(dir), start);
+  assert.match(await status(dir), /work\.txt/);
+  await uncommitTo(dir, branchOf(dir), start); // nothing moved: no change
+
+  gitIn(dir, "commit", "--quiet", "-m", "agent again");
+  const branch = branchOf(dir);
+  gitIn(dir, "switch", "--quiet", "-c", "elsewhere");
+  await assert.rejects(resetToHead(dir, branch, start), /on elsewhere, not the run's branch/);
+  // A tag named like the branch must not make another branch pass for it.
+  gitIn(dir, "switch", "--quiet", "-c", `heads/${branch}`);
+  gitIn(dir, "switch", "--quiet", branch);
+  gitIn(dir, "tag", branch);
+  gitIn(dir, "switch", "--quiet", `heads/${branch}`);
+  await assert.rejects(resetToHead(dir, branch, start), /not the run's branch/);
+  gitIn(dir, "switch", "--quiet", branch);
+  await resetToHead(dir, branchOf(dir), start);
+  assert.equal(await headSha(dir), start);
+  assert.equal(await status(dir), "");
+  assert.equal(await commitAll(dir, branchOf(dir), "nothing"), start);
+});
+
+test("a timed-out command also ends what it started in the background", async () => {
+  const result = await runShell("sleep 5 & wait", { cwd: tmpdir(), timeoutMs: 200 });
+  assert.equal(result.timedOut, true);
+  assert.ok(result.ms < 2000, `took ${result.ms} ms`);
+});
+
+test("a timed-out command leaves nothing behind that ignores SIGTERM and writes later", async () => {
+  const marker = join(mkdtempSync(join(tmpdir(), "ralph-exec-")), "late");
+  await runShell(`(trap '' TERM; sleep 0.5; touch ${marker}) >/dev/null 2>&1 & wait`, { cwd: tmpdir(), timeoutMs: 200 });
+  await new Promise((done) => setTimeout(done, 900));
+  assert.equal(existsSync(marker), false);
+});
+
+test("ralphBase finds where ralph's commits for a spec began, past commits that are not its own", async () => {
+  const dir = repo();
+  gitIn(dir, "add", ".gitignore");
+  gitIn(dir, "commit", "--quiet", "-m", "base");
+  assert.equal(await ralphBase(dir, "s"), undefined);
+  const base = await headSha(dir);
+  for (const [file, message] of [["a", "ralph(s): a Add a"], ["x", "someone else"], ["b", "ralph(s): b Add b"], ["c", "ralph(other): c"]]) {
+    write(dir, file);
+    gitIn(dir, "add", file);
+    gitIn(dir, "commit", "--quiet", "-m", message);
+  }
+  assert.equal(await ralphBase(dir, "s"), base);
+
+  const sha256 = mkdtempSync(join(tmpdir(), "ralph-git-"));
+  execFileSync("git", ["init", "--quiet", "--object-format=sha256", sha256]);
+  write(sha256, "a");
+  gitIn(sha256, "add", "a");
+  gitIn(sha256, "commit", "--quiet", "-m", "base");
+  const base256 = await headSha(sha256);
+  write(sha256, "b");
+  gitIn(sha256, "add", "b");
+  gitIn(sha256, "commit", "--quiet", "-m", "ralph(s): b Add b");
+  assert.equal(await ralphBase(sha256, "s"), base256);
 });

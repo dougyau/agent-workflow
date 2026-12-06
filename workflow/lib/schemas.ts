@@ -145,4 +145,3 @@ export const Compliance = Schema.Struct({
 
 // Backlog, gate reports and selections are validated by lib/backlog.ts; the journal keeps them as JSON.
 export const Json = Schema.Json;
-

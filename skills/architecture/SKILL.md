@@ -107,8 +107,9 @@ decision. Models normally come from `models.json` next to the installed
 workflow (`readlink -f ~/.t3/workflows/architecture.ts`): authors Claude Opus 5.5
 and GPT-6.2 Sol, judge GPT-6.2 Astra.
 
-Report the run id and end your turn. The run takes from tens of minutes to
-hours. Do not poll it. The user can follow each agent's thread on the Workflows
+Report the run id and end your turn. Tell the user not to edit or commit in
+`<checkout>` while the run works: any change stops it. The run takes from tens
+of minutes to hours. Do not poll it. The user can follow each agent's thread on the Workflows
 page (command palette: **Open workflows**).
 
 ## 6. Questions from the run
