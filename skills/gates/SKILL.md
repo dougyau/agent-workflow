@@ -1,6 +1,6 @@
 ---
 name: gates
-description: Create or update a project's root GATES.md only on explicit user request through /skill:gates. Natural-language arguments select the target and bounded maintenance scope.
+description: Create or update a project's root GATES.md only on explicit user request (`/gates` in Claude, `$gates` in Codex). Natural-language arguments select the target and bounded maintenance scope.
 disable-model-invocation: true
 ---
 
@@ -22,7 +22,7 @@ Inspect relevant manifests and lockfiles, CI, project documentation, wrappers, t
 
 Cross-check consequential claims against those sources. A targeted read-only help or version probe is allowed for a material uncertainty. Do not run setup or a complete suite merely to document its command. If sources disagree or a prerequisite is unknown, label the unresolved procedure and what must be confirmed instead of inventing a command or claiming readiness.
 
-Select checks for the active project's own behavior and declared testing scope. Reading an external boundary does not authorize dependency certification or repair. Document authorized integration requirements from the project's scope, contracts, and active guide, not Pitako's distributed stack. Do not turn out-of-scope external checks into acceptance, preflight, or final gates.
+Select checks for the active project's own behavior and declared testing scope. Reading an external boundary does not authorize dependency certification or repair. Document authorized integration requirements from the project's scope, contracts, and active guide. Do not turn out-of-scope external checks into acceptance, preflight, or final gates.
 
 ## Write the guide
 

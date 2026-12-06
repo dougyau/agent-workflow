@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # Install this repository's T3 workflows and skills as symlinks, so a `git pull` updates them.
 #
-#   scripts/install.sh                  workflows + the ready skills (ralph, council, architecture, plan, grilling,
-#                                       verify-behavior, scope-discipline)
-#   scripts/install.sh --all-skills     workflows + every skill in skills/
+#   scripts/install.sh                  workflows + every skill in skills/
 #   scripts/install.sh --skills a,b     workflows + the named skills
 #   scripts/install.sh --uninstall      remove every link that points into this repository
 #
@@ -15,22 +13,20 @@
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Skills that work without Pitako. The others still mention Pitako, CodeGraph or LSP.
-ready_skills=(ralph council architecture plan grilling verify-behavior scope-discipline)
 
 workflow_dir="${T3CODE_WORKFLOWS:-$HOME/.t3/workflows}"
 skill_dirs=()
-skills=("${ready_skills[@]}")
+skills=()
+for dir in "$repo"/skills/*/; do skills+=("$(basename "$dir")"); done
 uninstall=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --all-skills) skills=(); for dir in "$repo"/skills/*/; do skills+=("$(basename "$dir")"); done ;;
     --skills) IFS=, read -r -a skills <<<"${2:?--skills needs a list}"; shift ;;
     --workflow-dir) workflow_dir="${2:?--workflow-dir needs a folder}"; shift ;;
     --skill-dir) skill_dirs+=("${2:?--skill-dir needs a folder}"); shift ;;
     --uninstall) uninstall=true ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift

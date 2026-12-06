@@ -3,13 +3,6 @@ name: investigate-first
 description: Diagnose ambiguous failures before editing. Use for unknown causes, intermittent behavior, performance regressions, or investigations needing evidence-ranked hypotheses.
 ---
 
-## Pitako default
-
-Use **lite** unless the user asks for another level. Keep architectural explanations in full sentences.
-Do not load this skill and the full Ponytail body in the same turn.
-Do not use full, ultra, or wenyan unless the user asks.
-Persisted writing (code, comments, commits, docs, PR text) stays normal prose.
-
 # Investigate first
 
 Gather evidence before changing product code.

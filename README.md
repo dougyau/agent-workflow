@@ -29,15 +29,12 @@ Everything is installed as symlinks into this checkout, so pulling updates it.
    ```
 
    It links every `workflow/*.ts` into `~/.t3/workflows/` (or
-   `$T3CODE_WORKFLOWS`) and the ready skills, `ralph`, `council`,
-   `architecture`, `plan`, `grilling`, `verify-behavior` and
-   `scope-discipline`, into
+   `$T3CODE_WORKFLOWS`) and every skill in `skills/` into
    `~/.claude/skills/` and `~/.codex/skills/`. It never replaces a real file or
    folder: it reports it as `skip` and exits 1. If the user has their own
    skill with one of those names, ask before moving it aside.
 
-   Options: `--all-skills` (every skill, including the ones still to adapt,
-   see [Pending](#pending)), `--skills a,b`, `--workflow-dir DIR`,
+   Options: `--skills a,b`, `--workflow-dir DIR`,
    `--skill-dir DIR` (repeat for several), `--uninstall` (removes only links
    into this repository).
 4. **Verify.**
@@ -45,7 +42,8 @@ Everything is installed as symlinks into this checkout, so pulling updates it.
      `architecture.ts` pointing here.
    - T3 loads them without restarting. If it rejects a file, the Workflows page
      (command palette: **Open workflows**) shows the error under Definitions.
-   - `ls -l ~/.claude/skills/ ~/.codex/skills/` shows the seven skills.
+   - `ls -l ~/.claude/skills/ ~/.codex/skills/` shows the skills, `ralph`,
+     `plan` and `pre-pr` among them.
      New agent sessions pick them up; running ones may not.
    - Optional: `node --test workflow/test/` (Node 22.18 or later) runs the
      workflow tests.
@@ -283,15 +281,20 @@ Four skills drive the workflows from a thread:
   balance, and writes exactly one spec for `ralph`. Declined scope goes to the
   spec's Exclusions, never to a second spec.
 
+`pre-pr` comes after: it pins the branch's base, cleans the diff (Ponytail,
+`verify-behavior`), runs the project's gates (`GATES.md`, which `gates`
+writes), gets a `council` review of the final diff, and reports
+`READY_TO_PUSH`, `READY_WITH_CAVEAT` or `BLOCKED`. It never commits or pushes.
+
+The rest are skills an agent loads on its own: investigation (`how`, `why`,
+`blast-radius`, `investigate-first`), design (`architecture-design`), the 20
+`principle-*`, writing (`technical-writing`, `unslop`), languages (`rust-*`,
+`typescript-best-practices`), verification skills for an app
+(`create-verification-skill`, `maintain-verification-skill`) and `reflect`.
+
 The agents the workflows start load these skills by name when they have them:
 `verify-behavior` (worker, reviewers, synthesis, compliance) and
 `scope-discipline` (dispatcher, worker, reviewers, synthesis), plus Ponytail's
 `ponytail` and `ponytail-review` from its plugin.
-
-### Pending
-
-- Several skills still mention Pitako, CodeGraph or LSP (`how`, `blast-radius`,
-  `why` and the `## Pitako` section in each `principle-*`).
-  They need to be adapted to the MCP tools available in Claude or Codex.
 
 Attribution for third-party skills: [THIRD_PARTY.md](THIRD_PARTY.md).
