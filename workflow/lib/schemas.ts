@@ -36,6 +36,11 @@ export const Payload = Schema.Struct({
   maxRepairs: Schema.optional(Schema.Number),
   /** Notes for the dispatcher and workers, as if a person had answered them (host facts, rulings). */
   notes: Schema.optional(Schema.Array(Schema.String)),
+  /**
+   * The thread that started the run (its T3CODE_THREAD_ID). It gets each cycle's result, each
+   * question and the end as JSON.
+   */
+  thread: Schema.optional(Schema.String),
 });
 
 export const Gate = Schema.Struct({

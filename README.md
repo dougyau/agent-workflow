@@ -113,7 +113,9 @@ branch against the spec. Each cycle:
    spec excludes, is a finding to remove. Besides the diff, the reviewers get the
    files git ignores that changed since the dispatcher's answer, because a task
    can keep its output out of git (records, measurements). Large sets are grouped
-   by folder.
+   by folder; `.ralph/` and CodeGraph's `.codegraph/` index are left out. When
+   the worktree has a CodeGraph index, every brief tells the agent to search
+   with it first.
    - `admit`: the workflow commits the task.
    - `contested` (nothing to fix, but a score below 10 without a finding that
      held up): it commits too, and records the dissent in the task's history.
@@ -169,6 +171,12 @@ t3 workflow start ralph --key <spec-id> \
   `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`, from `base` (default HEAD).
 - The backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of
   git. It survives between runs and can be edited by hand between them.
+- With `thread` (the starting thread's `T3CODE_THREAD_ID`), the run sends that
+  thread each cycle's result, each question it asks and its end, as JSON. Each
+  message is a turn of the thread's agent, which shows the user what matters;
+  T3 has no way to post into a thread without one. A cycle's message goes out
+  while the next dispatcher works; one that waits more than 10 minutes behind
+  another turn is dropped.
 - Optional: `maxCycles` (a fixed limit; default 2 per task plus 3), `maxAttempts`
   (3), `review` (true; false skips the council, not acceptance or compliance),
   `maxRepairs` (1), and `dispatcher` / `worker` / `compliance` as
