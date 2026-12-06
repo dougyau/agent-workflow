@@ -31,5 +31,24 @@
     ],
     "synthesizer": null,
     "threshold": 10
+  },
+  "architecture": {
+    "authors": [
+      {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [{ "id": "effort", "value": "high" }]
+      },
+      {
+        "instanceId": "codex",
+        "model": "gpt-6.2-sol",
+        "options": [{ "id": "reasoningEffort", "value": "high" }]
+      }
+    ],
+    "judge": {
+      "instanceId": "codex",
+      "model": "gpt-6.2-astra",
+      "options": [{ "id": "reasoningEffort", "value": "high" }]
+    }
   }
 }
