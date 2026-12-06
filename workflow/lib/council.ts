@@ -2,7 +2,7 @@
 // Call it from a workflow body with a unique `prefix` per round; it names its steps after it.
 import * as Core from "./council-core.ts";
 import { runCommand } from "./exec.ts";
-import { fingerprint } from "./git.ts";
+import { fingerprint, ignoredChanges } from "./git.ts";
 import { io } from "./io.ts";
 
 const { agent, step } = T3;
@@ -51,6 +51,8 @@ export const Target = Schema.Struct({
   base: Schema.optional(Schema.String),
   /** Other kinds: the text to review, or the paths to read. */
   material: Schema.optional(Schema.String),
+  /** diff: also list files git ignores that changed after this time (epoch ms). */
+  ignoredSince: Schema.optional(Schema.Number),
 });
 
 const Prepared = Schema.Struct({ material: Schema.String, before: Schema.String });
@@ -64,11 +66,20 @@ const git = async (cwd: string, args: string[]) => {
   return result.stdout;
 };
 
-/** The diff of the checkout against `base`, untracked files listed, or a stat when it is too big. */
-const diffMaterial = async (checkout: string, base: string) => {
+/**
+ * The diff of the checkout against `base`, untracked files listed, or a stat when it is too big.
+ * With `ignoredSince`, also the ignored files that changed since then: work kept out of git.
+ */
+const diffMaterial = async (checkout: string, base: string, ignoredSince?: number) => {
   const diff = await git(checkout, ["diff", "--no-color", base]);
   const untracked = (await git(checkout, ["ls-files", "--others", "--exclude-standard"])).trim();
-  const extra = untracked ? `\n\nUntracked files (read them in the checkout):\n${untracked}` : "";
+  const ignored = ignoredSince === undefined ? [] : await ignoredChanges(checkout, ignoredSince);
+  const extra =
+    (untracked ? `\n\nUntracked files (read them in the checkout):\n${untracked}` : "") +
+    (ignored.length > 0
+      ? `\n\nFiles git ignores that changed during this work. They are part of the change when the task ` +
+        `or the spec keeps its output out of git; read them in the checkout:\n${ignored.join("\n")}`
+      : "");
   if (diff.length <= MAX_DIFF) return `\`\`\`diff\n${diff}\n\`\`\`${extra}`;
   const stat = await git(checkout, ["diff", "--stat", base]);
   return `The diff is too large to include. Read it with \`git diff ${base}\` in the checkout.\n\n\`\`\`\n${stat}\n\`\`\`${extra}`;
@@ -110,7 +121,9 @@ export const round = (prefix: string, input: RoundInput) =>
       { returns: Prepared },
       io(async () => ({
         material:
-          target.kind === "diff" ? await diffMaterial(input.checkout, target.base ?? "HEAD") : (target.material ?? ""),
+          target.kind === "diff"
+            ? await diffMaterial(input.checkout, target.base ?? "HEAD", target.ignoredSince)
+            : (target.material ?? ""),
         before: await fingerprint(input.checkout),
       })),
     );

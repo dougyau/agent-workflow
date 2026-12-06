@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { mustRun, runCommand } from "./exec.ts";
 
@@ -100,3 +100,70 @@ export const resetToHead = async (cwd: string) => {
 
 /** Where `branch` left `base`: the commit a review of the whole branch compares with. */
 export const mergeBase = (cwd: string, base: string, branch = "HEAD") => git(cwd, "merge-base", base, branch);
+
+export const IGNORED_LIST_MAX = 100;
+export const IGNORED_CHANGED_MAX = 5_000;
+export const IGNORED_SCAN_MAX = 100_000;
+/** Ignored folders that are the workflow's own state, never a task's output. */
+const OWN_STATE = new Set([".ralph", ".git"]);
+
+/**
+ * At most IGNORED_LIST_MAX lines for these paths: each path, or else the deepest folders that
+ * bring the count under the limit, each as one line with its count of changed files.
+ */
+export const groupPaths = (paths: ReadonlyArray<string>): string[] => {
+  if (paths.length <= IGNORED_LIST_MAX) return paths.map((path) => `- ${path}`);
+  const deepest = Math.max(...paths.map((path) => path.split("/").length));
+  for (let depth = deepest - 1; depth >= 1; depth--) {
+    const groups = new Map<string, string[]>();
+    for (const path of paths) {
+      const parts = path.split("/");
+      const key = parts.length > depth ? `${parts.slice(0, depth).join("/")}/` : path;
+      groups.set(key, [...(groups.get(key) ?? []), path]);
+    }
+    if (groups.size <= IGNORED_LIST_MAX) {
+      return [...groups].map(([key, members]) =>
+        members.length === 1 ? `- ${members[0]}` : `- ${key} (${members.length} changed files)`,
+      );
+    }
+  }
+  return [`- ${paths[0].split("/")[0]}/ (${paths.length} changed files)`];
+};
+
+/**
+ * Files git ignores that changed after `since` (epoch ms), as Markdown list lines. A task can keep
+ * its output there on purpose (records, measurements), so a review must see it. Long lists are
+ * grouped by folder; a folder with more than IGNORED_CHANGED_MAX changed files (build output) is
+ * one line.
+ */
+export const ignoredChanges = async (cwd: string, since: number) => {
+  const out = await git(cwd, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory");
+  const roots = out.split("\0").filter(Boolean).map((root) => root.replace(/\/$/, ""));
+  const lines: string[] = [];
+  for (const root of roots.sort()) {
+    if (OWN_STATE.has(root.split("/")[0])) continue;
+    const changed: string[] = [];
+    const pending = [root];
+    let visited = 0;
+    let stopped: "many" | "scan" | undefined;
+    while (pending.length > 0 && !stopped) {
+      const path = pending.pop()!;
+      const info = await lstat(join(cwd, path)).catch(() => undefined);
+      if (!info) continue;
+      if (++visited > IGNORED_SCAN_MAX) stopped = "scan";
+      else if (info.isDirectory()) {
+        for (const entry of await readdir(join(cwd, path)).catch(() => [])) pending.push(`${path}/${entry}`);
+      } else if (info.isFile() && info.mtimeMs > since) {
+        changed.push(path);
+        if (changed.length > IGNORED_CHANGED_MAX) stopped = "many";
+      }
+    }
+    if (stopped === "many") {
+      lines.push(`- ${root}/ (more than ${IGNORED_CHANGED_MAX} changed files, not listed)`);
+      continue;
+    }
+    if (changed.length > 0) lines.push(...groupPaths(changed.sort()));
+    if (stopped === "scan") lines.push(`- ${root}/ (not fully scanned; more files may have changed)`);
+  }
+  return lines;
+};

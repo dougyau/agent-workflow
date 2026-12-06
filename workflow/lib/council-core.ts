@@ -38,6 +38,7 @@ export interface Target {
   readonly reference: string;
   readonly base?: string;
   readonly material?: string;
+  readonly ignoredSince?: number;
 }
 
 export interface ModelChoice {
