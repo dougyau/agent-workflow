@@ -199,7 +199,17 @@ export default workflow(
       starter === undefined || note === undefined
         ? Effect.void
         : agent.try(note.name, { thread: starter, brief: note.brief, timeout: "10 minutes" }).pipe(Effect.map(() => undefined));
-    let pendingNote: Note | undefined;
+    // Notes wait here and go out alongside the next agent call, so the run never waits on the thread.
+    let queued: Note[] = [];
+    const flush = () => {
+      const notes = queued;
+      queued = [];
+      return Effect.forEach(notes, (note) => send(note)).pipe(Effect.map(() => undefined));
+    };
+    const alongside = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+      starter === undefined || queued.length === 0
+        ? call
+        : Effect.all([call, flush()], { concurrency: 2 }).pipe(Effect.map(([value]) => value));
     const done = (outcome: string, cycle: number, final?: Record<string, unknown>) =>
       Effect.gen(function* () {
         const result = finish(outcome, cycle, final);
@@ -216,6 +226,7 @@ export default workflow(
             : null,
           ...(typeof final.acceptedBy === "string" ? { acceptedBy: final.acceptedBy } : {}),
         };
+        yield* flush();
         yield* send(noteOf("progress-end", cycle, { kind: "ended", outcome, ...(summary ? { final: summary } : {}) }));
         return result;
       });
@@ -226,11 +237,15 @@ export default workflow(
         const at = trusted;
         // Keep the run's work for a person to look at, but never as a commit nobody reviewed.
         if (at !== undefined) yield* step(`halt-${cycle}`, { returns: Schema.Null }, io(async () => (await uncommitTo(setup.worktree, setup.branch, at), null)));
+        yield* flush();
         yield* send(noteOf("progress-end", cycle, { kind: "ended", outcome: "stopped", reason }));
         return yield* stop(reason);
       });
     const waiting = (name: string, cycle: number, title: string, choices: ReadonlyArray<{ value: string }>) =>
-      send(noteOf(`${name}-notice`, cycle, { kind: "waiting", question: name, title, choices: choices.map((choice) => choice.value) }));
+      Effect.gen(function* () {
+        yield* flush();
+        yield* send(noteOf(`${name}-notice`, cycle, { kind: "waiting", question: name, title, choices: choices.map((choice) => choice.value) }));
+      });
 
     let cycles = 0;
     for (let cycle = 1; cycle <= cycleLimit(); cycle++) {
@@ -265,8 +280,6 @@ export default workflow(
       let selected: string | null | undefined;
       let rejection: string | undefined;
       let dispatchThread: Parameters<typeof agent>[1]["thread"];
-      const notice = pendingNote;
-      pendingNote = undefined;
       for (const suffix of ["", "-retry"]) {
         const call = agent.try(
           `dispatcher-${cycle}${suffix}`,
@@ -288,10 +301,7 @@ export default workflow(
                 timeout: "2 hours",
               },
         );
-        const dispatcher =
-          suffix === "" && notice !== undefined && starter !== undefined
-            ? (yield* Effect.all([call, send(notice)], { concurrency: 2 }))[0]
-            : yield* call;
+        const dispatcher = yield* alongside(call);
         if (dispatcher.outcome === "failed") {
           rejection = dispatcher.reason;
           dispatchThread = undefined;
@@ -341,7 +351,7 @@ export default workflow(
       }
       if (selected === undefined) {
         // Two rejected selections use up the cycle.
-        pendingNote = noteOf(`progress-${cycle}`, cycle, { kind: "dispatch-rejected", reason: rejection ?? "" });
+        queued.push(noteOf(`progress-${cycle}`, cycle, { kind: "dispatch-rejected", reason: rejection ?? "" }));
         continue;
       }
 
@@ -364,7 +374,7 @@ export default workflow(
             .map((gate) => `Acceptance ${gate.id}: ${gate.status} (exit ${gate.exit})\n${gate.tail}`);
           if (accepted.mutated) failures.unshift("Acceptance: the commands changed files; they must not write");
           backlog = yield* saved(`final-${cycle}-gaps`, (current) => B.recordFinalGaps(current, failures));
-          pendingNote = noteOf(`progress-${cycle}`, cycle, { kind: "final-gaps", source: "acceptance commands", gaps: failures });
+          queued.push(noteOf(`progress-${cycle}`, cycle, { kind: "final-gaps", source: "acceptance commands", gaps: failures }));
           continue;
         }
 
@@ -442,10 +452,19 @@ export default workflow(
         ];
         if (gaps.length === 0) return yield* done("complete", cycle, final);
         backlog = yield* saved(`final-${cycle}-gaps`, (current) => B.recordFinalGaps(current, gaps));
-        pendingNote = noteOf(`progress-${cycle}`, cycle, { kind: "final-gaps", source: "final review and compliance", gaps });
+        queued.push(noteOf(`progress-${cycle}`, cycle, { kind: "final-gaps", source: "final review and compliance", gaps }));
         continue;
       }
       const id = selected;
+      {
+        const task = B.find(backlog, id)!;
+        queued.push(
+          noteOf(`progress-${cycle}-selected`, cycle, {
+            kind: "selected",
+            task: { id, title: task.title, gates: task.gates.map((gate) => gate.id) },
+          }),
+        );
+      }
 
       // -- worker attempts on the selected task: gates, then the council, then the commit --------
       let end: B.CycleEnd | "done" = "gaps";
@@ -466,7 +485,7 @@ export default workflow(
       for (let attempt = 1; attempt <= maxAttempts + repairs; attempt++) {
         attempts = attempt;
         const name = `worker-${cycle}-${attempt}`;
-        const worker = yield* agent.try(
+        const worker = yield* alongside(agent.try(
           name,
           thread && previous
             ? {
@@ -487,7 +506,7 @@ export default workflow(
                 returns: WorkerResult,
                 timeout: "4 hours",
               },
-        );
+        ));
         repairFindings = "";
         if (worker.outcome === "failed") {
           end = "failed";
@@ -513,6 +532,18 @@ export default workflow(
         lastGates = ((report as unknown as B.GateReport).gates ?? []).map((gate) => ({ id: gate.id, status: gate.status }));
         const settled = B.recordAttempt(backlog, id, previous, report as unknown as B.GateReport);
         backlog = yield* saved(`settle-${cycle}-${attempt}`, () => settled.backlog);
+        queued.push(
+          noteOf(`progress-${cycle}-${attempt}-gates`, cycle, {
+            kind: "gates",
+            task: id,
+            attempt,
+            gates: lastGates,
+            metric: (report as unknown as B.GateReport).metric?.value ?? null,
+            next: settled.ready
+              ? reviewOn ? "review" : "commit"
+              : settled.stalled ? "stall" : previous.status === "gaps" || attempt >= maxAttempts + repairs ? "end" : "retry",
+          }),
+        );
 
         if (!settled.ready) {
           diagnosis = settled.diagnosis;
@@ -541,7 +572,7 @@ export default workflow(
               io(async () => (await stat(archiveOf(cycle)).catch(() => undefined))?.mtimeMs ?? null),
             );
           }
-          const round = yield* Council.round(`review-${cycle}-${index}`, {
+          const round = yield* alongside(Council.round(`review-${cycle}-${index}`, {
             project: setup.repo,
             checkout: setup.worktree,
             target: {
@@ -555,8 +586,18 @@ export default workflow(
             synthesizer: models.review.synthesizer ?? undefined,
             threshold: models.review.threshold,
             prior: rounds.length > 0 ? Core.priorText(rounds, previous.work) : undefined,
-          });
+          }));
           rounds.push(round);
+          queued.push(
+            noteOf(`progress-${cycle}-review-${index}`, cycle, {
+              kind: "review",
+              task: id,
+              round: index,
+              verdict: round.verdict,
+              reason: round.reason,
+              scores: round.scores.map(({ member, scores }) => ({ member, scores: { ...scores } })),
+            }),
+          );
           if (round.verdict === "admit" || round.verdict === "contested") {
             admitted = true;
             if (round.verdict === "contested") note = round.reason;
@@ -671,7 +712,7 @@ export default workflow(
         };
       };
       if (end === "done") {
-        pendingNote = noteOf(`progress-${cycle}`, cycle, outcome());
+        queued.push(noteOf(`progress-${cycle}`, cycle, outcome()));
         continue;
       }
 
@@ -716,12 +757,11 @@ export default workflow(
         const note = `${id}: ${answer.value.reason ?? ""}`;
         backlog = yield* saved(`human-${cycle}`, (current) => B.addHuman(current, note));
       }
-      pendingNote = noteOf(`progress-${cycle}`, cycle, outcome());
+      queued.push(noteOf(`progress-${cycle}`, cycle, outcome()));
     }
     // No next cycle drops a commit the last one did not earn: undo it, keeping the work to look at.
     const at = trusted;
     if (at !== undefined) yield* step("leave", { returns: Schema.Null }, io(async () => (await uncommitTo(setup.worktree, setup.branch, at), null)));
-    yield* send(pendingNote);
     return yield* done("partial", cycles);
   }),
 );
