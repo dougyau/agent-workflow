@@ -8,7 +8,7 @@
 //
 // Start: t3 workflow start ralph --key <spec-id> --input '{"repo":"/abs/repo","spec":"specs/x.md"}'
 import { existsSync } from "node:fs";
-import { readFile, rename, rm } from "node:fs/promises";
+import { readFile, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import * as B from "./lib/backlog.ts";
 import * as Brief from "./lib/briefs.ts";
@@ -106,7 +106,12 @@ export default workflow(
     yield* title(`ralph ${setup.specId}`);
     yield* tags(["ralph"]);
 
-    const context: Brief.Context = { specId: setup.specId, specText: setup.specText, branch: setup.branch };
+    const context: Brief.Context = {
+      specId: setup.specId,
+      specPath: isAbsolute(payload.spec) ? payload.spec : join(setup.repo, payload.spec),
+      specText: setup.specText,
+      branch: setup.branch,
+    };
     const workspace = { type: "existing_worktree" as const, worktreePath: setup.worktree };
     let backlog = setup.backlog as unknown as B.Backlog;
     const saved = (name: string, edit: (current: B.Backlog) => B.Backlog) =>
@@ -334,6 +339,9 @@ export default workflow(
       let thread: Parameters<typeof agent>[1]["thread"];
       let previous: B.WorkerResult | undefined;
       let diagnosis = "";
+      // When this task's work began: the dispatcher's applied answer was written just before it.
+      // The review lists the ignored files changed since, since a task may keep its output there.
+      let since: number | null | undefined;
       let repairFindings = "";
       let repairs = 0;
       const rounds: Council.RoundResult[] = [];
@@ -403,10 +411,25 @@ export default workflow(
         let note: string | undefined;
         while (reviewOn) {
           const index = rounds.length + 1;
+          if (since === undefined) {
+            since = yield* step(
+              `review-since-${cycle}`,
+              { returns: Schema.NullOr(Schema.Number) },
+              io(async () => {
+                const archive = join(ralphDir, `${setup.specId}.dispatch-${cycle}.json`);
+                return (await stat(archive).catch(() => undefined))?.mtimeMs ?? null;
+              }),
+            );
+          }
           const round = yield* Council.round(`review-${cycle}-${index}`, {
             project: setup.repo,
             checkout: setup.worktree,
-            target: { kind: "diff", reference: `task ${id} (${task.title}) on ${setup.branch}`, base: "HEAD" },
+            target: {
+              kind: "diff",
+              reference: `task ${id} (${task.title}) on ${setup.branch}`,
+              base: "HEAD",
+              ...(since === null ? {} : { ignoredSince: since }),
+            },
             brief: Brief.review(context, backlog, task),
             members: models.review.members,
             synthesizer: models.review.synthesizer ?? undefined,

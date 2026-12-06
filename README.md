@@ -105,7 +105,10 @@ branch against the spec. Each cycle:
 4. When the gates pass, the council (the same round as the `review` workflow)
    reviews the uncommitted change for completeness against the task's expected
    result, correctness, and scope: work the task did not ask for, or that the
-   spec excludes, is a finding to remove.
+   spec excludes, is a finding to remove. Besides the diff, the reviewers get the
+   files git ignores that changed since the dispatcher's answer, because a task
+   can keep its output out of git (records, measurements). Large sets are grouped
+   by folder.
    - `admit`: the workflow commits the task.
    - `contested` (nothing to fix, but a score below 10 without a finding that
      held up): it commits too, and records the dissent in the task's history.

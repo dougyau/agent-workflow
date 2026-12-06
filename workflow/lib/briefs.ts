@@ -5,10 +5,20 @@ const section = (heading: string, body: string) => (body.trim() ? `## ${heading}
 
 const list = (items: ReadonlyArray<string>) => items.map((item) => `- ${item}`).join("\n");
 
+/** The spec, with the file it came from: the only copy that counts, wherever others live. */
+const spec = (context: Context) =>
+  section(
+    `Spec ${context.specId}`,
+    `From ${context.specPath}. This text is the spec; another copy of it elsewhere does not count. ` +
+      `Other specs it names by id are looked for in the same folder first.\n\n${context.specText}`,
+  );
+
 const fenced = (value: unknown) => `\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\``;
 
 export interface Context {
   readonly specId: string;
+  /** The spec file the run was started with. */
+  readonly specPath: string;
   readonly specText: string;
   readonly branch: string;
 }
@@ -114,6 +124,7 @@ Rules for tasks:
 - A task with a "stall" in its history can only be selected again if this same output updates its
   goal, expectedResult, gates, metric or dependsOn.
 - Human notes outrank findings; findings outrank handoffs. The code outranks all of them.
+- The guide and the tasks name the spec by the path given with it below, never another copy.
 - Final-phase gaps: add tasks that close them before anything else; every gap must end up covered by
   a task, or explain in reason why it is not a real gap.
 
@@ -125,7 +136,7 @@ ${section("Acceptance", (backlog.acceptance ?? []).length > 0 ? fenced(backlog.a
 ${section("Human notes", list(backlog.human))}\
 ${section("Findings", list(backlog.findings))}\
 ${section("Backlog", fenced(compact(backlog.tasks)))}\
-${section(`Spec ${context.specId}`, context.specText)}\
+${spec(context)}\
 ${section("Answer schema", `\`\`\`json\n${answer.schema}\n\`\`\``)}\
 ${section("Example answer", fenced(EXAMPLE))}`;
 
@@ -167,7 +178,7 @@ ${section("Done dependencies", list(deps))}\
 ${section("Handoff from earlier attempts", backlog.handoffs[task.id] ?? "")}\
 ${section("Human notes", list(backlog.human))}\
 ${section("Findings", list(backlog.findings))}\
-${section(`Spec ${context.specId}`, context.specText)}`;
+${spec(context)}`;
 };
 
 export const retry = (attempt: number, previous: WorkerResult, diagnosis: string) => `\
@@ -189,6 +200,9 @@ This change implements ONE task of spec "${context.specId}", in a loop that comm
   Work that belongs to another task of the backlog is not missing here.
 - scope: the task's goal and specRefs, and the spec's scope and exclusions, are the limits. Work
   that belongs to another task, or that no task asks for, is outside the scope of this change.
+- The change includes the files git ignores listed after the diff, when the task or the spec keeps
+  its output out of git (records, measurements). Review them as part of the work; a task whose
+  whole output is ignored has an empty diff.
 
 The workflow already ran the task's gates on this change and all of them passed:
 ${task.gates.map((gate) => `- ${gate.id}: ${gate.command}`).join("\n")}
@@ -196,7 +210,7 @@ ${task.gates.map((gate) => `- ${gate.id}: ${gate.command}`).join("\n")}
 ${section("Task", fenced({ id: task.id, title: task.title, goal: task.goal, expectedResult: task.expectedResult, specRefs: task.specRefs }))}\
 ${section("Guide the dispatcher gave every task", backlog.guide ?? "")}\
 ${section("Other tasks", list(others))}\
-${section(`Spec ${context.specId}`, context.specText)}`;
+${spec(context)}`;
 };
 
 export const repair = (attempt: number, findings: string) => `\
@@ -228,7 +242,7 @@ ${(backlog.acceptance ?? []).map((gate) => `- ${gate.id}: ${gate.command}`).join
 ${section("Done tasks", list(doneTasks(backlog)))}\
 ${section("Guide the dispatcher gave every task", backlog.guide ?? "")}\
 ${section("Human notes", list(backlog.human))}\
-${section(`Spec ${context.specId}`, context.specText)}`;
+${spec(context)}`;
 
 /** One read-only agent that checks every obligation of the spec against the finished branch. */
 export const compliance = (context: Context, backlog: Backlog) => `\
@@ -252,4 +266,4 @@ Return { obligations, verdict, summary }:
 
 ${section("Done tasks", list(doneTasks(backlog)))}\
 ${section("Human notes", list(backlog.human))}\
-${section(`Spec ${context.specId}`, context.specText)}`;
+${spec(context)}`;
