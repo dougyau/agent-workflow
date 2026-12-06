@@ -7,7 +7,9 @@ import { appendFile, lstat, mkdir, readdir, readFile, realpath } from "node:fs/p
 import { dirname, join, resolve } from "node:path";
 import { mustRun, runCommand } from "./exec.ts";
 
-const git = (cwd: string, ...args: string[]) => mustRun("git", args, { cwd, timeoutMs: 60_000 });
+// Whole output: callers parse it (file lists, status), so a cut would hide paths.
+const git = (cwd: string, ...args: string[]) =>
+  mustRun("git", args, { cwd, timeoutMs: 60_000, maxOutput: Number.POSITIVE_INFINITY });
 
 /** Create the run's worktree on `branch` from `base`, or reuse it if it is already there. */
 export const ensureWorktree = async (input: {
@@ -28,7 +30,7 @@ export const ensureWorktree = async (input: {
       ...(branchExists ? [input.path, input.branch] : ["-b", input.branch, input.path, input.base]),
     );
   }
-  const current = await git(input.path, "rev-parse", "--abbrev-ref", "HEAD");
+  const current = await currentBranch(input.path);
   if (current !== input.branch) {
     throw new Error(`${input.path} is on ${current}, expected ${input.branch}`);
   }
@@ -57,7 +59,7 @@ export const useWorktree = async (input: {
   if (path === (await realpath(await git(input.repo, "rev-parse", "--show-toplevel")))) {
     throw new Error(`${input.path} is the main checkout of ${input.repo}; give a linked worktree, or no worktree`);
   }
-  const branch = await git(path, "rev-parse", "--abbrev-ref", "HEAD");
+  const branch = await currentBranch(path);
   if (branch === "HEAD") throw new Error(`${input.path} is not on a branch (detached HEAD)`);
   const dirty = await status(path);
   if (dirty !== "") throw new Error(`${input.path} has uncommitted changes; commit or discard them first:\n${dirty}`);
@@ -111,7 +113,8 @@ export const fingerprint = async (cwd: string) => {
  * Commit everything in the worktree. Returns the new HEAD, or the current one when
  * there is nothing to commit (a re-run after the commit already happened).
  */
-export const commitAll = async (cwd: string, message: string) => {
+export const commitAll = async (cwd: string, branch: string, message: string) => {
+  await onBranch(cwd, branch);
   if ((await status(cwd)) !== "") {
     await git(cwd, "add", "--all");
     await git(cwd, "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--message", message);
@@ -119,11 +122,47 @@ export const commitAll = async (cwd: string, message: string) => {
   return headSha(cwd);
 };
 
-/** Throw away uncommitted work so the next attempt starts from the last good commit. */
-export const resetToHead = async (cwd: string) => {
-  await git(cwd, "reset", "--hard", "--quiet", "HEAD");
+/** Throw away uncommitted work, and any commit after `sha`, so the next attempt starts from `sha`. */
+export const resetToHead = async (cwd: string, branch: string, sha = "HEAD") => {
+  await onBranch(cwd, branch);
+  await git(cwd, "reset", "--hard", "--quiet", sha);
   await git(cwd, "clean", "-fd", "--quiet");
   return headSha(cwd);
+};
+
+/** Turn commits an agent made after `sha` back into staged changes, so the workflow reviews and commits them. */
+export const uncommitTo = async (cwd: string, branch: string, sha: string) => {
+  await onBranch(cwd, branch);
+  if ((await headSha(cwd)) !== sha) await git(cwd, "reset", "--soft", "--quiet", sha);
+};
+
+/** The parent of the oldest commit on HEAD that ralph made for `specId`, if any. */
+export const ralphBase = async (cwd: string, specId: string) => {
+  const subject = `ralph(${specId}): `;
+  const oldest = (await git(cwd, "log", "--topo-order", "--fixed-strings", `--grep=${subject}`, "--format=%H%x00%s"))
+    .split("\n")
+    .map((line) => line.split("\0"))
+    .filter(([, title]) => title?.startsWith(subject))
+    .at(-1)?.[0];
+  return oldest === undefined ? undefined : git(cwd, "rev-parse", `${oldest}^`);
+};
+
+/**
+ * The checked-out branch's full name without `refs/heads/`, or "HEAD" when detached. Never an
+ * abbreviation, which a tag of the same name would make ambiguous.
+ */
+const currentBranch = async (cwd: string) => {
+  const ref = (await runCommand("git", ["symbolic-ref", "--quiet", "HEAD"], { cwd, timeoutMs: 60_000 })).stdout.replace(/\n$/, "");
+  // Only the newline goes: a branch name may end in other whitespace.
+  return ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : "HEAD";
+};
+
+/** Fail, changing nothing, when an agent left the checkout on another branch than the run's. */
+const onBranch = async (cwd: string, branch: string) => {
+  const current = await currentBranch(cwd);
+  if (current !== branch) {
+    throw new Error(`the checkout is on ${current}, not the run's branch ${branch}; switch it back to ${branch}, then resume the run`);
+  }
 };
 
 /** Where `branch` left `base`: the commit a review of the whole branch compares with. */

@@ -97,8 +97,8 @@ export const numberFindings = (
  * - conflict: the synthesis found that the brief cannot be met as written (a requirement collides
  *   with an exclusion or another requirement), so no fix of the target can satisfy it.
  * - revise: the synthesis included at least one finding.
- * - contested: nothing included, but a member scored a question below the threshold (or gave no
- *   scores) without a finding that held up.
+ * - contested: nothing included, but a member scored a question below the threshold without a
+ *   finding that held up.
  * - admit: nothing included and every member scored every question at least the threshold.
  */
 export const decide = (input: {
@@ -110,7 +110,8 @@ export const decide = (input: {
   readonly threshold: number;
   readonly mutated: boolean;
 }): Decision => {
-  const answered = input.scores.filter((score) => score.failed === undefined);
+  // A member that gave no scores could not review: it does not count toward the minimum.
+  const answered = input.scores.filter((score) => score.failed === undefined && score.scores !== null);
   const known = new Set(input.findings.map((finding) => finding.id));
   // Keep one disposition per known finding; a missing one is uncertain, never an include.
   const given = new Map((input.dispositions ?? []).filter((d) => known.has(d.id)).map((d) => [d.id, d]));
@@ -130,10 +131,10 @@ export const decide = (input: {
     return { verdict: "incomplete", reason: "a reviewer changed the checkout during the review", dispositions };
   }
   if (answered.length < MIN_PROVIDERS) {
-    const failed = input.scores.filter((score) => score.failed !== undefined);
+    const missing = input.scores.filter((score) => !answered.includes(score));
     return {
       verdict: "incomplete",
-      reason: `only ${answered.length} member(s) answered: ${failed.map((score) => `${score.member}: ${score.failed}`).join("; ")}`,
+      reason: `only ${answered.length} member(s) reviewed: ${missing.map((score) => `${score.member}: ${score.failed ?? "no scores"}`).join("; ")}`,
       dispositions,
     };
   }
@@ -265,6 +266,12 @@ Answer three questions about the target, against the brief. The brief's requirem
 How to review:
 - Report only problems you can reach: a concrete input or path, a file and line, a failing command.
   No speculative guards.
+- The trigger must happen in normal use: something a person does following the documentation, or
+  something agents commonly do (commit, create or switch branches, leave processes running, time
+  out). Say in evidence how likely it is: common, plausible or rare. A trigger that needs the
+  repository or environment set up on purpose (crafted ref or file names, unusual git or system
+  settings, an agent sabotaging the work) is at most a "nit", unless the damage would be grave and
+  unrecoverable, such as lost data.
 - Do not deduct points for missing permanent tests on narrow fixes, UI polish, or exotic edges when
   the brief gives verification proof. Flag low-value or redundant new tests in the target.
 - Do not ask for more than the brief requires. A problem in code the target did not touch, or an
@@ -312,6 +319,9 @@ Return { dispositions, conflict, summary }:
     requirement (null otherwise). Only a scoped-defect can be "include", and never a nit.
   - related-improvement / out-of-scope: a suggestion beyond what the brief asks. Never include.
   - A claim you could not confirm or refute is uncertain, never include.
+  - A defect whose trigger needs a contrived setup (the repository or environment prepared on
+    purpose, not normal use by a person or an agent) is discarded, unless the damage would be grave
+    and unrecoverable, such as lost data.
   - Duplicates: include or keep one, discard the rest with reason "duplicate of <id>".
 - conflict: null, unless the brief cannot be met as written: meeting one of its requirements would
   break an exclusion or another requirement, so no fix of the target can satisfy both. Then say

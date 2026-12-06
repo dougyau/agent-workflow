@@ -289,7 +289,7 @@ export interface Report {
 }
 
 export const reportBrief = (id: string, report: Report) => `\
-The architecture consultation "${id}" you started has ${report.outcome === "complete" ? "finished" : "finished unresolved: the judge still accepted serious attacks, or an agent did not answer"}.
+The architecture consultation "${id}" you started has ${report.outcome === "complete" ? "finished" : "finished unresolved: the judge still accepted serious attacks, an agent did not answer, or the judge did not take in the answers"}.
 The memo is ${report.memo}: the final plan first, then how it was reached.
 
 If this consultation was one step of your task (for example, writing a spec from it), read the memo
@@ -332,7 +332,7 @@ export const memo = (input: Memo) => `\
 # Architecture: ${input.id}
 
 Decision: ${input.decisionPath}. Status: ${input.status}${
-  input.status === "unresolved" ? " (the judge still accepted serious attacks in the last round)" : ""
+  input.status === "unresolved" ? " (a serious attack still accepted, an agent that did not answer, or answers the judge did not take in: see below)" : ""
 }. Judge: ${input.judge}.
 
 ${input.plan.trim()}

@@ -50,7 +50,12 @@ test("admit, revise and contested", () => {
   const discarded = [disposition("m1-1", { decision: "discard" })];
   assert.equal(C.decide({ ...base, scores: scores(6, 10), dispositions: discarded }).verdict, "contested");
   assert.equal(C.decide({ ...base, scores: scores(10, 10), dispositions: discarded }).verdict, "admit");
-  assert.equal(C.decide({ ...base, scores: scores(null, 10), dispositions: discarded }).verdict, "contested");
+});
+
+test("a member that gave no scores did not review, so one 10 is not enough", () => {
+  const decision = C.decide({ findings: [], threshold: 10, mutated: false, scores: scores(null, 10), dispositions: [] });
+  assert.equal(decision.verdict, "incomplete");
+  assert.match(decision.reason, /m1: no scores/);
 });
 
 test("every question must reach the threshold", () => {

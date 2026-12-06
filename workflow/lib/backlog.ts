@@ -79,6 +79,8 @@ export interface Backlog {
   readonly handoffs: Readonly<Record<string, string>>;
   /** Answers people gave to the loop's questions (Pitako's HUMAN). */
   readonly human: ReadonlyArray<string>;
+  /** The commit the first run started from; every run's final review compares the branch with it. */
+  readonly base?: string;
   /**
    * The project's complete verification (whole test suite, type check, lint), set by the
    * dispatcher. The final phase runs it on the finished branch.

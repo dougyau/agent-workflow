@@ -17,7 +17,18 @@ import * as Brief from "./lib/briefs.ts";
 import * as Council from "./lib/council.ts";
 import * as Core from "./lib/council-core.ts";
 import { runAcceptance, runGates } from "./lib/gates.ts";
-import { commitAll, ensureExcluded, ensureWorktree, mergeBase, resetToHead, status, useWorktree } from "./lib/git.ts";
+import {
+  commitAll,
+  ensureExcluded,
+  ensureWorktree,
+  headSha,
+  mergeBase,
+  ralphBase,
+  resetToHead,
+  status,
+  uncommitTo,
+  useWorktree,
+} from "./lib/git.ts";
 import { io } from "./lib/io.ts";
 import { ralphModels, readModelsFile } from "./lib/models.ts";
 import * as Progress from "./lib/progress.ts";
@@ -88,7 +99,13 @@ export default workflow(
             });
         const specDigest = B.digest(specText);
         const loaded = await B.load(worktree.path, specId, specDigest);
-        const backlog = B.addNotes(loaded, payload.notes ?? []);
+        const noted = B.addNotes(loaded, payload.notes ?? []);
+        // The first run's base: a later run on the same backlog still reviews the whole branch. A
+        // backlog from before `base` was kept, with done tasks, starts where ralph's first commit
+        // for this spec does.
+        const recover = noted.base === undefined && noted.tasks.some((task) => task.status === "done");
+        const base = noted.base ?? (recover ? await ralphBase(worktree.path, specId) : undefined) ?? worktree.baseSha;
+        const backlog = noted.base ? noted : { ...noted, base };
         if (backlog !== loaded) await B.save(worktree.path, backlog);
         return {
           repo,
@@ -97,7 +114,7 @@ export default workflow(
           specDigest,
           worktree: worktree.path,
           branch: worktree.branch,
-          baseSha: worktree.baseSha,
+          baseSha: base,
           backlog,
         };
       }),
@@ -157,6 +174,7 @@ export default workflow(
     const ralphDir = join(setup.worktree, ".ralph");
     const answerFile = join(ralphDir, `${setup.specId}.dispatch.json`);
     const draftFile = join(ralphDir, `${setup.specId}.dispatch.draft.json`);
+    const archiveOf = (cycle: number) => join(ralphDir, `${setup.specId}.dispatch-${cycle}.json`);
     const answerSchema = JSON.stringify(Schema.toJsonSchemaDocument(Selection), null, 1);
 
     // A fixed maxCycles, or a budget that follows the backlog as the dispatcher grows it.
@@ -201,8 +219,13 @@ export default workflow(
         yield* send(noteOf("progress-end", cycle, { kind: "ended", outcome, ...(summary ? { final: summary } : {}) }));
         return result;
       });
+    // The last commit the workflow trusts: the cycle's start, or the task it committed since.
+    let trusted: string | undefined;
     const halt = (cycle: number, reason: string) =>
       Effect.gen(function* () {
+        const at = trusted;
+        // Keep the run's work for a person to look at, but never as a commit nobody reviewed.
+        if (at !== undefined) yield* step(`halt-${cycle}`, { returns: Schema.Null }, io(async () => (await uncommitTo(setup.worktree, setup.branch, at), null)));
         yield* send(noteOf("progress-end", cycle, { kind: "ended", outcome: "stopped", reason }));
         return yield* stop(reason);
       });
@@ -212,12 +235,29 @@ export default workflow(
     let cycles = 0;
     for (let cycle = 1; cycle <= cycleLimit(); cycle++) {
       cycles = cycle;
+      // Only the workflow commits. A commit an agent made since the last trusted one (a dispatcher
+      // that failed, an acceptance command) is dropped here; later ones are undone to here.
+      const last = trusted;
+      const head = yield* step(
+        `head-${cycle}`,
+        { returns: Schema.String },
+        io(async () => {
+          if (last === undefined) return headSha(setup.worktree);
+          if ((await headSha(setup.worktree)) !== last) await resetToHead(setup.worktree, setup.branch, last);
+          return last;
+        }),
+      );
+      trusted = head;
       // -- dispatcher: one task, with one retry on a rejected selection ------------------------
       // An answer file still here was never applied (a stopped run): keep it as a draft to reuse.
       const prepared = yield* step(
         `dispatch-prepare-${cycle}`,
         { returns: Schema.Struct({ draft: Schema.NullOr(Schema.String) }) },
         io(async () => {
+          // An earlier run's answer for this cycle number must never stand in for this one's.
+          await rm(archiveOf(cycle), { force: true });
+          // Left by acceptance commands or a cancelled run; apply would blame the dispatcher for it.
+          if ((await status(setup.worktree)) !== "") await resetToHead(setup.worktree, setup.branch);
           if (existsSync(answerFile)) await rename(answerFile, draftFile);
           return { draft: existsSync(draftFile) ? draftFile : null };
         }),
@@ -262,13 +302,17 @@ export default workflow(
           `apply-${cycle}${suffix}`,
           { returns: Json },
           io(async () => {
+            if ((await headSha(setup.worktree)) !== head) {
+              await resetToHead(setup.worktree, setup.branch, head);
+              return { ok: false, reason: `the dispatcher may not commit; its commits were undone` };
+            }
             const dirty = await status(setup.worktree);
             if (dirty !== "") {
-              await resetToHead(setup.worktree);
+              await resetToHead(setup.worktree, setup.branch);
               return { ok: false, reason: `the dispatcher may write only ${answerFile}, but changed:\n${dirty}` };
             }
             // A re-run after the answer was archived reads the archive.
-            const archive = join(ralphDir, `${setup.specId}.dispatch-${cycle}.json`);
+            const archive = archiveOf(cycle);
             const file = existsSync(answerFile) ? answerFile : archive;
             if (!existsSync(file)) return { ok: false, reason: `there is no answer at ${answerFile}` };
             let selection: B.Selection;
@@ -349,8 +393,9 @@ export default workflow(
           `final-${cycle}-check`,
           { returns: Schema.String },
           io(async () => {
-            const changed = await status(setup.worktree);
-            if (changed !== "") await resetToHead(setup.worktree);
+            const moved = (await headSha(setup.worktree)) === head ? "" : `HEAD moved from ${head}\n`;
+            const changed = moved + (await status(setup.worktree));
+            if (changed !== "") await resetToHead(setup.worktree, setup.branch, head);
             return changed;
           }),
         );
@@ -359,7 +404,7 @@ export default workflow(
           compliance.outcome === "failed"
             ? { invalid: `compliance failed: ${compliance.reason}` }
             : dirty !== ""
-              ? { invalid: `the compliance check changed the checkout:\n${dirty}` }
+              ? { invalid: `the checkout changed during the final phase:\n${dirty}` }
               : complianceGaps(compliance.value as ComplianceReport);
         const problems = [
           ...(round?.verdict === "incomplete" ? [`review: ${round.reason}`] : []),
@@ -416,6 +461,7 @@ export default workflow(
       let repairs = 0;
       let attempts = 0;
       let lastGates: Progress.Gate[] = [];
+      let regateFailure: string | undefined;
       const rounds: Council.RoundResult[] = [];
       for (let attempt = 1; attempt <= maxAttempts + repairs; attempt++) {
         attempts = attempt;
@@ -459,7 +505,10 @@ export default workflow(
         const report = yield* step(
           `gates-${cycle}-${attempt}`,
           { returns: Json },
-          io(async () => plain(await runGates(setup.worktree, B.find(backlog, id)!, previous!.status === "complete"))),
+          io(async () => {
+            await uncommitTo(setup.worktree, setup.branch, head);
+            return plain(await runGates(setup.worktree, B.find(backlog, id)!, previous!.status === "complete"));
+          }),
         );
         lastGates = ((report as unknown as B.GateReport).gates ?? []).map((gate) => ({ id: gate.id, status: gate.status }));
         const settled = B.recordAttempt(backlog, id, previous, report as unknown as B.GateReport);
@@ -489,10 +538,7 @@ export default workflow(
             since = yield* step(
               `review-since-${cycle}`,
               { returns: Schema.NullOr(Schema.Number) },
-              io(async () => {
-                const archive = join(ralphDir, `${setup.specId}.dispatch-${cycle}.json`);
-                return (await stat(archive).catch(() => undefined))?.mtimeMs ?? null;
-              }),
+              io(async () => (await stat(archiveOf(cycle)).catch(() => undefined))?.mtimeMs ?? null),
             );
           }
           const round = yield* Council.round(`review-${cycle}-${index}`, {
@@ -536,12 +582,30 @@ export default workflow(
           });
           const choice = Option.isNone(answer) ? "stop" : answer.value.choice;
           if (choice === "stop") return yield* halt(cycle, `${id}: review incomplete. ${round.reason}`.slice(0, 500));
+          if (choice === "discard") break;
+          {
+            // A reviewer may have changed the checkout, ignored files included: the gates run again
+            // before another review or a commit.
+            const again = (yield* step(
+              `regate-${cycle}-${index}`,
+              { returns: Json },
+              io(async () => {
+                await uncommitTo(setup.worktree, setup.branch, head);
+                return plain(await runGates(setup.worktree, task, true));
+              }),
+            )) as unknown as B.GateReport;
+            lastGates = again.gates.map((gate) => ({ id: gate.id, status: gate.status }));
+            const failed = again.gates.filter((gate) => gate.status !== "pass");
+            if (again.mutated || failed.length > 0) {
+              regateFailure = `after the review, the gates ${again.mutated ? "changed files" : `failed: ${failed.map((gate) => `${gate.id} ${gate.status}`).join(", ")}`}`;
+              break;
+            }
+          }
           if (choice === "admit") {
             admitted = true;
             note = `admitted by a person after an incomplete review (${round.reason}): ${Option.isSome(answer) ? (answer.value.reason ?? "") : ""}`;
             break;
           }
-          if (choice === "discard") break;
         }
 
         if (admitted) {
@@ -550,13 +614,14 @@ export default workflow(
             `commit-${cycle}-${attempt}`,
             { returns: Json },
             io(async () => {
-              const sha = await commitAll(setup.worktree, `ralph(${setup.specId}): ${task.id} ${task.title}`);
+              const sha = await commitAll(setup.worktree, setup.branch, `ralph(${setup.specId}): ${task.id} ${task.title}`);
               let next = note ? B.noteReview(backlog, id, cycle, "review-note", note) : backlog;
               next = B.markCommitted(next, id, cycle, sha, scores);
               await B.save(setup.worktree, next);
               return plain(next);
             }),
           ).pipe(Effect.map((value) => value as unknown as B.Backlog));
+          trusted = B.find(backlog, id)!.commit;
           end = "done";
           break;
         }
@@ -581,7 +646,7 @@ export default workflow(
           endFinding = `${id}: the review still found problems after ${repairs} repair(s):\n${Core.repairText(last)}`;
         } else {
           end = "failed";
-          endReason = `the review could not finish and the attempt was discarded: ${last.reason}`;
+          endReason = regateFailure ?? `the review could not finish and the attempt was discarded: ${last.reason}`;
         }
         break;
       }
@@ -617,7 +682,7 @@ export default workflow(
         `end-${cycle}`,
         { returns: Json },
         io(async () => {
-          await resetToHead(setup.worktree);
+          await resetToHead(setup.worktree, setup.branch, head);
           let next = B.endCycle(backlog, id, cycle, cycleEnd, endReason);
           if (finding) next = B.addFinding(next, finding);
           await B.save(setup.worktree, next);
@@ -653,6 +718,10 @@ export default workflow(
       }
       pendingNote = noteOf(`progress-${cycle}`, cycle, outcome());
     }
+    // No next cycle drops a commit the last one did not earn: undo it, keeping the work to look at.
+    const at = trusted;
+    if (at !== undefined) yield* step("leave", { returns: Schema.Null }, io(async () => (await uncommitTo(setup.worktree, setup.branch, at), null)));
+    yield* send(pendingNote);
     return yield* done("partial", cycles);
   }),
 );
