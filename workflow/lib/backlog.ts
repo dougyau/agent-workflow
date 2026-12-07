@@ -119,7 +119,12 @@ export interface WorkerResult {
   readonly remaining: ReadonlyArray<string>;
   readonly findings?: ReadonlyArray<string>;
   readonly handoff?: string;
+  readonly commitMessage?: string;
 }
+
+/** The worker's message for the task's commit, or the task's title when it wrote none. */
+export const commitMessage = (task: Pick<Task, "title">, result: Pick<WorkerResult, "commitMessage"> | undefined) =>
+  result?.commitMessage?.trim().slice(0, 4_000) || task.title;
 
 export interface GateRun {
   readonly id: string;

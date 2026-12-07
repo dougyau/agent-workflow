@@ -136,7 +136,10 @@ export const uncommitTo = async (cwd: string, branch: string, sha: string) => {
   if ((await headSha(cwd)) !== sha) await git(cwd, "reset", "--soft", "--quiet", sha);
 };
 
-/** The parent of the oldest commit on HEAD that ralph made for `specId`, if any. */
+/**
+ * The parent of the oldest commit on HEAD that ralph made for `specId`, if any. Only commits from before
+ * the backlog kept its base carry this subject; it recovers the base of such a backlog.
+ */
 export const ralphBase = async (cwd: string, specId: string) => {
   const subject = `ralph(${specId}): `;
   const oldest = (await git(cwd, "log", "--topo-order", "--fixed-strings", `--grep=${subject}`, "--format=%H%x00%s"))

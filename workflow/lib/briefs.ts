@@ -184,13 +184,17 @@ Implement ONE task of spec "${context.specId}" in this checkout (branch ${contex
 - When you think it is done, run what you need to be confident, but not the whole suite. The
   workflow then runs the task's gates itself.
 
-Return { work, status, remaining, findings?, handoff? }:
+Return { work, status, remaining, findings?, handoff?, commitMessage? }:
 - work: what you changed.
 - status: "complete" (ready for the gates), "continue" (progress made, more to do),
   "gaps" (you cannot make further progress), or "blocked" (needs a human decision; say which in remaining).
 - remaining: what is still left, one item per entry. Empty when complete.
 - findings: only facts that change how this or another task should be done.
 - handoff: the current state of the code for this task (files, seams, metric value), not a narrative.
+- commitMessage: when status is "complete", the message for this task's commit, in the style of
+  this repository's recent commits (git log). A subject that says what the change does for its users,
+  then a body on why, when the subject is not enough. Do not name the spec, the task id or the loop
+  (attempts, gates, reviews), and add no trailers.
 
 ${section("Guide for every task", backlog.guide ?? "")}\
 ${section("Task", fenced(task))}\

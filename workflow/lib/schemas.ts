@@ -100,6 +100,7 @@ export const WorkerResult = Schema.Struct({
   remaining: Schema.Array(Schema.String),
   findings: Schema.optional(Schema.Array(Schema.String)),
   handoff: Schema.optional(Schema.String),
+  commitMessage: Schema.optional(Schema.String),
 });
 
 export const Setup = Schema.Struct({
