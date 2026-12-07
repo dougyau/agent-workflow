@@ -167,6 +167,8 @@ Read the result with `t3 workflow show <run> --json` (`run.result`):
   (each obligation with its evidence).
 
 Summarize what was done and what is left. If the user wants a pull request from
-the branch, put the council tables in its description under `## Council
-review`, one table per task plus the final review, and the compliance
-obligations under `## Compliance`.
+the branch, write its description for a reviewer who never saw the run: what
+the change does and why, taken from the spec and the diff, then how it was
+verified and what is still open. Leave the run out: no cycles, attempts,
+repairs, task ids, per-task council tables or compliance obligations. Only the
+final review goes in, as one table under `## Council review` at the end.

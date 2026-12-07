@@ -676,7 +676,7 @@ export default workflow(
             `commit-${cycle}-${attempt}`,
             { returns: Json },
             io(async () => {
-              const sha = await commitAll(setup.worktree, setup.branch, `ralph(${setup.specId}): ${task.id} ${task.title}`);
+              const sha = await commitAll(setup.worktree, setup.branch, B.commitMessage(task, previous));
               let next = note ? B.noteReview(backlog, id, cycle, "review-note", note) : backlog;
               next = B.markCommitted(next, id, cycle, sha, scores);
               await B.save(setup.worktree, next);

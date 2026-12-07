@@ -93,6 +93,14 @@ test("a passing complete attempt is ready; committing marks it done", () => {
   assert.equal(applied(finished.backlog, { select: null, changes: [], reason: "still done" }).select, null);
 });
 
+test("the commit message is the worker's, or the task's title when it wrote none", () => {
+  const task = { title: "Add a" };
+  assert.equal(B.commitMessage(task, { commitMessage: "  feat: add a\n\nBecause b.\n" }), "feat: add a\n\nBecause b.");
+  assert.equal(B.commitMessage(task, { commitMessage: "   " }), "Add a");
+  assert.equal(B.commitMessage(task, {}), "Add a");
+  assert.equal(B.commitMessage(task, undefined), "Add a");
+});
+
 test("acceptance commands must be valid gates", () => {
   const start = B.empty("spec", "d1");
   const select = { select: null, changes: [], reason: "x" };
