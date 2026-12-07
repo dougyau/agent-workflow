@@ -126,7 +126,7 @@ branch against the spec. Each cycle:
      held up): it commits too, and records the dissent in the task's history.
    - `revise`: the worker fixes the admitted findings in its thread, then the
      gates and a new round with the earlier rounds as context run again. After
-     `maxRepairs` repairs (1) the task goes back to the dispatcher, pending,
+     `maxRepairs` repairs (5) the task goes back to the dispatcher, pending,
      with the findings.
    - `conflict` (the task cannot be done as defined, for example its goal
      needs something the spec excludes): no repair; the task goes back to the
@@ -184,7 +184,7 @@ t3 workflow start ralph --key <spec-id> \
   works; one that waits more than 10 minutes behind another turn is dropped.
 - Optional: `maxCycles` (a fixed limit; default 2 per task plus 3), `maxAttempts`
   (3), `review` (true; false skips the council, not acceptance or compliance),
-  `maxRepairs` (1), and `dispatcher` / `worker` / `compliance` as
+  `maxRepairs` (5), and `dispatcher` / `worker` / `compliance` as
   `{ "instanceId": "...", "model": "...", "options": [{ "id": "reasoningEffort", "value": "high" }] }`.
   See [Models](#models).
 

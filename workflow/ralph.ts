@@ -77,7 +77,7 @@ export default workflow(
   Effect.fn(function* (payload) {
     const maxAttempts = payload.maxAttempts ?? 3;
     const reviewOn = payload.review ?? true;
-    const maxRepairs = payload.maxRepairs ?? 1;
+    const maxRepairs = payload.maxRepairs ?? 5;
 
     const setup = yield* step(
       "setup",
