@@ -47,9 +47,11 @@ spec.
 
 ## 3. Write the spec
 
-Ask where to write it; recommend the folder that holds this repository's other
-specs, if there is one. Its file name, `<id>.md`, is the id ralph uses: letters,
-digits, `-` and `_`. Do not overwrite a different spec without permission.
+Write it to `.ralph/plans/<id>.md` in the folder this thread works in, unless
+the user names another place. Git does not track `.ralph/`: add `.ralph/` to
+`$(git rev-parse --git-common-dir)/info/exclude` if it is not there. The file
+name, `<id>.md`, is the id ralph uses: letters, digits, `-` and `_`. Do not
+overwrite a different spec without permission.
 
 Sections, each with real content (`None` is fine for Exclusions and Non-blocking
 uncertainty):

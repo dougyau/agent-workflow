@@ -5,7 +5,7 @@ import * as B from "../lib/backlog.ts";
 import * as Brief from "../lib/briefs.ts";
 import * as C from "../lib/council-core.ts";
 
-const context: Brief.Context = { specId: "s", specPath: "/specs/s.md", specText: "Do X.", branch: "ralph/s" };
+const context: Brief.Context = { specId: "s", specPath: "/specs/s.md", specText: "Do X.", branch: "ralph/s", notes: "/w/.ralph/notes.md" };
 const backlog = B.empty("s", "d");
 const task = { id: "a", title: "A", goal: "g", expectedResult: "r", specRefs: [], dependsOn: [], gates: [], metric: null, status: "pending", history: [], progress: { best: null, stalls: 0 } } as unknown as B.Task;
 const skillsOf = (brief: string) => (brief.split("## Skills")[1] ?? "").split("\n## ")[0];
@@ -44,4 +44,13 @@ test("the dispatcher brief lists the tasks and gaps and points at the backlog fi
   assert.match(brief, /^- t44 \[pending\] Task 44; after: t43$/m);
   assert.match(brief, /Each in full under finalGaps in \/repo\/\.ralph\/s\.backlog\.json/);
   assert.doesNotMatch(brief, /g{1000}|h{1000}|f{1000}/);
+});
+
+test("the dispatcher and the worker read the notes file and may write it; a repair adds its rule there", () => {
+  const notesOf = (brief: string) => (brief.split("## Notes")[1] ?? "").split("\n## ")[0];
+  const dispatcher = Brief.dispatcher(context, backlog, { path: "/a.json", backlog: "/b.json", schema: "{}", draft: null, rejection: undefined });
+  assert.match(dispatcher, /The only files you write are your answer:[\s\S]*and the notes file named below/);
+  assert.match(notesOf(dispatcher), /\/w\/\.ralph\/notes\.md[\s\S]*merge duplicates/);
+  assert.match(notesOf(Brief.worker(context, backlog, task)), /\/w\/\.ralph\/notes\.md[\s\S]*Add to it a durable fact/);
+  assert.match(Brief.repair(2, "- f"), /add that rule to the notes file/);
 });

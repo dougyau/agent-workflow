@@ -85,7 +85,7 @@ Each agent role takes its model from, in order: the run's input, then
 | `review` | `synthesizer` | `null`: the first member |
 | `review` | `threshold` (every question) | 10 |
 | `architecture` | `authors` (exactly two) | Claude Opus 5.5 and GPT-6.2 Sol, high |
-| `architecture` | `judge` | GPT-6.2 Astra, high |
+| `architecture` | `judge` | GPT-6.2 Sol, high |
 
 Each run reads `models.json` once, in its `models` step, so edits apply to the
 next run without a restart and a resumed run keeps the models it started with.
@@ -126,7 +126,7 @@ branch against the spec. Each cycle:
      held up): it commits too, and records the dissent in the task's history.
    - `revise`: the worker fixes the admitted findings in its thread, then the
      gates and a new round with the earlier rounds as context run again. After
-     `maxRepairs` repairs (1) the task goes back to the dispatcher, pending,
+     `maxRepairs` repairs (5) the task goes back to the dispatcher, pending,
      with the findings.
    - `conflict` (the task cannot be done as defined, for example its goal
      needs something the spec excludes): no repair; the task goes back to the
@@ -161,7 +161,7 @@ phase's review and compliance, for the PR description.
 
 ```sh
 t3 workflow start ralph --key <spec-id> \
-  --input '{"repo":"/abs/path/repo","spec":"specs/<spec-id>.md"}'
+  --input '{"repo":"/abs/path/repo","spec":".ralph/plans/<spec-id>.md"}'
 ```
 
 - `repo` must be a registered T3 project. `spec` is any Markdown file, relative
@@ -176,6 +176,11 @@ t3 workflow start ralph --key <spec-id> \
   `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`, from `base` (default HEAD).
 - The backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of
   git. It survives between runs and can be edited by hand between them.
+- `.ralph/notes.md` in that worktree, also out of git, is what the agents
+  learned about the repository: workers and the dispatcher read it, workers add
+  rules, procedures and host facts (after a repair, the rule behind the
+  finding), and the dispatcher compacts it. Later cycles and runs in that
+  worktree start with it.
 - With `thread` (the starting thread's `T3CODE_THREAD_ID`), the run sends that
   thread the task it picks, each attempt's gates, each review round, each
   cycle's result, each question it asks and its end, as JSON. Each message is a
@@ -184,7 +189,7 @@ t3 workflow start ralph --key <spec-id> \
   works; one that waits more than 10 minutes behind another turn is dropped.
 - Optional: `maxCycles` (a fixed limit; default 2 per task plus 3), `maxAttempts`
   (3), `review` (true; false skips the council, not acceptance or compliance),
-  `maxRepairs` (1), and `dispatcher` / `worker` / `compliance` as
+  `maxRepairs` (5), and `dispatcher` / `worker` / `compliance` as
   `{ "instanceId": "...", "model": "...", "options": [{ "id": "reasoningEffort", "value": "high" }] }`.
   See [Models](#models).
 

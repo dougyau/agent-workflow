@@ -17,12 +17,6 @@ const SOL: ModelChoice = {
   options: [{ id: "reasoningEffort", value: "high" }],
 };
 
-const ASTRA: ModelChoice = {
-  instanceId: "codex",
-  model: "gpt-6.2-astra",
-  options: [{ id: "reasoningEffort", value: "high" }],
-};
-
 /**
  * Used when neither the payload nor models.json names a model. Always explicit: the project or
  * server default may be a provider without plan mode (Pi), or one that waits on approvals.
@@ -30,8 +24,7 @@ const ASTRA: ModelChoice = {
 export const DEFAULTS = {
   ralph: { dispatcher: OPUS, worker: SOL, compliance: OPUS },
   review: { members: [OPUS, SOL] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
-  // Astra judges: it tends to be the strictest.
-  architecture: { authors: [OPUS, SOL] as ReadonlyArray<ModelChoice>, judge: ASTRA },
+  architecture: { authors: [OPUS, SOL] as ReadonlyArray<ModelChoice>, judge: SOL },
 } as const;
 
 export interface ModelsFile {

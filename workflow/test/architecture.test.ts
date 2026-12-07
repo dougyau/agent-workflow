@@ -81,7 +81,7 @@ test("the memo puts the plan first, then the attacks per round, answers and disa
     decisionPath: "/d.md",
     plan: "## Recommendation\n\nDo Y.",
     authors: [{ label: "opus", path: "/p1.md", summary: "Y" }],
-    judge: "gpt-6.2-astra",
+    judge: "gpt-6.2-sol",
     rounds: [
       { name: "Cross attacks", settled },
       { name: "Round 1 on the final plan", settled: [] },
@@ -97,16 +97,16 @@ test("the memo puts the plan first, then the attacks per round, answers and disa
   assert.match(text, /## Open disagreements\n\n- Z vs W/);
 });
 
-test("architecture models: Opus and Sol write, Astra judges, and models.json names them", async () => {
+test("architecture models: Opus and Sol write, Sol judges, and models.json names them", async () => {
   assert.deepEqual(
     architectureModels({}, {}).authors.map((model) => model.model),
     ["claude-opus-5-5", "gpt-6.2-sol"],
   );
-  assert.equal(architectureModels({}, {}).judge.model, "gpt-6.2-astra");
+  assert.equal(architectureModels({}, {}).judge.model, "gpt-6.2-sol");
   assert.equal(architectureModels({}, { judge: DEFAULTS.ralph.dispatcher }).judge.model, "claude-opus-5-5");
   const file = await readModelsFile(MODELS_FILE);
   assert.equal(file.architecture?.authors?.length, 2);
-  assert.equal(file.architecture?.judge?.model, "gpt-6.2-astra");
+  assert.equal(file.architecture?.judge?.model, "gpt-6.2-sol");
 });
 
 test("the starting thread asks in chat and answers later; what it leaves out stays open", () => {

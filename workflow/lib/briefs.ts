@@ -19,6 +19,21 @@ const spec = (context: Context) =>
       `Other specs it names by id are looked for in the same folder first.\n\n${context.specText}`,
   );
 
+// Knowledge the loop would otherwise rediscover each cycle. The briefs name the file instead of copying it.
+const NOTES_MAX = 12_000;
+const notesFor = (context: Context, role: "dispatcher" | "worker") =>
+  section(
+    "Notes",
+    `${context.notes} (out of git; it may not exist yet) holds what earlier tasks and runs learned about this ` +
+      `repository: its rules, procedures that work, host facts, and what reviews keep asking for. Read it before you start. ` +
+      (role === "worker"
+        ? `Add to it a durable fact a later task would otherwise rediscover, as a short bullet under a fitting heading: ` +
+          `a rule the repository or the reviews enforce, a procedure, a host fact. Not this task's status or what ` +
+          `you changed. Keep the other entries.`
+        : `You may also edit it: merge duplicates, drop what no longer holds, and move rules every task needs into ` +
+          `the guide. Keep it under ${NOTES_MAX.toLocaleString("en-US")} characters.`),
+  );
+
 const fenced = (value: unknown) => `\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\``;
 
 export interface Context {
@@ -27,6 +42,8 @@ export interface Context {
   readonly specPath: string;
   readonly specText: string;
   readonly branch: string;
+  /** The notes file the run's agents read and add to, out of git. */
+  readonly notes: string;
   /** The checkout has a CodeGraph index (.codegraph/). */
   readonly codegraph?: boolean;
 }
@@ -93,11 +110,11 @@ a fresh worker implements it, the workflow runs its gates, a review council chec
 completeness, correctness and scope, and the workflow commits it.
 
 You do not change the code. Read the spec, the backlog and the code in this checkout (branch
-${context.branch}) as much as you need. The only file you write is your answer:
+${context.branch}) as much as you need. The only files you write are your answer:
 
     ${answer.path}
 
-Do not edit any other file, run commands that write, commit, or delegate: if anything else in the
+and the notes file named below. Do not edit any other file, run commands that write, commit, or delegate: if anything else in the
 checkout changed, the workflow rejects the answer and reverts the checkout. Do not write a plan
 anywhere else. Write the answer in as many edits as you need. When the file holds the complete
 answer as valid JSON, return { summary }: one or two sentences on what you chose.
@@ -139,7 +156,7 @@ Rules for tasks:
 - If the backlog is empty, build it from the spec with "add" changes.
 - A task with a "stall" in its history can only be selected again if this same output updates its
   goal, expectedResult, gates, metric or dependsOn.
-- Human notes outrank findings; findings outrank handoffs. The code outranks all of them.
+- Human notes outrank findings and the notes file; those outrank handoffs. The code outranks all of them.
 - The guide and the tasks name the spec by the path given with it below, never another copy.
 - Final-phase gaps: add tasks that close them before anything else; every gap must end up covered by
   a task, or explain in reason why it is not a real gap.
@@ -148,6 +165,7 @@ ${section("Previous answer was rejected", answer.rejection ? `Fix this and answe
 ${section("Earlier draft", answer.draft ? `An earlier dispatcher left an answer that was never applied, possibly unfinished, at ${answer.draft}. Reuse what still holds; it is not your answer until you write it to ${answer.path}.` : "")}\
 ${section("Final-phase gaps", (backlog.finalGaps ?? []).length > 0 ? `Each in full under finalGaps in ${answer.backlog}:\n\n${list((backlog.finalGaps ?? []).map((gap) => clip(gap)))}` : "")}\
 ${section("Guide", backlog.guide ?? "None yet.")}\
+${notesFor(context, "dispatcher")}\
 ${section("Acceptance", (backlog.acceptance ?? []).length > 0 ? fenced(backlog.acceptance) : "None yet.")}\
 ${section("Human notes", list(backlog.human))}\
 ${section("Findings", backlog.findings.length > 0 ? `Each in full under findings in ${answer.backlog}:\n\n${list(backlog.findings.map((finding) => clip(finding)))}` : "")}\
@@ -176,7 +194,8 @@ export const worker = (context: Context, backlog: Backlog, task: Task) => {
   return `\
 Implement ONE task of spec "${context.specId}" in this checkout (branch ${context.branch}).
 
-- Do only this task. Do not pick another one, and do not edit the backlog under .ralph/.
+- Do only this task. Do not pick another one, and do not edit the backlog under .ralph/ (the notes
+  file below is yours to add to).
 - Stay inside its goal. A review council rejects work the task did not ask for: other tasks' work,
   unrequested features, refactors, renames, dependencies or cleanups, and anything the spec
   excludes. If the task cannot be done without such work, report it in findings instead.
@@ -197,6 +216,7 @@ Return { work, status, remaining, findings?, handoff?, commitMessage? }:
   (attempts, gates, reviews), and add no trailers.
 
 ${section("Guide for every task", backlog.guide ?? "")}\
+${notesFor(context, "worker")}\
 ${section("Task", fenced(task))}\
 ${section("Done dependencies", list(deps))}\
 ${section("Handoff from earlier attempts", backlog.handoffs[task.id] ?? "")}\
@@ -250,7 +270,8 @@ ${findings}
 
 Fix exactly these. A completeness finding is a requirement still missing; a scope finding is work to
 remove. Do not add tests, helpers or other changes beyond what the fixes need. The workflow runs the
-gates and the review again afterwards. Return the same shape as before.`;
+gates and the review again afterwards. When a finding comes from a rule that holds beyond this task,
+add that rule to the notes file, so later tasks follow it from the start. Return the same shape as before.`;
 
 const doneTasks = (backlog: Backlog) =>
   backlog.tasks

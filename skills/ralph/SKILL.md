@@ -65,7 +65,7 @@ t3 workflow start ralph --key <key> --input '<json>'
   | `maxCycles` | no | A fixed limit of cycles for this run. Default: 2 per task in the backlog, plus 3, recounted each cycle. |
   | `maxAttempts` | no | Worker attempts per task per cycle. Default 3. |
   | `review` | no | Council reviews of each task and of the final branch. Default `true`. Acceptance and compliance run either way. |
-  | `maxRepairs` | no | Repairs after the council asks for one, before the task is rejected. Default 1. |
+  | `maxRepairs` | no | Repairs after the council asks for one, before the task is rejected. Default 5. |
   | `notes` | no | Notes for the dispatcher, workers and checks, ranked like a person's answers: host facts, rulings, what an earlier attempt learned. Added to the backlog once. |
   | `thread` | no | This thread's id, from `$T3CODE_THREAD_ID`. The run sends it each cycle's result, each question and the end. |
   | `dispatcher`, `worker`, `compliance` | no | Models for this run only, as `{ "instanceId", "model", "options": [{ "id", "value" }] }`. |
@@ -82,7 +82,11 @@ The work happens in `worktree` on its branch, or else on branch
 `ralph/<spec-id>` in `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`. The
 backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of git. The
 dispatcher writes each answer to `.ralph/<spec-id>.dispatch.json` there; applied
-answers are kept as `.ralph/<spec-id>.dispatch-<cycle>.json`.
+answers are kept as `.ralph/<spec-id>.dispatch-<cycle>.json`. `.ralph/notes.md`
+there holds what the agents learned about the repository (rules, procedures,
+host facts, what reviews keep asking for): workers and the dispatcher read it,
+workers add to it, and the dispatcher keeps it short. It outlives the run, so
+the next run in that worktree starts with it; edit it by hand between runs.
 
 ## After starting
 
