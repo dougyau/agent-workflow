@@ -85,7 +85,7 @@ Each agent role takes its model from, in order: the run's input, then
 | `review` | `synthesizer` | `null`: the first member |
 | `review` | `threshold` (every question) | 10 |
 | `architecture` | `authors` (exactly two) | Claude Opus 5.5 and GPT-6.2 Sol, high |
-| `architecture` | `judge` | GPT-6.2 Astra, high |
+| `architecture` | `judge` | GPT-6.2 Sol, high |
 
 Each run reads `models.json` once, in its `models` step, so edits apply to the
 next run without a restart and a resumed run keeps the models it started with.
