@@ -362,10 +362,12 @@ export const recordAttempt = (
     !timedOut &&
     value !== null &&
     (best === null || Math.abs(value - objective) < Math.abs(best - objective));
-  const nonImproving = improved ? 0 : task.progress.nonImproving + 1;
-  const sample: Sample = { value, gatesPassed: passed, gatesTotal: report.gates.length, mutated: report.mutated };
   const ready =
     result.status === "complete" && report.ran && !report.mutated && passed === task.gates.length;
+  // A ready attempt is at the objective, so it is progress too: repairs after a review are ready
+  // attempts that cannot beat the best, and must not count toward a stall.
+  const nonImproving = improved || ready ? 0 : task.progress.nonImproving + 1;
+  const sample: Sample = { value, gatesPassed: passed, gatesTotal: report.gates.length, mutated: report.mutated };
 
   const findings = [...backlog.findings, ...(result.findings ?? []).map((text) => clip(text))].slice(-MAX_FINDINGS);
   const handoffs = result.handoff ? { ...backlog.handoffs, [id]: clip(result.handoff) } : backlog.handoffs;
@@ -403,16 +405,20 @@ export const recordAttempt = (
  */
 export type CycleEnd = "stall" | "gaps" | "blocked" | "failed" | "rejected" | "conflict";
 
-/** Record how a cycle that did not finish its task ended. */
+/**
+ * Record how a cycle that did not finish its task ended. Its work is discarded, so the next cycle's
+ * attempts start from no progress.
+ */
 export const endCycle = (backlog: Backlog, id: string, cycle: number, end: CycleEnd, reason: string): Backlog =>
-  withTask(backlog, id, (task) =>
-    end === "stall"
+  withTask(backlog, id, (task) => {
+    const progress = { ...task.progress, nonImproving: 0, best: null };
+    return end === "stall"
       ? withHistory(
-          { ...task, progress: { ...task.progress, stalls: task.progress.stalls + 1 } },
+          { ...task, progress: { ...progress, stalls: task.progress.stalls + 1 } },
           { cycle, event: "stall", reason, definition: definitionOf(task) },
         )
-      : withHistory(task, { cycle, event: end, reason }),
-  );
+      : withHistory({ ...task, progress }, { cycle, event: end, reason });
+  });
 
 /** The task is done: its work is committed as `sha`, after the review rounds in `reviews`. */
 export const markCommitted = (

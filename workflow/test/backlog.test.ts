@@ -150,6 +150,22 @@ test("three attempts without improvement stall; a stalled task needs a new defin
   assert.equal(B.find(replanned.backlog, "a")?.progress.nonImproving, 0);
 });
 
+test("repairs after a review do not count toward a stall, and a discarded cycle starts from no progress", () => {
+  let backlog = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], reason: "x" }).backlog;
+  // Like ws-seg-09b: four ready attempts (the first, then three repairs), then one gate failure.
+  const reports = [pass(["test"]), pass(["test"]), pass(["test"]), pass(["test"]), failing];
+  const stalled = reports.map((report) => {
+    const result = B.recordAttempt(backlog, "a", complete, report);
+    backlog = result.backlog;
+    return result.stalled;
+  });
+  assert.deepEqual(stalled, [false, false, false, false, false]);
+  backlog = B.endCycle(backlog, "a", 1, "rejected", "still defects");
+  assert.equal(B.find(backlog, "a")?.progress.nonImproving, 0);
+  assert.equal(B.find(backlog, "a")?.progress.best, null);
+  assert.equal(B.find(backlog, "a")?.progress.stalls, 0);
+});
+
 test("split replaces a pending task with children", () => {
   const start = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], reason: "x" }).backlog;
   const result = applied(start, {
