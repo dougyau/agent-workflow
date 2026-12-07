@@ -462,6 +462,9 @@ export const summary = (backlog: Backlog) => ({
 
 export const fileOf = (worktree: string, specId: string) => join(worktree, ".ralph", `${specId}.backlog.json`);
 
+/** What the run's agents learned about the repository, kept across tasks, cycles and runs in this worktree. */
+export const notesOf = (worktree: string) => join(worktree, ".ralph", "notes.md");
+
 export const load = async (worktree: string, specId: string, specDigest: string): Promise<Backlog> => {
   const file = fileOf(worktree, specId);
   if (!existsSync(file)) return empty(specId, specDigest);

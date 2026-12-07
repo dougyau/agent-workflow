@@ -8,7 +8,7 @@
 // With `thread`, the thread that started the run gets each cycle's result, each question and the
 // end as JSON, and shows the user what matters in it.
 //
-// Start: t3 workflow start ralph --key <spec-id> --input '{"repo":"/abs/repo","spec":"specs/x.md"}'
+// Start: t3 workflow start ralph --key <spec-id> --input '{"repo":"/abs/repo","spec":".ralph/plans/x.md"}'
 import { existsSync } from "node:fs";
 import { readFile, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -140,6 +140,7 @@ export default workflow(
       specPath: isAbsolute(payload.spec) ? payload.spec : join(setup.repo, payload.spec),
       specText: setup.specText,
       branch: setup.branch,
+      notes: B.notesOf(setup.worktree),
       codegraph,
     };
     const workspace = { type: "existing_worktree" as const, worktreePath: setup.worktree };

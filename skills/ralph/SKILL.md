@@ -82,7 +82,11 @@ The work happens in `worktree` on its branch, or else on branch
 `ralph/<spec-id>` in `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`. The
 backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of git. The
 dispatcher writes each answer to `.ralph/<spec-id>.dispatch.json` there; applied
-answers are kept as `.ralph/<spec-id>.dispatch-<cycle>.json`.
+answers are kept as `.ralph/<spec-id>.dispatch-<cycle>.json`. `.ralph/notes.md`
+there holds what the agents learned about the repository (rules, procedures,
+host facts, what reviews keep asking for): workers and the dispatcher read it,
+workers add to it, and the dispatcher keeps it short. It outlives the run, so
+the next run in that worktree starts with it; edit it by hand between runs.
 
 ## After starting
 

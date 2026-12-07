@@ -161,7 +161,7 @@ phase's review and compliance, for the PR description.
 
 ```sh
 t3 workflow start ralph --key <spec-id> \
-  --input '{"repo":"/abs/path/repo","spec":"specs/<spec-id>.md"}'
+  --input '{"repo":"/abs/path/repo","spec":".ralph/plans/<spec-id>.md"}'
 ```
 
 - `repo` must be a registered T3 project. `spec` is any Markdown file, relative
@@ -176,6 +176,11 @@ t3 workflow start ralph --key <spec-id> \
   `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`, from `base` (default HEAD).
 - The backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of
   git. It survives between runs and can be edited by hand between them.
+- `.ralph/notes.md` in that worktree, also out of git, is what the agents
+  learned about the repository: workers and the dispatcher read it, workers add
+  rules, procedures and host facts (after a repair, the rule behind the
+  finding), and the dispatcher compacts it. Later cycles and runs in that
+  worktree start with it.
 - With `thread` (the starting thread's `T3CODE_THREAD_ID`), the run sends that
   thread the task it picks, each attempt's gates, each review round, each
   cycle's result, each question it asks and its end, as JSON. Each message is a
