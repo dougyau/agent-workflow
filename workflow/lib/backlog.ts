@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { isAbsolute, join, normalize } from "node:path";
+import { patternsProblem } from "./records.ts";
 
 export interface Gate {
   readonly id: string;
@@ -90,6 +91,8 @@ export interface Backlog {
   readonly finalGaps?: ReadonlyArray<string>;
   /** Instructions for every task, set by the dispatcher; workers and reviews get them with each task. */
   readonly guide?: string;
+  /** Patterns of the files out of git that tasks write, set by the dispatcher; see records.ts. */
+  readonly records?: ReadonlyArray<string>;
 }
 
 export type Change =
@@ -110,6 +113,8 @@ export interface Selection {
   readonly acceptance: ReadonlyArray<Gate> | null;
   /** Replaces the backlog's guide; null keeps it. */
   readonly guide: string | null;
+  /** Replaces the backlog's record patterns; null or absent keeps them. */
+  readonly records?: ReadonlyArray<string> | null;
   readonly reason: string;
 }
 
@@ -253,6 +258,11 @@ export const applySelection = (
       return fail(`guide is ${selection.guide.length} characters; keep it under ${MAX_GUIDE}`);
     }
     next = { ...next, guide: selection.guide };
+  }
+  if (selection.records != null) {
+    const problem = patternsProblem(selection.records);
+    if (problem) return fail(problem);
+    next = { ...next, records: selection.records };
   }
   if (selection.acceptance !== null) {
     const problem = gatesProblem("acceptance", selection.acceptance);

@@ -213,3 +213,10 @@ test("the cycle budget follows the backlog", () => {
   const two = applied(start, { select: "a", changes: [add(task("a")), add(task("b"))], reason: "x" }).backlog;
   assert.equal(B.cycleBudget(two), 7);
 });
+
+test("the dispatcher sets record patterns; null keeps them and a bad pattern is rejected", () => {
+  const start = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], records: ["out/*.md"], reason: "x" }).backlog;
+  assert.deepEqual(start.records, ["out/*.md"]);
+  assert.deepEqual(applied(start, { select: "a", changes: [], records: null, reason: "keep" }).backlog.records, ["out/*.md"]);
+  assert.match(rejected(start, { select: "a", changes: [], records: ["../out/*.md"], reason: "bad" }), /relative to the checkout root/);
+});

@@ -32,6 +32,7 @@ import {
 import { io } from "./lib/io.ts";
 import { ralphModels, readModelsFile } from "./lib/models.ts";
 import * as Progress from "./lib/progress.ts";
+import { restoreRecords, saveRecords } from "./lib/records.ts";
 import { Compliance, DispatchDone, Json, Payload, RalphModels, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
 
 const { workflow, step, agent, ask, stop, title, tags } = T3;
@@ -504,6 +505,13 @@ export default workflow(
       let lastGates: Progress.Gate[] = [];
       let regateFailure: string | undefined;
       const rounds: Council.RoundResult[] = [];
+      // The files out of git this task may write, saved so a discarded cycle puts them back too.
+      const recordsDir = join(ralphDir, `${setup.specId}.records`);
+      yield* step(
+        `records-${cycle}`,
+        { returns: Json },
+        io(async () => plain(await saveRecords(setup.worktree, backlog.records ?? [], recordsDir))),
+      );
       for (let attempt = 1; attempt <= maxAttempts + repairs; attempt++) {
         attempts = attempt;
         const name = `worker-${cycle}-${attempt}`;
@@ -746,7 +754,10 @@ export default workflow(
         { returns: Json },
         io(async () => {
           await resetToHead(setup.worktree, setup.branch, head);
-          let next = B.endCycle(backlog, id, cycle, cycleEnd, endReason);
+          const records = await restoreRecords(setup.worktree, recordsDir);
+          const put = records.restored.length + records.removed.length;
+          const reason = put > 0 ? `${endReason}\n(records put back: ${records.restored.length} restored, ${records.removed.length} removed)` : endReason;
+          let next = B.endCycle(backlog, id, cycle, cycleEnd, reason);
           if (finding) next = B.addFinding(next, finding);
           await B.save(setup.worktree, next);
           return plain(next);

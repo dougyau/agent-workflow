@@ -87,6 +87,10 @@ there holds what the agents learned about the repository (rules, procedures,
 host facts, what reviews keep asking for): workers and the dispatcher read it,
 workers add to it, and the dispatcher keeps it short. It outlives the run, so
 the next run in that worktree starts with it; edit it by hand between runs.
+When a spec keeps task output out of git (records, drafts), the dispatcher names
+those files as patterns (`records`). The workflow saves them in
+`.ralph/<spec-id>.records/` before each task and puts them back when a cycle's
+work is discarded, as git does with the code.
 
 ## After starting
 
