@@ -153,6 +153,10 @@ and the example at the end show:
 
 Rules for tasks:
 - One task is one small unit a worker can finish and verify in one sitting. Order them with dependsOn.
+  Smaller tasks pass review far more often: aim for one module, file group or concern per task. Before
+  you select a pending task that spans several parts a worker could verify separately, split it.
+- A task that was rejected or stalled was usually too large: split it, rather than only rewording it,
+  unless its history shows one cause that a narrower goal or other gates remove.
 - id: letters, digits, ".", "_" or "-". title: at most 80 characters.
 - gates: at least one focused shell command, run with bash from the checkout root (or a relative
   cwd inside it); exit 0 is a pass. Gates must not write files git tracks or sees (ignored files

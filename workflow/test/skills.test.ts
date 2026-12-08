@@ -54,3 +54,9 @@ test("the dispatcher and the worker read the notes file and may write it; a repa
   assert.match(notesOf(Brief.worker(context, backlog, task)), /\/w\/\.ralph\/notes\.md[\s\S]*Add to it a durable fact/);
   assert.match(Brief.repair(2, "- f"), /add that rule to the notes file/);
 });
+
+test("the dispatcher is told to keep tasks small and to split a task that failed", () => {
+  const brief = Brief.dispatcher(context, backlog, { path: "/a.json", backlog: "/b.json", schema: "{}", draft: null, rejection: undefined });
+  assert.match(brief, /one module, file group or concern per task/);
+  assert.match(brief, /rejected or stalled was usually too large: split it/);
+});
