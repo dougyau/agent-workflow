@@ -181,6 +181,10 @@ t3 workflow start ralph --key <spec-id> \
   rules, procedures and host facts (after a repair, the rule behind the
   finding), and the dispatcher compacts it. Later cycles and runs in that
   worktree start with it.
+- When the spec keeps task output out of git, the dispatcher sets `records`:
+  patterns for those files (`*`, `?`, `**`). Before each task the workflow
+  saves them (each up to 10 MB) in `.ralph/<spec-id>.records/`; when a cycle's
+  work is discarded it puts them back, removing the ones the cycle added.
 - With `thread` (the starting thread's `T3CODE_THREAD_ID`), the run sends that
   thread the task it picks, each attempt's gates, each review round, each
   cycle's result, each question it asks and its end, as JSON. Each message is a

@@ -101,6 +101,7 @@ const EXAMPLE = {
   ],
   acceptance: [{ id: "all", command: "npm test && npm run lint", timeoutMs: 3600000 }],
   guide: "Tests live next to the code they cover. Never change the public CLI flags (spec Exclusions).",
+  records: null,
   reason: "Empty backlog: built from the spec; dates first because the other tasks depend on them.",
 };
 
@@ -119,7 +120,7 @@ checkout changed, the workflow rejects the answer and reverts the checkout. Do n
 anywhere else. Write the answer in as many edits as you need. When the file holds the complete
 answer as valid JSON, return { summary }: one or two sentences on what you chose.
 
-The answer is one JSON object { select, changes, acceptance, guide, reason }, as the JSON Schema
+The answer is one JSON object { select, changes, acceptance, guide, records, reason }, as the JSON Schema
 and the example at the end show:
 
 - changes: edits to the backlog, applied in order before select.
@@ -142,6 +143,12 @@ and the example at the end show:
   with its task, so do not repeat it in the tasks: a task's goal says only what is particular to
   it. Set it when the backlog has none or it needs to change; otherwise null keeps it. At most
   16,000 characters.
+- records: when the spec has tasks keep output out of git (records, drafts, measurements), patterns
+  for those files, relative to the checkout root: \`*\` and \`?\` within a name, \`**\` for any folders.
+  Git puts the code back when a cycle's work is discarded; the workflow saves these files before each
+  task and puts them back the same way, so a discarded task leaves no record behind. Name the records
+  themselves, not logs, captures or build output: files over 10 MB are not saved. Set it when the backlog
+  has none and the spec needs it, or when it needs to change; otherwise null keeps it.
 - reason: why this task now.
 
 Rules for tasks:
@@ -167,6 +174,7 @@ ${section("Final-phase gaps", (backlog.finalGaps ?? []).length > 0 ? `Each in fu
 ${section("Guide", backlog.guide ?? "None yet.")}\
 ${notesFor(context, "dispatcher")}\
 ${section("Acceptance", (backlog.acceptance ?? []).length > 0 ? fenced(backlog.acceptance) : "None yet.")}\
+${section("Records", (backlog.records ?? []).length > 0 ? list(backlog.records ?? []) : "None yet.")}\
 ${section("Human notes", list(backlog.human))}\
 ${section("Findings", backlog.findings.length > 0 ? `Each in full under findings in ${answer.backlog}:\n\n${list(backlog.findings.map((finding) => clip(finding)))}` : "")}\
 ${section("Backlog", `Every task in full (goal, expectedResult, gates, history) is in ${answer.backlog}; read it for the tasks you consider. Do not edit it. Index:\n\n${index(backlog.tasks) || "Empty."}`)}\

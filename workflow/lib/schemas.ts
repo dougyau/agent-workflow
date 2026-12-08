@@ -88,6 +88,7 @@ export const Selection = Schema.Struct({
   changes: Schema.Array(Change),
   acceptance: Schema.NullOr(Schema.Array(Gate)),
   guide: Schema.NullOr(Schema.String),
+  records: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
   reason: Schema.String,
 });
 
