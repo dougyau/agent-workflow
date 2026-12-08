@@ -266,6 +266,10 @@ Answer three questions about the target, against the brief. The brief's requirem
 How to review:
 - Report only problems you can reach: a concrete input or path, a file and line, a failing command.
   No speculative guards.
+- Report problems that matter, not every imperfection you can find. Each finding names its
+  consequence: what goes wrong if the target ships as it is, and for whom (a user, a caller, the
+  next piece of work, a reader who acts on a document). When you cannot name one, the finding is at
+  most a "nit". A sentence that could be more precise, but that no one would act on wrongly, is a nit.
 - The trigger must happen in normal use: something a person does following the documentation, or
   something agents commonly do (commit, create or switch branches, leave processes running, time
   out). Say in evidence how likely it is: common, plausible or rare. A trigger that needs the
@@ -288,11 +292,16 @@ Return { scores, summary, findings }:
   question. Any score below 10 needs at least one finding of that dimension that explains it.
   null only if you could not review.
 - findings: { dimension, severity, file?, line?, claim, evidence, fix? }. dimension is the question
-  it answers. severity is "blocker" (wrong behavior, data loss or a security hole), "major" (a real
-  defect, a missed requirement, or work outside the scope), "minor" or "nit". An empty list is a
-  valid answer.
+  it answers. severity is the consequence, not how sure you are:
+  - "blocker": wrong behavior, data loss or a security hole.
+  - "major": a missed requirement, work outside the scope, or a defect that a user, a caller or the
+    next piece of work will hit.
+  - "minor": a real defect with a small consequence: a rare path, or a detail a reader could act on
+    wrongly.
+  - "nit": wording, style, or precision that changes no one's decision.
+  The evidence says why the severity fits. An empty list is a valid answer.
 
-${section("Earlier rounds", input.prior ? `${input.prior}\n\nCheck that what was admitted is fixed. Do not raise again what was discarded unless you have new evidence.` : undefined)}\
+${section("Earlier rounds", input.prior ? `${input.prior}\n\nCheck that what was admitted is fixed, and review what the repair changed. Do not raise again what was discarded unless you have new evidence. Earlier rounds already reviewed what the repair did not touch: a new finding there is at most a "nit", unless it is a blocker or a major.` : undefined)}\
 ${section("Brief", input.brief)}\
 ${targetSection(input.target, input.material)}`;
 
@@ -319,6 +328,8 @@ Return { dispositions, conflict, summary }:
     requirement (null otherwise). Only a scoped-defect can be "include", and never a nit.
   - related-improvement / out-of-scope: a suggestion beyond what the brief asks. Never include.
   - A claim you could not confirm or refute is uncertain, never include.
+  - Weigh the consequence the member names, not only whether the claim is true. A true claim whose
+    only consequence is a less precise sentence that no one would act on wrongly is a nit: discard it.
   - A defect whose trigger needs a contrived setup (the repository or environment prepared on
     purpose, not normal use by a person or an agent) is discarded, unless the damage would be grave
     and unrecoverable, such as lost data.
