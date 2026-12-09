@@ -140,3 +140,24 @@ test("repair and prior texts carry only what the synthesis decided", () => {
   assert.match(prior, /Discarded:\n- \[m1-2\] c \(style\)/);
   assert.match(prior, /Changes since, as the author reports them:\nSorted a copy\./);
 });
+
+test("a discarded real defect outside the target is kept for later; the synthesis sees earlier rounds", () => {
+  const findings = C.numberFindings([{ member: "a", report: report(9, [finding("major"), finding("major"), finding("minor")]) }]);
+  const decision = C.decide({
+    scores: scores(10, 10),
+    findings,
+    dispositions: [
+      disposition("m1-1", { decision: "discard", classification: "out-of-scope", followUp: "  Race already on base in poll.ts.  " }),
+      disposition("m1-2", { decision: "discard", classification: "related-improvement", followUp: null }),
+      disposition("m1-3", { followUp: "ignored: an included finding is fixed now, not later" }),
+    ],
+    threshold: 10,
+    mutated: false,
+  });
+  assert.deepEqual(C.followUps({ verdict: decision.verdict, findings, dispositions: decision.dispositions }), ["Race already on base in poll.ts."]);
+
+  const target: C.Target = { kind: "diff", reference: "branch b" };
+  const brief = (prior?: string) => C.synthesisBrief({ target, material: "m", brief: "b", reports: [], findings, prior });
+  assert.doesNotMatch(brief(), /## Earlier rounds/);
+  assert.match(brief("Round 1: revise."), /## Earlier rounds\n\nRound 1: revise\.\n\nKeep the decision an earlier round made on the same claim/);
+});

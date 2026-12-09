@@ -251,6 +251,9 @@ export default workflow(
       });
 
     let cycles = 0;
+    // The final reviews of this run, so a later one keeps what an earlier one decided.
+    const finalRounds: Council.RoundResult[] = [];
+    let lastFinal = 0;
     for (let cycle = 1; cycle <= cycleLimit(); cycle++) {
       cycles = cycle;
       // Only the workflow commits. A commit an agent made since the last trusted one (a dispatcher
@@ -410,8 +413,17 @@ export default workflow(
               members: models.review.members,
               synthesizer: models.review.synthesizer ?? undefined,
               threshold: models.review.threshold,
+              prior:
+                finalRounds.length > 0
+                  ? Core.priorText(finalRounds, B.doneSince(backlog, lastFinal).map((task) => `- committed ${task}`).join("\n"))
+                  : undefined,
             })
           : undefined;
+        if (round && round.verdict !== "incomplete") {
+          finalRounds.push(round);
+          lastFinal = cycle;
+          backlog = B.addFollowUps(backlog, Core.followUps(round));
+        }
         const compliance = yield* agent.try(`final-${cycle}-compliance`, {
           project: setup.repo,
           workspace,
@@ -447,6 +459,7 @@ export default workflow(
           cycle,
           review: round ? { verdict: round.verdict, reason: round.reason, table: Core.councilTable([round.scores]) } : null,
           compliance: compliance.outcome === "done" ? (compliance.value as ComplianceReport) : null,
+          followUps: backlog.followUps ?? [],
         };
 
         if (problems.length > 0) {
@@ -618,6 +631,7 @@ export default workflow(
             prior: rounds.length > 0 ? Core.priorText(rounds, previous.work) : undefined,
           }));
           rounds.push(round);
+          backlog = B.addFollowUps(backlog, Core.followUps(round));
           queued.push(
             noteOf(`progress-${cycle}-review-${index}`, cycle, {
               kind: "review",

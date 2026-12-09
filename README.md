@@ -133,6 +133,11 @@ branch against the spec. Each cycle:
      dispatcher with the reason.
    - `incomplete` (a reviewer failed or changed the checkout): asks a person
      whether to retry the round, commit anyway, discard the attempt or stop.
+
+   A finding the synthesis discards because it is real but outside the change
+   (already on the base, or other work) becomes a follow-up in the backlog. The
+   dispatcher adds a task for it when the spec covers it, the reviews are told
+   not to raise it again, and the run reports the rest at the end.
 5. A task that does not end committed has its uncommitted work discarded.
    Three attempts without improvement count as a stall; a second stall on the
    same task, or a blocked worker, asks a person (in **Needs you**) whether to
@@ -142,7 +147,10 @@ When nothing is pending, the dispatcher selects nothing and the cycle is the
 final phase, on the committed branch:
 
 1. The backlog's acceptance commands (the whole suite, type check, lint).
-2. A council review of the whole branch against the spec.
+2. A council review of the whole branch against the spec. From the second
+   final phase on, members and synthesis get the earlier final reviews and the
+   tasks committed since, so a claim one discarded stays discarded unless new
+   evidence comes.
 3. A compliance agent derives every obligation of the spec and gives each one
    evidence, or marks it as a gap.
 

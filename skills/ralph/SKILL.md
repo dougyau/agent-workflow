@@ -171,12 +171,13 @@ Read the result with `t3 workflow show <run> --json` (`run.result`):
   branch.
 - `reviews`: the council table of each reviewed task (scores for completeness,
   correctness and scope).
-- `final`: the final phase's review (verdict and table) and compliance report
-  (each obligation with its evidence).
+- `final`: the final phase's review (verdict and table), compliance report
+  (each obligation with its evidence) and `followUps`: real defects the reviews
+  found outside the branch's change, for a person to decide on.
 
 Summarize what was done and what is left. If the user wants a pull request from
 the branch, write its description for a reviewer who never saw the run: what
 the change does and why, taken from the spec and the diff, then how it was
-verified and what is still open. Leave the run out: no cycles, attempts,
+verified and what is still open, follow-ups included. Leave the run out: no cycles, attempts,
 repairs, task ids, per-task council tables or compliance obligations. Only the
 final review goes in, as one table under `## Council review` at the end.

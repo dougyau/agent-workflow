@@ -37,6 +37,7 @@ export const Synthesis = Schema.Struct({
       classification: Schema.Literals(["scoped-defect", "related-improvement", "out-of-scope", "uncertain"]),
       requirement: Schema.NullOr(Schema.String),
       reason: Schema.String,
+      followUp: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   ),
   conflict: Schema.NullOr(Schema.String),
@@ -176,7 +177,7 @@ export const round = (prefix: string, input: RoundInput) =>
         model: input.synthesizer ?? input.members[0],
         interactionMode: "plan",
         title: `council ${prefix}: synthesis`,
-        brief: Core.synthesisBrief({ target, material: prepared.material, brief: input.brief, reports, findings }),
+        brief: Core.synthesisBrief({ target, material: prepared.material, brief: input.brief, reports, findings, prior: input.prior }),
         returns: Synthesis,
         timeout: "1 hour",
       });

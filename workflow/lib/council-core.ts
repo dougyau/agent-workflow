@@ -32,6 +32,8 @@ export interface Disposition {
   readonly classification: "scoped-defect" | "related-improvement" | "out-of-scope" | "uncertain";
   readonly requirement: string | null;
   readonly reason: string;
+  /** For a discarded finding: a real defect outside the target's scope, for later work. */
+  readonly followUp?: string | null;
 }
 
 export interface Target {
@@ -190,6 +192,10 @@ export const includedFindings = (round: RoundSummary) =>
       `${finding.fix ? `\n  Suggested fix: ${finding.fix}` : ""}\n  Why it counts: ${disposition.reason}`,
   );
 
+/** The real defects outside the target that the synthesis kept for later work. */
+export const followUps = (round: RoundSummary) =>
+  round.dispositions.flatMap((d) => (d.decision === "discard" && d.followUp?.trim() ? [d.followUp.trim()] : []));
+
 /** The findings a repair must fix, for the worker. */
 export const repairText = (round: RoundSummary) =>
   includedFindings(round)
@@ -311,6 +317,7 @@ export const synthesisBrief = (input: {
   readonly brief: string;
   readonly reports: ReadonlyArray<{ readonly member: string; readonly report: MemberReport | null }>;
   readonly findings: ReadonlyArray<NumberedFinding>;
+  readonly prior?: string;
 }) => `\
 You are the synthesizer of a review council. ${input.reports.length} members from different providers
 reviewed the same target independently. You are read-only: do not edit files, commit, or delegate.
@@ -322,7 +329,7 @@ Return { dispositions, conflict, summary }:
 - dispositions: exactly one per finding id below:
   { id, decision: "include" | "discard" | "uncertain",
     classification: "scoped-defect" | "related-improvement" | "out-of-scope" | "uncertain",
-    requirement, reason }
+    requirement, reason, followUp }
   - scoped-defect: the target misses a requirement of the brief, breaks a requirement or an existing
     guarantee, or does work outside the brief's scope. Cite the requirement, scope or exclusion in
     requirement (null otherwise). Only a scoped-defect can be "include", and never a nit.
@@ -334,6 +341,10 @@ Return { dispositions, conflict, summary }:
     purpose, not normal use by a person or an agent) is discarded, unless the damage would be grave
     and unrecoverable, such as lost data.
   - Duplicates: include or keep one, discard the rest with reason "duplicate of <id>".
+  - followUp: null, unless you discard a finding that the evidence confirms as a real defect outside
+    this target's scope (it is already on the base, or it belongs to other work). Then one or two
+    sentences that later work can act on: what is wrong, where, and the consequence. A defect the
+    brief already records for later gets no followUp.
 - conflict: null, unless the brief cannot be met as written: meeting one of its requirements would
   break an exclusion or another requirement, so no fix of the target can satisfy both. Then say
   which ones collide. A defect the author can fix is never a conflict.
@@ -343,6 +354,7 @@ ${skills([
   ["verify-behavior", "mode review-diff: whether a finding's evidence holds"],
   ["scope-discipline", "whether a finding's demand traces to the brief"],
 ])}\
+${section("Earlier rounds", input.prior ? `${input.prior}\n\nKeep the decision an earlier round made on the same claim: what it discarded stays discarded, unless a member brings evidence that round did not have or the changes since made the claim true; say which in reason. What it admitted and the changes fixed is no longer a finding.` : undefined)}\
 ${section("Findings", JSON.stringify(input.findings, null, 2))}\
 ${section(
   "Member summaries",
