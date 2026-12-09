@@ -220,3 +220,16 @@ test("the dispatcher sets record patterns; null keeps them and a bad pattern is 
   assert.deepEqual(applied(start, { select: "a", changes: [], records: null, reason: "keep" }).backlog.records, ["out/*.md"]);
   assert.match(rejected(start, { select: "a", changes: [], records: ["../out/*.md"], reason: "bad" }), /relative to the checkout root/);
 });
+
+test("follow-ups are kept once, and doneSince lists the tasks committed after a cycle", () => {
+  let backlog = B.addFollowUps(B.empty("s", "d"), ["race in poll.ts", "race in poll.ts", "stale doc"]);
+  backlog = B.addFollowUps(backlog, ["stale doc", "binaries overwritten"]);
+  assert.deepEqual(backlog.followUps, ["race in poll.ts", "stale doc", "binaries overwritten"]);
+  assert.equal(B.addFollowUps(backlog, []), backlog);
+
+  backlog = applied(backlog, { select: "a", changes: [add(task("a")), add(task("b"))], reason: "r" }).backlog;
+  backlog = B.markCommitted(backlog, "a", 3, "sha-a", []);
+  backlog = B.markCommitted(backlog, "b", 7, "sha-b", []);
+  assert.deepEqual(B.doneSince(backlog, 3), ["b: task b"]);
+  assert.deepEqual(B.doneSince(backlog, 0), ["a: task a", "b: task b"]);
+});

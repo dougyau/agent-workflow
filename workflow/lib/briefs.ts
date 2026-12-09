@@ -171,6 +171,9 @@ Rules for tasks:
 - The guide and the tasks name the spec by the path given with it below, never another copy.
 - Final-phase gaps: add tasks that close them before anything else; every gap must end up covered by
   a task, or explain in reason why it is not a real gap.
+- Follow-ups are real defects a review found outside the change it reviewed. When the spec covers one,
+  add a task for it or put it in a pending task's goal, unless a task already covers it. One the spec
+  does not cover is not a task: the run reports it to a person at the end.
 
 ${section("Previous answer was rejected", answer.rejection ? `Fix this and answer again:\n\n${answer.rejection}` : "")}\
 ${section("Earlier draft", answer.draft ? `An earlier dispatcher left an answer that was never applied, possibly unfinished, at ${answer.draft}. Reuse what still holds; it is not your answer until you write it to ${answer.path}.` : "")}\
@@ -181,6 +184,7 @@ ${section("Acceptance", (backlog.acceptance ?? []).length > 0 ? fenced(backlog.a
 ${section("Records", (backlog.records ?? []).length > 0 ? list(backlog.records ?? []) : "None yet.")}\
 ${section("Human notes", list(backlog.human))}\
 ${section("Findings", backlog.findings.length > 0 ? `Each in full under findings in ${answer.backlog}:\n\n${list(backlog.findings.map((finding) => clip(finding)))}` : "")}\
+${section("Follow-ups", list(backlog.followUps ?? []))}\
 ${section("Backlog", `Every task in full (goal, expectedResult, gates, history) is in ${answer.backlog}; read it for the tasks you consider. Do not edit it. Index:\n\n${index(backlog.tasks) || "Empty."}`)}\
 ${skills([
   ["ponytail", "tasks that ask for the smallest change that does the whole job"],
@@ -250,6 +254,15 @@ ${diagnosis || "(no failure detail)"}
 
 Continue the task. Return the same shape as before.`;
 
+/** Defects a review already kept for later work, so the council does not raise them again. */
+const recordedFor = (backlog: Backlog) =>
+  section(
+    "Already recorded for later",
+    (backlog.followUps ?? []).length > 0
+      ? `Earlier reviews found these defects outside the change they reviewed and kept them for later work. Do not raise them again as findings of this change.\n\n${list(backlog.followUps ?? [])}`
+      : "",
+  );
+
 /** The council's brief for one task's change: the task is the scope, the gates are the proof. */
 export const review = (context: Context, backlog: Backlog, task: Task) => {
   const others = backlog.tasks
@@ -271,6 +284,7 @@ ${task.gates.map((gate) => `- ${gate.id}: ${gate.command}`).join("\n")}
 ${section("Task", fenced({ id: task.id, title: task.title, goal: task.goal, expectedResult: task.expectedResult, specRefs: task.specRefs }))}\
 ${section("Guide the dispatcher gave every task", backlog.guide ?? "")}\
 ${section("Other tasks", list(others))}\
+${recordedFor(backlog)}\
 ${spec(context)}`;
 };
 
@@ -303,6 +317,7 @@ ${(backlog.acceptance ?? []).map((gate) => `- ${gate.id}: ${gate.command}`).join
 
 ${section("Done tasks", list(doneTasks(backlog)))}\
 ${section("Guide the dispatcher gave every task", backlog.guide ?? "")}\
+${recordedFor(backlog)}\
 ${section("Human notes", list(backlog.human))}\
 ${spec(context)}`;
 

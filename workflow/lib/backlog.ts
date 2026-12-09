@@ -93,6 +93,11 @@ export interface Backlog {
   readonly guide?: string;
   /** Patterns of the files out of git that tasks write, set by the dispatcher; see records.ts. */
   readonly records?: ReadonlyArray<string>;
+  /**
+   * Real defects a review found outside the change it reviewed. The dispatcher adds tasks for the
+   * ones the spec covers; the run reports the rest to a person.
+   */
+  readonly followUps?: ReadonlyArray<string>;
 }
 
 export type Change =
@@ -454,6 +459,19 @@ export const addFinding = (backlog: Backlog, text: string): Backlog => ({
   ...backlog,
   findings: [...backlog.findings, clip(text)].slice(-MAX_FINDINGS),
 });
+
+/** Keep what a review found for later work; one already kept is not added again. */
+export const addFollowUps = (backlog: Backlog, texts: ReadonlyArray<string>): Backlog => {
+  const known = backlog.followUps ?? [];
+  const added = texts.map((text) => clip(text)).filter((text, index, all) => !known.includes(text) && all.indexOf(text) === index);
+  return added.length === 0 ? backlog : { ...backlog, followUps: [...known, ...added].slice(-MAX_FINDINGS) };
+};
+
+/** "id: title" of each task committed after `cycle`. */
+export const doneSince = (backlog: Backlog, cycle: number) =>
+  backlog.tasks
+    .filter((task) => task.status === "done" && task.history.some((entry) => entry.event === "done" && entry.cycle > cycle))
+    .map((task) => `${task.id}: ${task.title}`);
 
 /** What a final phase found missing; the next selection must add tasks for it. */
 export const recordFinalGaps = (backlog: Backlog, gaps: ReadonlyArray<string>): Backlog => ({

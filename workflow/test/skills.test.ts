@@ -60,3 +60,14 @@ test("the dispatcher is told to keep tasks small and to split a task that failed
   assert.match(brief, /one module, file group or concern per task/);
   assert.match(brief, /rejected or stalled was usually too large: split it/);
 });
+
+test("follow-ups reach the dispatcher, and the reviews are told not to raise them again", () => {
+  const kept = { ...backlog, followUps: ["Race already on base in poll.ts."] };
+  const dispatcher = Brief.dispatcher(context, kept, { path: "/a.json", backlog: "/b.json", schema: "{}", draft: null, rejection: undefined });
+  assert.match(dispatcher, /## Follow-ups\n\n- Race already on base in poll\.ts\./);
+  assert.match(dispatcher, /When the spec covers one,\s+add a task for it/);
+  for (const review of [Brief.review(context, kept, task), Brief.finalReview(context, kept)]) {
+    assert.match(review, /## Already recorded for later\n\n.*Do not raise them again[\s\S]*- Race already on base/);
+  }
+  assert.doesNotMatch(Brief.review(context, backlog, task), /Already recorded for later/);
+});
