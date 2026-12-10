@@ -226,6 +226,9 @@ test("follow-ups are kept once, and doneSince lists the tasks committed after a 
   backlog = B.addFollowUps(backlog, ["stale doc", "binaries overwritten"]);
   assert.deepEqual(backlog.followUps, ["race in poll.ts", "stale doc", "binaries overwritten"]);
   assert.equal(B.addFollowUps(backlog, []), backlog);
+  // None is dropped for age: the end-of-run report and "Already recorded for later" need them all.
+  const many = Array.from({ length: 30 }, (_, index) => `defect ${index}`);
+  assert.deepEqual(B.addFollowUps(B.empty("s", "d"), many).followUps, many);
 
   backlog = applied(backlog, { select: "a", changes: [add(task("a")), add(task("b"))], reason: "r" }).backlog;
   backlog = B.markCommitted(backlog, "a", 3, "sha-a", []);

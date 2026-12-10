@@ -464,7 +464,7 @@ export const addFinding = (backlog: Backlog, text: string): Backlog => ({
 export const addFollowUps = (backlog: Backlog, texts: ReadonlyArray<string>): Backlog => {
   const known = backlog.followUps ?? [];
   const added = texts.map((text) => clip(text)).filter((text, index, all) => !known.includes(text) && all.indexOf(text) === index);
-  return added.length === 0 ? backlog : { ...backlog, followUps: [...known, ...added].slice(-MAX_FINDINGS) };
+  return added.length === 0 ? backlog : { ...backlog, followUps: [...known, ...added] };
 };
 
 /** "id: title" of each task committed after `cycle`. */
