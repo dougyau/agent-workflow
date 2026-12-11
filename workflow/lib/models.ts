@@ -16,6 +16,11 @@ const SOL: ModelChoice = {
   model: "gpt-6.2-sol",
   options: [{ id: "reasoningEffort", value: "high" }],
 };
+const ASTRA: ModelChoice = {
+  instanceId: "codex",
+  model: "gpt-6.2-astra",
+  options: [{ id: "reasoningEffort", value: "high" }],
+};
 
 /**
  * Used when neither the payload nor models.json names a model. Always explicit: the project or
@@ -23,8 +28,8 @@ const SOL: ModelChoice = {
  */
 export const DEFAULTS = {
   ralph: { dispatcher: OPUS, worker: SOL, compliance: OPUS },
-  review: { members: [OPUS, SOL] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
-  architecture: { authors: [OPUS, SOL] as ReadonlyArray<ModelChoice>, judge: SOL },
+  review: { members: [OPUS, ASTRA] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
+  architecture: { authors: [OPUS, SOL] as ReadonlyArray<ModelChoice>, judge: ASTRA },
 } as const;
 
 export interface ModelsFile {

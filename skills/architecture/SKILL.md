@@ -1,6 +1,6 @@
 ---
 name: architecture
-description: Settle a design decision before code. This thread anchors the problem, scouts the facts with read-only subagents, grills the user, writes a decision file, then starts the T3 Code workflow `architecture`, where Opus and Sol each plan, attack each other's plan, and Sol judges into one plan. Use when the user says 'architecture', asks for an architecture consultation, or wants a design decided before planning or implementing. The `plan` skill uses it.
+description: Settle a design decision before code. This thread anchors the problem, scouts the facts with read-only subagents, grills the user, writes a decision file, then starts the T3 Code workflow `architecture`, where Opus and Sol each plan, attack each other's plan, and Astra judges into one plan. Use when the user says 'architecture', asks for an architecture consultation, or wants a design decided before planning or implementing. The `plan` skill uses it.
 ---
 
 # Architecture
@@ -105,7 +105,7 @@ Always pass `thread` when `$T3CODE_THREAD_ID` is set. Starting again with the
 same key returns the same run; use a new `n` for a new consultation of the same
 decision. Models normally come from `models.json` next to the installed
 workflow (`readlink -f ~/.t3/workflows/architecture.ts`): authors Claude Opus 5.5
-and GPT-6.2 Sol, judge GPT-6.2 Sol.
+and GPT-6.2 Sol, judge GPT-6.2 Astra.
 
 Report the run id and end your turn. Tell the user not to edit or commit in
 `<checkout>` while the run works: any change stops it. The run takes from tens

@@ -25,7 +25,7 @@
       },
       {
         "instanceId": "codex",
-        "model": "gpt-6.2-sol",
+        "model": "gpt-6.2-astra",
         "options": [{ "id": "reasoningEffort", "value": "high" }]
       }
     ],
@@ -47,7 +47,7 @@
     ],
     "judge": {
       "instanceId": "codex",
-      "model": "gpt-6.2-sol",
+      "model": "gpt-6.2-astra",
       "options": [{ "id": "reasoningEffort", "value": "high" }]
     }
   }
