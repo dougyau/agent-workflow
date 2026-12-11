@@ -152,11 +152,16 @@ and the example at the end show:
 - reason: why this task now.
 
 Rules for tasks:
-- One task is one small unit a worker can finish and verify in one sitting. Order them with dependsOn.
-  Smaller tasks pass review far more often: aim for one module, file group or concern per task. Before
-  you select a pending task that spans several parts a worker could verify separately, split it.
-- A task that was rejected or stalled was usually too large: split it, rather than only rewording it,
-  unless its history shows one cause that a narrower goal or other gates remove.
+- Plan one verifiable outcome per task that a worker can finish in one sitting. Keep the implementation,
+  its callers and tests together when they deliver that outcome, even across modules. Shared gates
+  favor grouping related steps. Shared gates alone do not justify combining unrelated work.
+- Split when parts have independent risks or responsibilities, or the whole is too large to implement
+  and verify in one sitting. Being able to test parts separately is not enough reason to split.
+- When combining pending tasks, update one to cover all goals, specRefs, checks and external
+  dependencies. Redirect pending dependents to it and mark the redundant tasks obsolete. Keep
+  dependsOn acyclic. Leave tasks separate if combining would lose a requirement or metric.
+- For a rejected or stalled task, diagnose the cause from its history before retrying. Fix the
+  specific blocker or clarify the goal and checks. Split only if the scope caused the failure.
 - id: letters, digits, ".", "_" or "-". title: at most 80 characters.
 - gates: at least one focused shell command, run with bash from the checkout root (or a relative
   cwd inside it); exit 0 is a pass. Gates must not write files git tracks or sees (ignored files
