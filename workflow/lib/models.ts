@@ -17,13 +17,18 @@ const ASTRA: ModelChoice = {
   options: [{ id: "reasoningEffort", value: "medium" }],
 };
 
+const ASTRA_REVIEW: ModelChoice = {
+  ...ASTRA,
+  options: [{ id: "reasoningEffort", value: "high" }],
+};
+
 /**
  * Used when neither the payload nor models.json names a model. Always explicit: the project or
  * server default may be a provider without plan mode (Pi), or one that waits on approvals.
  */
 export const DEFAULTS = {
   ralph: { dispatcher: OPUS, worker: ASTRA, compliance: OPUS },
-  review: { members: [OPUS, ASTRA] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
+  review: { members: [OPUS, ASTRA_REVIEW] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
   architecture: { authors: [OPUS, ASTRA] as ReadonlyArray<ModelChoice>, judge: ASTRA },
 } as const;
 

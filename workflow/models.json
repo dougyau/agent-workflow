@@ -26,7 +26,7 @@
       {
         "instanceId": "codex",
         "model": "gpt-6.3-astra",
-        "options": [{ "id": "reasoningEffort", "value": "medium" }]
+        "options": [{ "id": "reasoningEffort", "value": "high" }]
       }
     ],
     "synthesizer": null,
