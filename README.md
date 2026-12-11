@@ -79,13 +79,13 @@ Each agent role takes its model from, in order: the run's input, then
 | Workflow | Role | Default |
 | --- | --- | --- |
 | `ralph` | `dispatcher` (writes only its answer file) | Claude Opus 5.5, high |
-| `ralph` | `worker` (full access) | GPT-6.2 Sol, high |
+| `ralph` | `worker` (full access) | GPT-6.3 Astra, medium |
 | `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.5, high |
-| `review` (and ralph's reviews) | `members` (two providers or more) | Claude Opus 5.5 and GPT-6.2 Astra, high |
+| `review` (and ralph's reviews) | `members` (two providers or more) | Claude Opus 5.5, high, and GPT-6.3 Astra, medium |
 | `review` | `synthesizer` | `null`: the first member |
 | `review` | `threshold` (every question) | 10 |
-| `architecture` | `authors` (exactly two) | Claude Opus 5.5 and GPT-6.2 Sol, high |
-| `architecture` | `judge` | GPT-6.2 Astra, high |
+| `architecture` | `authors` (exactly two) | Claude Opus 5.5, high, and GPT-6.3 Astra, medium |
+| `architecture` | `judge` | GPT-6.3 Astra, medium |
 
 Each run reads `models.json` once, in its `models` step, so edits apply to the
 next run without a restart and a resumed run keeps the models it started with.
