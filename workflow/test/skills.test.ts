@@ -55,10 +55,13 @@ test("the dispatcher and the worker read the notes file and may write it; a repa
   assert.match(Brief.repair(2, "- f"), /add that rule to the notes file/);
 });
 
-test("the dispatcher is told to keep tasks small and to split a task that failed", () => {
+test("the dispatcher groups related work by outcome and diagnoses failures before splitting", () => {
   const brief = Brief.dispatcher(context, backlog, { path: "/a.json", backlog: "/b.json", schema: "{}", draft: null, rejection: undefined });
-  assert.match(brief, /one module, file group or concern per task/);
-  assert.match(brief, /rejected or stalled was usually too large: split it/);
+  assert.match(brief, /one verifiable outcome per task/);
+  assert.match(brief, /Shared gates alone do not justify combining unrelated work/);
+  assert.match(brief, /Redirect pending dependents/);
+  assert.match(brief, /rejected or stalled task, diagnose the cause from its history/);
+  assert.doesNotMatch(brief, /Smaller tasks pass review far more often|was usually too large/);
 });
 
 test("follow-ups reach the dispatcher, and the reviews are told not to raise them again", () => {
