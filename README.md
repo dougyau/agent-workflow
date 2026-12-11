@@ -81,7 +81,7 @@ Each agent role takes its model from, in order: the run's input, then
 | `ralph` | `dispatcher` (writes only its answer file) | Claude Opus 5.5, high |
 | `ralph` | `worker` (full access) | GPT-6.3 Astra, medium |
 | `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.5, high |
-| `review` (and ralph's reviews) | `members` (two providers or more) | Claude Opus 5.5, high, and GPT-6.3 Astra, medium |
+| `review` (and ralph's reviews) | `members` (two providers or more) | Claude Opus 5.5, high, and GPT-6.3 Astra, high |
 | `review` | `synthesizer` | `null`: the first member |
 | `review` | `threshold` (every question) | 10 |
 | `architecture` | `authors` (exactly two) | Claude Opus 5.5, high, and GPT-6.3 Astra, medium |
