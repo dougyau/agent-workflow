@@ -29,8 +29,8 @@ const scores = (...values: Array<number | C.Scores | null>): C.MemberScore[] =>
   values.map((value, index) => ({ member: `m${index + 1}`, scores: typeof value === "number" ? all(value) : value }));
 
 test("needs members from two providers", () => {
-  const [opus, sol] = DEFAULTS.review.members;
-  assert.equal(C.membersProblem([opus, sol]), undefined);
+  const [opus, astra] = DEFAULTS.review.members;
+  assert.equal(C.membersProblem([opus, astra]), undefined);
   assert.match(C.membersProblem([opus, opus]) ?? "", /at least 2 providers/);
 });
 
