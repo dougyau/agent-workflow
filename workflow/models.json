@@ -7,8 +7,8 @@
     },
     "worker": {
       "instanceId": "codex",
-      "model": "gpt-6.2-sol",
-      "options": [{ "id": "reasoningEffort", "value": "high" }]
+      "model": "gpt-6.3-astra",
+      "options": [{ "id": "reasoningEffort", "value": "medium" }]
     },
     "compliance": {
       "instanceId": "claudeAgent",
@@ -25,8 +25,8 @@
       },
       {
         "instanceId": "codex",
-        "model": "gpt-6.2-astra",
-        "options": [{ "id": "reasoningEffort", "value": "high" }]
+        "model": "gpt-6.3-astra",
+        "options": [{ "id": "reasoningEffort", "value": "medium" }]
       }
     ],
     "synthesizer": null,
@@ -41,14 +41,14 @@
       },
       {
         "instanceId": "codex",
-        "model": "gpt-6.2-sol",
-        "options": [{ "id": "reasoningEffort", "value": "high" }]
+        "model": "gpt-6.3-astra",
+        "options": [{ "id": "reasoningEffort", "value": "medium" }]
       }
     ],
     "judge": {
       "instanceId": "codex",
-      "model": "gpt-6.2-astra",
-      "options": [{ "id": "reasoningEffort", "value": "high" }]
+      "model": "gpt-6.3-astra",
+      "options": [{ "id": "reasoningEffort", "value": "medium" }]
     }
   }
 }

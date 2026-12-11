@@ -11,15 +11,10 @@ const OPUS: ModelChoice = {
   model: "claude-opus-5-5",
   options: [{ id: "effort", value: "high" }],
 };
-const SOL: ModelChoice = {
-  instanceId: "codex",
-  model: "gpt-6.2-sol",
-  options: [{ id: "reasoningEffort", value: "high" }],
-};
 const ASTRA: ModelChoice = {
   instanceId: "codex",
-  model: "gpt-6.2-astra",
-  options: [{ id: "reasoningEffort", value: "high" }],
+  model: "gpt-6.3-astra",
+  options: [{ id: "reasoningEffort", value: "medium" }],
 };
 
 /**
@@ -27,9 +22,9 @@ const ASTRA: ModelChoice = {
  * server default may be a provider without plan mode (Pi), or one that waits on approvals.
  */
 export const DEFAULTS = {
-  ralph: { dispatcher: OPUS, worker: SOL, compliance: OPUS },
+  ralph: { dispatcher: OPUS, worker: ASTRA, compliance: OPUS },
   review: { members: [OPUS, ASTRA] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
-  architecture: { authors: [OPUS, SOL] as ReadonlyArray<ModelChoice>, judge: ASTRA },
+  architecture: { authors: [OPUS, ASTRA] as ReadonlyArray<ModelChoice>, judge: ASTRA },
 } as const;
 
 export interface ModelsFile {
