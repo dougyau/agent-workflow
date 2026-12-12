@@ -237,6 +237,8 @@ t3 workflow start ralph --key <spec-id> \
 - V3 task reviews allow 120,000 characters per message, including criteria and
   history. If the incremental message is too long, both members get full review.
   Ralph can replace the full diff with a labelled summary and checkout commands.
+  If Git cannot list untracked files or summarize the diff, reviewers get a
+  notice to inspect the checkout directly.
   If the rest still exceeds the limit, preparation fails. An oversized synthesis
   message keeps the reports and replaces only the material with checkout
   instructions. If it still exceeds the limit, Ralph checks the checkout and

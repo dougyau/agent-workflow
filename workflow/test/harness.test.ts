@@ -658,6 +658,29 @@ for (const failure of ["timeout", "symlink", "conflict", "nested repository"]) {
   });
 }
 
+test("v3 completes full review when Git warns about an unreadable directory", async (t) => {
+  if (process.getuid?.() === 0) return t.skip("Root can read directories with mode 000");
+  const run = await taskReview(t);
+  await run.run({ before: "gates-1-1" });
+  const dir = join(run.worktree, "unreadable");
+  mkdirSync(dir);
+  chmodSync(dir, 0);
+  try {
+    await run.run();
+  } finally {
+    chmodSync(dir, 0o700);
+  }
+  const { mode, reference, mutated, material } = run.prepared();
+  assert.equal(mode, "full");
+  assert.equal(reference, null);
+  assert.equal(mutated, false);
+  assert.match(material, /Untracked files.*\nList omitted.*could not be read.*Inspect the checkout/);
+  assert.deepEqual(run.trace.filter(e => e.kind === "agent" && e.name.startsWith("review-")).map(e => e.name),
+    ["review-1-1-member-1", "review-1-1-member-2", "review-1-1-synthesis"]);
+  assert.equal(run.trace.some(e => e.kind === "ask"), false);
+  assert.equal(run.git("rev-list", "--count", "main..greeting"), "1");
+});
+
 for (const invalid of ["branch", "HEAD"]) {
   test(`v3 rejects a wrong live ${invalid} before review`, async (t) => {
     const run = await taskReview(t);
@@ -972,6 +995,28 @@ test("v3 budgets composed repair messages and preserves recorded delivery on rep
       }
     });
   }
+});
+
+test("v3 keeps checkout access when Git warns on the oversized diff summary", async (t) => {
+  const run = await taskReview(t);
+  const worker = run.script["worker-1-1"];
+  assert.ok(typeof worker === "function");
+  run.script["worker-1-1"] = () => {
+    writeFileSync(join(run.worktree, "message"), "patch".repeat(8000));
+    worker({ name: "worker-1-1" });
+    return { ...repaired, work: "claim".repeat(17000) };
+  };
+  writeFileSync(join(run.root, "git"), `#!/bin/sh
+case " $* " in *" diff --shortstat "*) echo "warning: summary unavailable" >&2 ;; esac
+PATH="\${PATH#*:}" exec git "$@"
+`, { mode: 0o755 });
+  process.env.PATH = `${run.root}:${process.env.PATH}`;
+  await run.run();
+  const { mode, material, reference } = run.prepared();
+  assert.equal(mode, "full");
+  assert.match(material, /Diff summary.*unavailable/);
+  assert.ok(material.includes(`git diff ${reference.head} --`));
+  assert.doesNotMatch(material, /patchpatch/);
 });
 
 test("v3 replaces only an oversized full diff and fails prepare if the rest cannot fit", async (t) => {

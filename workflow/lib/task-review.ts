@@ -123,8 +123,9 @@ const prepare = async (prefix: string, input: RoundInput, review: TaskReview) =>
     return { before, previous, untrackedHash: first, material: "", exclusions: [], mode: "full" as const,
       reason: "Checkout changed after gates", reference: null, mutated: true };
   }
-  const paths = await readGit(checkout, ["ls-files", "--others", "--exclude-standard", "-z"], { maxBytes: 120_000 });
-  const untracked = paths.overflow ? "List omitted for size. Inspect the checkout." : fields(paths.bytes).map(displayPath).join("\n");
+  const paths = await readGit(checkout, ["ls-files", "--others", "--exclude-standard", "-z"], { maxBytes: 120_000 }).catch(() => null);
+  const untracked = !paths ? "List omitted because it could not be read. Inspect the checkout."
+    : paths.overflow ? "List omitted for size. Inspect the checkout." : fields(paths.bytes).map(displayPath).join("\n");
   const hints = await ignoredHints(checkout, target.ignoredSince, records);
   const ignored = await ignoredDigest(checkout, { records, reviewCachePaths, signal });
   const scope = ignored && scopeOf(task, backlog, ignored.declaration);
@@ -162,7 +163,8 @@ const prepare = async (prefix: string, input: RoundInput, review: TaskReview) =>
     ].filter(Boolean).join("\n\n");
     const ordinary = compose(await diffMaterial(checkout, head, undefined, ""));
     if (fits(ordinary)) return ordinary;
-    const stat = await readGit(checkout, ["diff", "--shortstat", head, "--"]);
+    const stat = await readGit(checkout, ["diff", "--shortstat", head, "--"]).catch(() => null);
+    if (!stat) return compose("Diff summary unavailable (patch omitted for size). Inspect the checkout.");
     return compose(`Diff summary (patch omitted for size): ${stat.bytes.toString().trim() || "No tracked changes."}`);
   };
   let material = incremental || await full();

@@ -100,6 +100,9 @@ still cannot fit, preparation fails. For synthesis, Ralph keeps the reports
 intact and can replace the material with checkout instructions. A message that
 still exceeds the limit leads to an incomplete review after the checkout check.
 
+If Git cannot list untracked files or summarize the diff in a full v3 task
+review, Ralph flags the missing information. Inspect the checkout directly.
+
 The work happens in `worktree` on its branch, or else on branch
 `ralph/<spec-id>` in `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`. The
 backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of git. The
