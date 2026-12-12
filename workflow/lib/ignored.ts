@@ -11,7 +11,7 @@ const absolute = (cwd: string, path: string) => Buffer.concat([Buffer.from(cwd +
 const under = (path: string, root: string) => path === root || path.startsWith(root + "/");
 const ignored = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"];
 
-const display = (path: string) => {
+export const display = (path: string) => {
   const raw = bytes(path);
   const text = raw.toString();
   return Buffer.from(text).equals(raw) ? JSON.stringify(text) : `path bytes (hex) ${raw.toString("hex")}`;

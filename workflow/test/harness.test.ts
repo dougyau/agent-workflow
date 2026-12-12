@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -270,6 +270,9 @@ test("v3 carries sourced criteria and current author evidence through repair and
     assert.match(call.brief, /Update work for each criterion.*checkable reference.*observed result.*pending/);
   }
   for (const round of [1, 2, 3]) {
+    const prepared = event(`review-1-${round}-prepare`).result;
+    assert.equal(prepared.reference.attempt, round === 1 ? 1 : 3);
+    assert.equal(prepared.reference.round, `review-1-${round}`);
     for (const role of ["member-1", "member-2", "synthesis"]) {
       const brief = event(`review-1-${round}-${role}`).brief;
       criteria(brief);
@@ -378,3 +381,191 @@ for (const failure of ["member", "synthesis", "mutation", "member then confirmed
     assert.deepEqual(event(confirmed ? "commit-1-3" : "commit-1-2").result.followUps ?? [], confirmed ? [followUp] : []);
   });
 }
+
+async function taskReview(t: TestContext, duringReview?: (worktree: string) => void, review = true) {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, ".git/info/exclude"), "*.csv\ncache/\n");
+  writeFileSync(join(repo, "hello.md"), "Write abc to the new file and generate a report.");
+  const answers = council("review-1-1");
+  const run = harness(await loadWorkflow("../ralph.ts"), {
+    repo, worktree, spec: "hello.md", maxCycles: 1, review, reviewCachePaths: ["./cache/", "cache"],
+  }, {
+    "dispatcher-1": () => {
+      const file = join(worktree, ".ralph/hello.dispatch.json");
+      writeFileSync(file, JSON.stringify({
+        changes: [{ kind: "add", task: { ...task, gates: [{ id: "text", command: "grep -x abc ' new.txt'" }], goal: "Generate report", expectedResult: "abc" }, reason: "Report" }],
+        select: task.id, reason: "Report", acceptance: null, guide: null,
+      }));
+      utimesSync(file, 1577836800, 1577836800);
+      return { summary: "Generate report" };
+    },
+    "worker-1-1": () => {
+      writeFileSync(join(worktree, " new.txt"), "abc", { mode: 0o644 });
+      writeFileSync(join(worktree, " report.csv"), "output");
+      mkdirSync(join(worktree, "cache"));
+      writeFileSync(join(worktree, "cache/log"), "build");
+      return { status: "complete", work: "Generated report", remaining: [], commitMessage: "Generate report" };
+    },
+    ...answers,
+    "review-1-1-member-1": () => {
+      duringReview?.(worktree);
+      return answers["review-1-1-member-1"];
+    },
+    "review-decide-1-1": { choice: "stop" },
+  });
+  return { ...run, root, git, worktree, prepared: () => run.trace.find(e => e.name === "review-1-1-prepare").result };
+}
+
+test("v3 journals full material once and replays the same task across every review boundary", async (t) => {
+  let baseline: string;
+  for (const replay of [false, true]) {
+    await t.test(replay ? "resumed" : "uninterrupted", async (t) => {
+      const run = await taskReview(t);
+      if (replay) {
+        for (const boundary of [{ after: "gates-1-1" }, { before: "review-1-1-prepare" },
+          { after: "review-1-1-prepare" }, { after: "review-1-1-member-1" }, { after: "review-1-1-check" }]) {
+          assert.deepEqual(await run.run(boundary), { paused: boundary });
+        }
+      }
+      await run.run();
+      const { mode, reason, material, reference, untrackedHash } = run.prepared();
+      assert.equal(mode, "full");
+      assert.ok(reason);
+      assert.equal(reference.version, 1);
+      assert.equal(reference.round, "review-1-1");
+      assert.equal(reference.attempt, 1);
+      assert.equal(run.git("show", reference.tree + ": new.txt"), "abc");
+      assert.match(reference.ignoredDigest, /^[0-9a-f]{64}$/);
+      assert.match(reference.untrackedHash, /^[0-9a-f]{64}$/);
+      assert.equal(reference.untrackedHash, untrackedHash);
+      assert.deepEqual(reference.exclusions, ["cache"]);
+      for (const part of [`git diff ${run.git("rev-parse", "HEAD")} --`, "git ls-files --others --exclude-standard",
+        "git ls-files --others --ignored --exclude-standard", "-z", '" new.txt"', '" report.csv"', '"cache/log"', '["cache"]',
+        "partial", "grouped", "missing", "empty diff", "spec outputs and records"]) assert.ok(material.includes(part), part);
+      const calls = run.trace.filter(e => e.kind === "agent" && e.name.startsWith("review-"));
+      assert.equal(calls.length, 3);
+      for (const call of calls) assert.ok(call.brief.includes(material));
+      assert.equal(run.git("show", "greeting: new.txt"), "abc");
+      const trace = JSON.stringify(run.trace).replaceAll(run.root, "<root>");
+      if (replay) assert.equal(trace, baseline);
+      else baseline = trace;
+    });
+  }
+});
+
+for (const change of ["executable", "symlink", "bytes", "tracked"]) {
+  for (const resume of [false, true]) {
+    test(`v3 rejects ${change} mutation ${resume ? "on resume" : "during review"}`, async (t) => {
+      const mutate = (cwd: string) => {
+        const path = join(cwd, " new.txt");
+        if (change === "executable") chmodSync(path, 0o755);
+        if (change === "symlink") {
+          rmSync(path);
+          writeFileSync(join(cwd, "same.csv"), "abc");
+          symlinkSync("same.csv", path);
+        }
+        if (change === "bytes") writeFileSync(path, "xyz");
+        if (change === "tracked") writeFileSync(join(cwd, "message"), "changed");
+      };
+      const run = await taskReview(t, resume ? undefined : mutate);
+      if (resume) {
+        await run.run({ after: "review-1-1-prepare" });
+        mutate(run.worktree);
+      }
+      await run.run();
+      assert.ok(run.prepared().reference);
+      assert.deepEqual(run.journal.get("review-1-1-check"), { mutated: true });
+      assert.deepEqual(run.trace.filter(e => e.kind === "ask").map(e => e.askKind), ["review-incomplete"]);
+      assert.equal(run.journal.has("commit-1-1"), false);
+      assert.equal(run.git("rev-parse", "greeting"), run.git("rev-parse", "HEAD"));
+    });
+  }
+}
+
+for (const failure of ["timeout", "symlink", "conflict"]) {
+  test(`v3 still delivers full material and exact ignored hints after capture ${failure}`, async (t) => {
+    const run = await taskReview(t);
+    await run.run({ before: "review-1-1-prepare" });
+    if (failure === "timeout") {
+      t.mock.method(AbortSignal, "timeout", (ms: number) => {
+        assert.equal(ms, 60_000);
+        return AbortSignal.abort();
+      });
+    } else if (failure === "symlink") {
+      symlinkSync("message", join(run.worktree, "link"));
+    } else {
+      const blob = run.git("rev-parse", "HEAD:message");
+      execFileSync("git", ["update-index", "--index-info"], { cwd: run.worktree,
+        input: `0 ${"0".repeat(40)}\tmessage\n100644 ${blob} 2\tmessage\n100644 ${blob} 3\tmessage\n` });
+    }
+    await run.run();
+    const { mode, reference, reason, material } = run.prepared();
+    assert.equal(mode, "full");
+    assert.equal(reference, null);
+    assert.match(reason, failure === "timeout" ? /timed out/ : /capture unavailable/);
+    assert.match(material, /" report.csv"/);
+    assert.equal(run.trace.filter(e => e.kind === "agent" && e.brief.includes(material)).length, 3);
+    assert.equal(run.trace.some(e => e.kind === "ask"), false);
+    assert.ok(run.journal.has("commit-1-1"));
+  });
+}
+
+for (const invalid of ["branch", "HEAD"]) {
+  test(`v3 rejects a wrong live ${invalid} before review`, async (t) => {
+    const run = await taskReview(t);
+    await run.run({ before: "review-1-1-prepare" });
+    if (invalid === "branch") run.git("-C", run.worktree, "switch", "-qc", "other");
+    else run.git("-C", run.worktree, "commit", "-qm", "Unexpected", "--allow-empty");
+    await assert.rejects(run.run(), invalid === "branch" ? /on other/ : /trusted HEAD/);
+    assert.equal(run.journal.has("review-1-1-prepare"), false);
+  });
+}
+
+test("v3 skips task capture with review disabled", async (t) => {
+  const run = await taskReview(t, undefined, false);
+  await run.run();
+  assert.ok(run.journal.has("commit-1-1"));
+  assert.equal(run.trace.some(e => e.name?.startsWith("review-")), false);
+});
+
+test("a visible edit during v3 preparation withholds mixed material and skips the council", async (t) => {
+  const run = await taskReview(t);
+  await run.run({ before: "review-1-1-prepare" });
+  const deadline = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    writeFileSync(join(run.worktree, "message"), "changed");
+    return deadline(ms);
+  }, { times: 1 });
+  await run.run();
+  assert.equal(run.prepared().material, "");
+  assert.equal(run.prepared().reference, null);
+  assert.equal(run.trace.some(e => e.kind === "agent" && e.name.startsWith("review-")), false);
+  assert.deepEqual(run.journal.get("review-1-1-check"), { mutated: true });
+  assert.equal(run.trace.find(e => e.kind === "ask").askKind, "review-incomplete");
+});
+
+test("v3 rejects a mismatched journal reference before delivering material", async (t) => {
+  const run = await taskReview(t);
+  await run.run({ after: "review-1-1-prepare" });
+  const saved = run.prepared();
+  run.journal.set("review-1-1-prepare", { ...saved, reference: { ...saved.reference, round: "review-2-1" } });
+  await assert.rejects(run.run(), /Invalid review reference/);
+  assert.equal(run.journal.has("review-1-1-member-1"), false);
+});
+
+test("v3 resumes from recorded material after losing the tree and changing only ignored output", async (t) => {
+  const run = await taskReview(t);
+  await run.run({ after: "review-1-1-prepare" });
+  const { material, reference } = run.prepared();
+  rmSync(join(run.root, "repo/.git/objects", reference.tree.slice(0, 2), reference.tree.slice(2)));
+  writeFileSync(join(run.worktree, "later.csv"), "new ignored output");
+  await run.run();
+  for (const call of run.trace.filter(e => e.kind === "agent" && e.name.startsWith("review-"))) {
+    assert.ok(call.brief.includes(material));
+    assert.doesNotMatch(call.brief, /later\.csv/);
+  }
+  assert.deepEqual(run.journal.get("review-1-1-check"), { mutated: false });
+  assert.ok(run.journal.has("commit-1-1"));
+});

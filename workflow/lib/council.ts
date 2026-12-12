@@ -71,9 +71,9 @@ const git = async (cwd: string, args: string[]) => {
  * The diff of the checkout against `base`, untracked files listed, or a stat when it is too big.
  * With `ignoredSince`, also the ignored files that changed since then: work kept out of git.
  */
-const diffMaterial = async (checkout: string, base: string, ignoredSince?: number) => {
+export const diffMaterial = async (checkout: string, base: string, ignoredSince?: number, untrackedList?: string) => {
   const diff = await git(checkout, ["diff", "--no-color", base]);
-  const untracked = (await git(checkout, ["ls-files", "--others", "--exclude-standard"])).trim();
+  const untracked = untrackedList ?? (await git(checkout, ["ls-files", "--others", "--exclude-standard"])).trim();
   const ignored = ignoredSince === undefined ? [] : await ignoredChanges(checkout, ignoredSince);
   const extra =
     (untracked ? `\n\nUntracked files (read them in the checkout):\n${untracked}` : "") +
@@ -113,8 +113,6 @@ export interface RoundResult {
 
 export const round = (prefix: string, input: RoundInput) =>
   Effect.gen(function* () {
-    const workspace =
-      input.checkout === input.project ? {} : { workspace: { type: "existing_worktree" as const, worktreePath: input.checkout } };
     const target = input.target;
 
     const prepared = yield* step(
@@ -129,6 +127,14 @@ export const round = (prefix: string, input: RoundInput) =>
       })),
     );
 
+    return yield* consult(prefix, input, prepared.material, async () => (await fingerprint(input.checkout)) !== prepared.before);
+  });
+
+export const consult = (prefix: string, input: RoundInput, material: string, changed: () => Promise<boolean>) =>
+  Effect.gen(function* () {
+    const workspace =
+      input.checkout === input.project ? {} : { workspace: { type: "existing_worktree" as const, worktreePath: input.checkout } };
+    const target = input.target;
     const labels = input.members.map(Core.labelOf);
     const answers = yield* Effect.all(
       input.members.map((member, index) =>
@@ -141,7 +147,7 @@ export const round = (prefix: string, input: RoundInput) =>
           brief: Core.memberBrief({
             members: input.members.length,
             target,
-            material: prepared.material,
+            material,
             brief: input.brief,
             prior: input.prior,
           }),
@@ -177,7 +183,7 @@ export const round = (prefix: string, input: RoundInput) =>
         model: input.synthesizer ?? input.members[0],
         interactionMode: "plan",
         title: `council ${prefix}: synthesis`,
-        brief: Core.synthesisBrief({ target, material: prepared.material, brief: input.brief, reports, findings, prior: input.prior }),
+        brief: Core.synthesisBrief({ target, material, brief: input.brief, reports, findings, prior: input.prior }),
         returns: Synthesis,
         timeout: "1 hour",
       });
@@ -195,7 +201,7 @@ export const round = (prefix: string, input: RoundInput) =>
     const checked = yield* step(
       `${prefix}-check`,
       { returns: Checked },
-      io(async () => ({ mutated: (await fingerprint(input.checkout)) !== prepared.before })),
+      io(async () => ({ mutated: await changed() })),
     );
 
     const decision = Core.decide({

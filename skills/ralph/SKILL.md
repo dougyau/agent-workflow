@@ -147,7 +147,11 @@ The run stops and asks a person, under **Needs you**, when:
   `admit` (commit anyway, reason required), `discard` or `stop`. If a reviewer
   changed the checkout, `retry` and `admit` first run the task's gates again,
   and the attempt is discarded if they fail. In v3, `retry` reviews the full
-  change. Findings and follow-ups from the incomplete round are provisional.
+  change. V3 detects visible edits during preparation and review, including
+  untracked file mode, type and content changes across a pause. An unavailable
+  snapshot alone keeps the full review and requires no answer. Inspect spec
+  outputs and records directly even when the diff or ignored list is empty.
+  Findings and follow-ups from the incomplete round are provisional.
   Reviewers can raise them again. Only a valid round records follow-ups;
 - the final phase's review or compliance check could not finish
   (`final-decide-<cycle>`): `retry` (run the final phase again), `accept`

@@ -31,6 +31,7 @@ import {
 } from "./lib/git.ts";
 import { io } from "./lib/io.ts";
 import { ralphModels, readModelsFile } from "./lib/models.ts";
+import { taskRound } from "./lib/task-review.ts";
 import * as Progress from "./lib/progress.ts";
 import { restoreRecords, saveRecords } from "./lib/records.ts";
 import { Compliance, DispatchDone, Json, Payload, PayloadV3, RalphModels, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
@@ -619,13 +620,14 @@ const ralph = (version: 2 | 3) => workflow(
           const claim = version === 3
             ? `Author's claim for worker attempt ${attempt}${rounds.at(-1)?.verdict === "incomplete" ? " (technical retry of the same attempt)" : ""}:\n${previous.work}`
             : "";
-          const round = yield* alongside(Council.round(`review-${cycle}-${index}`, {
+          const prefix = `review-${cycle}-${index}`;
+          const input: Council.RoundInput = {
             project: setup.repo,
             checkout: setup.worktree,
             target: {
               kind: "diff",
               reference: `task ${id} (${task.title}) on ${setup.branch}`,
-              base: "HEAD",
+              base: version === 3 ? head : "HEAD",
               ...(since === null ? {} : { ignoredSince: since }),
             },
             brief: Brief.review(context, backlog, task, index === 1 ? claim : ""),
@@ -635,7 +637,13 @@ const ralph = (version: 2 | 3) => workflow(
             prior: index === 1 ? undefined : version === 3
               ? Core.taskPrior(rounds, claim)
               : Core.priorText(rounds, previous.work),
-          }));
+          };
+          const round = yield* alongside(version === 3
+            ? taskRound(prefix, input, {
+                branch: setup.branch, head, attempt, records: backlog.records ?? [],
+                reviewCachePaths: payload.reviewCachePaths ?? [],
+              })
+            : Council.round(prefix, input));
           rounds.push(round);
           if (version === 2 || round.verdict !== "incomplete") {
             backlog = B.addFollowUps(backlog, Core.followUps(round));

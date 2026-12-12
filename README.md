@@ -143,6 +143,11 @@ Each cycle:
    - `incomplete` (a member or synthesis failed, or a reviewer changed the
      checkout): asks a person whether to retry the round, commit anyway,
      discard the attempt or stop. In v3 a retry reviews the full change.
+     V3 checks tracked changes and untracked file names, types, executable
+     bits and contents during preparation and again after review, including
+     on resume. A detected change makes the round incomplete. If the optional
+     snapshot fails or exceeds 60 seconds, the council still reviews the
+     full change. Ignored file lists are hints, even with an empty diff.
      The incomplete round provides hints only. Reviewers can raise them
      again, and only a valid round can record a follow-up. Earlier valid
      decisions still apply unless new evidence or a change warrants reopening them.
