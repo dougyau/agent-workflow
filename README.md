@@ -247,6 +247,47 @@ t3 workflow start ralph --key <spec-id> \
   `{ "instanceId": "...", "model": "...", "options": [{ "id": "reasoningEffort", "value": "high" }] }`.
   See [Models](#models).
 
+#### Compare exported Ralph journals
+
+Use only authorized local exports. From the repository root, pass one JSON
+file per run, keeping the original entry order. Each file has numeric
+`version` (2 or 3), a unique string `runId` and an `entries` array of
+`{ "kind": "step", "name": "...", "result": ... }` or agent entries in the
+same shape. Keep `options.brief` or the harness's top-level `brief` when
+available. Progress notes are optional. Keep exports outside the repository.
+
+```sh
+node scripts/measure.ts /path/to/v2.json /path/to/v3.json
+node --test workflow/test/measure.test.ts
+```
+
+The JSON report lists runs in argument order and numbers tasks within each
+run. It keeps the first occurrence of each step name and excludes branch
+reviews. Compare the following distributions by version.
+
+- For each reviewed cycle, compare progress attempts and repairs with worker
+  calls, newly recorded `review-revise` history entries and observed repairs.
+  A repair requires a revise verdict and a later worker attempt. The first
+  subsequent prepare counts once even after intervening retries or failed
+  gates. A retry after an incomplete review on the same attempt is technical.
+  Check `withoutReview` for repairs that ended before another review. Only
+  closed cycles with known attempts and verdicts enter the run's mean repairs
+  and fraction of cycles with multiple repairs.
+- Inspect UTF-8 message bytes in member order, missing briefs, absent checks
+  and prepares without successful responses from every member. Compare
+  `v3.share` across exports using all post-repair prepares as the denominator,
+  including full fallbacks and prepares with unproven delivery. Unrecognized
+  fallback reasons are grouped as `other` to avoid printing private paths.
+- For adjacent rounds, divide repeated changed lines by all changed lines
+  in the second prepared patch. Match path, sign and exact text, counting
+  each occurrence at most once in each patch. Keep summaries, non-comparable
+  pairs and empty denominators separate. Compare exact included claim text
+  using reports and synthesis decisions. Text overlap alone says nothing
+  about correctness or time saved.
+
+`null` marks unavailable or inapplicable measurements. Check coverage before
+comparing runs. No new runs or savings threshold are required.
+
 ### `review`: council review
 
 The council skill (below) as a workflow, for automated use: members from at

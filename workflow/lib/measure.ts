@@ -1,0 +1,246 @@
+// Offline only. Keep journal content and identifiers out of the report.
+import type { Backlog } from "./backlog.ts";
+import * as Core from "./council-core.ts";
+
+type Entry = { kind: string; name?: string; options?: { brief?: string }; brief?: string; result?: any };
+type Journal = { version: 2 | 3; runId: string; entries: Entry[] };
+
+function event(entry?: Entry) {
+  const brief = entry?.options?.brief ?? entry?.brief;
+  const json = brief?.match(/```json\n(.*)\n```$/)?.[1];
+  if (!json) return null;
+  try { return JSON.parse(json).event; } catch { return null; }
+}
+
+function repeated(first: string[], second: string[]) {
+  const counts = new Map<string, number>();
+  for (const key of first) counts.set(key, (counts.get(key) ?? 0) + 1);
+  let matches = 0;
+  for (const key of second) {
+    const left = counts.get(key);
+    if (left) {
+      counts.set(key, left - 1);
+      matches++;
+    }
+  }
+  return matches;
+}
+
+// Count only hunk bodies. A changed line can itself start with +++ or ---.
+function patch(material?: string) {
+  if (!material) return null;
+  const diff = material.match(/(?:^|\n)(?:```diff\n([\s\S]*?)\n```|Begin patch\n([\s\S]*?)\nEnd patch)(?:\n|$)/);
+  if (!diff) {
+    if (/^No verified differences between these states\./m.test(material)) return [];
+    return /^(The diff is too large to include\.|Diff summary \(patch omitted for size\))/m.test(material) ? "summary" : null;
+  }
+  const changes: string[] = [];
+  let old = "", next = "", minus = 0, plus = 0;
+  let awaitingHunk = false;
+  for (const line of (diff[1] ?? diff[2]).split("\n")) {
+    if (line.startsWith("\\ No newline at end of file")) continue;
+    if (minus || plus) {
+      if (!/^[ +-]/.test(line)) return null;
+      if (line[0] !== "+") minus--;
+      if (line[0] !== "-") plus--;
+      if (minus < 0 || plus < 0) return null;
+      if (line[0] !== " ") changes.push(JSON.stringify([line[0] === "+" ? next : old, line]));
+    } else if (awaitingHunk && !line.startsWith("@@")) return null;
+    else if (line.startsWith("diff --git ")) old = next = "";
+    else if (line.startsWith("--- ")) old = line.slice(4).replace(/^a\//, "").replace(/\t$/, "");
+    else if (line.startsWith("+++ ")) {
+      next = line.slice(4).replace(/^b\//, "").replace(/\t$/, "");
+      awaitingHunk = true;
+    } else if (line.startsWith("@@")) {
+      awaitingHunk = false;
+      const header = line.match(/^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/);
+      if (!header || !old || !next) return null;
+      minus = Number(header[1] ?? 1);
+      plus = Number(header[2] ?? 1);
+    } else if (line && !/^(index |(?:new file|new|deleted file|old) mode |(?:dis)?similarity index |(?:rename|copy) (from|to) )/.test(line)) return null;
+  }
+  return minus || plus || awaitingHunk ? null : changes;
+}
+
+function pair(a: ReturnType<typeof patch>, b: ReturnType<typeof patch>) {
+  if (a === "summary" || b === "summary") return { kind: "summary" };
+  if (!a || !b) return { kind: "nonComparable" };
+  if (!b.length) return { kind: "empty" };
+  const matches = repeated(a, b);
+  return { kind: "comparable", repeated: matches, lines: b.length, share: matches / b.length };
+}
+
+function council(steps: Map<string, Entry>, prefix: string) {
+  const check = steps.get(prefix + "-check")?.result;
+  const config = steps.get("models")?.result?.review;
+  const members = Array.from({ length: config?.members?.length ?? 2 }, (_, i) => steps.get(prefix + "-member-" + (i + 1)));
+  const bytes = members.map(entry => {
+    const brief = entry?.options?.brief ?? entry?.brief;
+    return typeof brief === "string" ? Buffer.byteLength(brief) : null;
+  });
+  const reports = members.map((entry, i) => ({
+    member: String(i + 1),
+    report: entry?.result?.outcome === "done" ? entry.result.value as Core.MemberReport : null,
+  }));
+  const checked = typeof check?.mutated === "boolean";
+  const delivered = reports.every(r => r.report != null);
+  const missing = { checked, delivered, bytes, verdict: null, claims: null };
+  if (members.some(m => !m?.result)) return missing;
+  const findings = Core.numberFindings(reports);
+  const synthesis = steps.get(prefix + "-synthesis")?.result;
+  const value = synthesis?.outcome === "done" ? synthesis.value : null;
+  const dispositions = findings.length ? value?.dispositions ?? null : [];
+  const decision = Core.decide({
+    scores: reports.map(({ member, report }) => ({ member, scores: report?.scores ?? null })),
+    findings, dispositions, conflict: value?.conflict, threshold: config?.threshold ?? 0, mutated: check?.mutated === true,
+  });
+  const verdict = !checked || (decision.verdict === "admit" && config?.threshold == null) ? null : decision.verdict;
+  const included = new Set(decision.dispositions.filter(d => d.decision === "include").map(d => d.id));
+  const claims = delivered && dispositions ? findings.filter(f => included.has(f.id)).map(f => f.claim) : null;
+  return { checked, delivered, bytes, verdict, claims };
+}
+
+function cycleReport(cycle: number, entries: Entry[], steps: Map<string, Entry>, tasks: Set<string>) {
+  const progress = event(steps.get(`progress-${cycle}`));
+  const outcome = progress?.kind === "task" ? progress.task : null;
+  const applied = steps.get(`apply-${cycle}-retry`) ?? steps.get(`apply-${cycle}`);
+  const task = applied?.result?.select ?? outcome?.id ?? steps.get(`review-${cycle}-1-prepare`)?.result?.reference?.task;
+  if (task) tasks.add(task);
+  const history = (backlog?: Backlog) => backlog?.tasks?.find(t => t.id === task)?.history;
+  let prior = history(applied?.result?.backlog);
+  let revisions = 0, snapshots = 0, missingHistory = false;
+  let closed = steps.has(`halt-${cycle}`);
+  let attempt: number | null = null;
+  const workers: number[] = [];
+  const gateResults: (string | null)[] = [];
+  const rounds = [];
+  let previousPatch: ReturnType<typeof patch> = null;
+  let previousClaims: string[] | null = null;
+  let gates: string | null = null;
+  for (const { name, result } of entries) {
+    const worker = name?.match(/^worker-(\d+)-(\d+)$/);
+    if (worker && Number(worker[1]) === cycle) {
+      attempt = Number(worker[2]);
+      workers.push(attempt);
+      gates = null;
+      gateResults.push(null);
+    }
+    if (name === `gates-${cycle}-${attempt}` || name?.startsWith(`regate-${cycle}-`)) {
+      gates = !result?.gates ? null : result.mutated || result.gates.some((g: any) => g.status !== "pass")
+        ? "failed" : result.ran === false ? "skipped" : "passed";
+      if (name?.startsWith("gates-")) gateResults[workers.length - 1] = gates;
+    }
+    if (name === `end-${cycle}` || name?.startsWith(`commit-${cycle}-`) || name?.startsWith(`settle-${cycle}-`)) {
+      if (!result) continue;
+      if (!name.startsWith("settle-")) closed = true;
+      const current = history(result);
+      if (!current || (!prior && !name.startsWith("settle-"))) missingHistory = true;
+      if (prior && current) {
+        // History is a sliding window. Count only entries appended since the preceding save.
+        let overlap = Math.min(prior.length, current.length);
+        while (overlap && JSON.stringify(prior.slice(-overlap)) !== JSON.stringify(current.slice(0, overlap))) overlap--;
+        if (prior.length && current.length && !overlap) missingHistory = true;
+        revisions += current.slice(overlap).filter(h => h.cycle === cycle && h.event === "review-revise").length;
+        snapshots++;
+      }
+      prior = current;
+    }
+    const match = name?.match(/^review-(\d+)-(\d+)-prepare$/);
+    if (!match || Number(match[1]) !== cycle) continue;
+    const index = Number(match[2]);
+    const prefix = `review-${cycle}-${index}`;
+    const review = council(steps, prefix);
+    const note = event(steps.get(`progress-${cycle}-review-${index}`));
+    const recorded = note?.verdict ?? outcome?.reviews?.[index - 1]?.verdict;
+    const verdict = ["incomplete", "revise", "admit", "contested", "conflict"].includes(recorded) ? recorded
+      : (steps.has(`review-decide-${cycle}-${index}`) || result?.mutated ? "incomplete" : review.verdict);
+    const prev = rounds.at(-1);
+    const adjacent = prev && prev.index + 1 === index;
+    const kind = index === 1 ? "initial" : !adjacent || !attempt || !prev.attempt ? null
+      : prev.verdict === "revise" && attempt > prev.attempt ? "postRepair"
+      : prev.verdict === "incomplete" && attempt === prev.attempt ? "technical" : null;
+    const changes = patch(result?.material);
+    const mode = result?.mode === "incremental" || result?.mode === "full" ? result.mode : null;
+    const reason = !result?.reason ? "missing" : fallbackReasons.has(result.reason) ? result.reason : "other";
+    rounds.push({
+      index, attempt, gates, kind, verdict, checked: review.checked, delivered: review.delivered,
+      memberBytes: review.bytes, mode, fallback: kind === "postRepair" && mode === "full" ? reason : null,
+      patch: adjacent ? pair(previousPatch, changes) : null,
+      repeatedClaims: adjacent && previousClaims && review.claims ? repeated(previousClaims, review.claims) : null,
+    });
+    previousPatch = changes;
+    previousClaims = review.claims;
+  }
+  const complete = closed || !!outcome;
+  const repairs = rounds.filter(r => r.verdict === "revise" && r.attempt && attempt && attempt > r.attempt);
+  const known = complete && rounds.every((r, i) => r.index === i + 1 && r.verdict && r.attempt)
+    && workers.every((n, i) => n === i + 1);
+  return {
+    cycle, task: task ? [...tasks].indexOf(task) + 1 : null, rounds, gateResults,
+    workers: workers.length || null, reviewRevises: snapshots && closed && !missingHistory ? revisions : null,
+    progressAttempts: Number.isInteger(outcome?.attempts) ? outcome.attempts : null,
+    progressRepairs: Number.isInteger(outcome?.repairs) ? outcome.repairs : null,
+    repairs: known ? repairs.length : null,
+    withoutReview: known ? repairs.filter(r => r === rounds.at(-1)).length : null,
+  };
+}
+
+// System errors from treeDelta may contain private paths.
+const fallbackReasons = new Set([
+  "Full task review", "Previous capture unavailable", "Incompatible repair reference", "Review scope changed",
+  "Cache exclusions changed", "Ignored digest changed", "Previous tree or object unavailable",
+  "Cumulative statistics exceed budget", "Cumulative statistics unavailable", "Checkout changed after gates",
+  "Checkout changed during preparation", "Capture timed out", "Untracked hash unavailable", "Tree capture unavailable",
+  "Ignored digest unavailable", "Incremental member message exceeds budget", "Comparison unavailable",
+  "Invalid capture tree", "Comparison artifact exceeds budget", "Inventory exceeds budget", "Delta exceeds budget",
+  "Missing or binary delta", "Binary or unexpected patch entry", "Incomplete delta", "Irreversible delta",
+  "Tree comparison failed", "Incomplete Git output", "Unsupported Git change",
+]);
+
+export function measure({ version, runId, entries }: Journal) {
+  if (![2, 3].includes(version) || !runId || !Array.isArray(entries)) throw new Error("Expected version, runId and entries");
+  const steps = new Map<string, Entry>();
+  const ids = new Set<number>();
+  for (const entry of entries) {
+    if (!entry.name || steps.has(entry.name)) continue;
+    steps.set(entry.name, entry);
+    const match = entry.name.match(/^review-(\d+)-\d+-prepare$/);
+    if (match) ids.add(Number(match[1]));
+  }
+  const ordered = [...steps.values()];
+  const tasks = new Set<string>();
+  const cycles = [...ids].map(id => cycleReport(id, ordered, steps, tasks));
+  const counts = cycles.flatMap(c => c.repairs === null ? [] : [c.repairs]);
+  const reviews = cycles.flatMap(c => c.rounds);
+  return {
+    version, cycles, coveredCycles: counts.length,
+    coverage: {
+      prepares: reviews.length, unchecked: reviews.filter(r => !r.checked).length,
+      unprovenDelivery: reviews.filter(r => !r.delivered).length,
+      missingMemberBytes: reviews.flatMap(r => r.memberBytes).filter(b => b === null).length,
+    },
+    repairsPerCycle: counts.length ? counts.reduce((a, b) => a + b) / counts.length : null,
+    multipleRepairShare: counts.length ? counts.filter(n => n > 1).length / counts.length : null,
+  };
+}
+
+export function measureJournals(journals: Journal[]) {
+  if (new Set(journals.map(j => j.runId)).size !== journals.length) throw new Error("Duplicate run");
+  const runs = journals.map(measure);
+  const v3 = runs.filter(run => run.version === 3);
+  const post = v3.flatMap(run => run.cycles.flatMap(c => c.rounds.filter(r => r.kind === "postRepair")));
+  const incremental = post.filter(r => r.mode === "incremental").length;
+  const fallback = new Map<string, number>();
+  for (const round of post) {
+    if (round.fallback) fallback.set(round.fallback, (fallback.get(round.fallback) ?? 0) + 1);
+  }
+  return {
+    runs,
+    v3: v3.length ? {
+      postRepair: post.length,
+      incremental: post.every(r => r.mode) ? incremental : null,
+      share: post.length && post.every(r => r.mode) ? incremental / post.length : null,
+      fallback: Object.fromEntries(fallback),
+    } : null,
+  };
+}
