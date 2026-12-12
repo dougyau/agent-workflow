@@ -222,5 +222,5 @@ export const taskRound = (prefix: string, input: RoundInput, task: TaskReview) =
     const repair = round.verdict === "revise"
       ? { round: prefix, attempt: task.attempt, before: prepared.before, reference: prepared.reference }
       : null;
-    return { round, repair, reviewed };
+    return { round: prepared.mutated ? { ...round, reason: prepared.reason } : round, repair, reviewed };
   });

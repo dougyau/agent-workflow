@@ -163,8 +163,9 @@ The run stops and asks a person, under **Needs you**, when:
   changed the checkout, `retry` and `admit` first run the task's gates again,
   and the attempt is discarded if they fail. In v3, `retry` reviews the full
   change. V3 detects visible edits from passing gates through commit, including
-  untracked file mode, type and content changes across a pause. An edit before
-  preparation withholds material from reviewers. An edit after review or
+  untracked file mode, type and content changes across a pause. If preparation
+  detects an edit, Ralph withholds material and reports “Checkout changed
+  after gates” or “Checkout changed during preparation”. An edit after review or
   after the gates pass again for `admit` prompts another decision. An unavailable
   snapshot alone keeps the full review and requires no answer. Inspect spec
   outputs and records directly even when the diff or ignored list is empty.

@@ -375,6 +375,9 @@ for (const failure of ["member", "synthesis", "mutation", "member then confirmed
     assert.equal(event("review-1-3-prepare").result.previous, null);
     assert.equal(event("review-1-2-check").result.mutated, failure === "mutation");
     assert.equal(event("review-decide-1-2").askKind, "review-incomplete");
+    if (failure === "mutation") {
+      assert.equal(event("review-decide-1-2").data.reason, "a reviewer changed the checkout during the review");
+    }
     assert.equal(event("regate-1-2").result.gates[0].status, "pass");
     for (const role of ["member-1", "member-2", "synthesis"]) {
       const brief = event(`review-1-3-${role}`).brief;
@@ -505,12 +508,19 @@ test("v3 withholds review material for an untracked mode change after gates", as
   const run = await taskReview(t);
   await run.run({ after: "gates-1-1" });
   chmodSync(join(run.worktree, " new.txt"), 0o755);
-  await run.run();
+  Object.assign(run.script, { "review-decide-1-1": { choice: "retry" } }, council("review-1-2"));
+  await run.run({ after: "review-1-1-prepare" });
+  await run.run({ after: "review-decide-1-1" });
   assert.equal(run.prepared().material, "");
   assert.equal(run.prepared().reference, null);
   assert.equal(run.trace.some(e => e.kind === "agent" && e.name.startsWith("review-")), false);
   assert.deepEqual(run.journal.get("review-1-1-check"), { mutated: true });
   assert.equal(run.trace.find(e => e.kind === "ask").askKind, "review-incomplete");
+  assert.equal(run.trace.at(-1).data.reason, "Checkout changed after gates");
+  await run.run();
+  const retry = run.journal.get("review-1-2-prepare");
+  assert.equal(retry.mode, "full");
+  assert.equal(retry.previous, null);
 });
 
 for (const edited of [false, true]) {
@@ -674,12 +684,15 @@ test("a visible edit during v3 preparation withholds mixed material and skips th
     writeFileSync(join(run.worktree, "message"), "changed");
     return deadline(ms);
   }, { times: 1 });
+  await run.run({ after: "review-1-1-prepare" });
   await run.run();
   assert.equal(run.prepared().material, "");
   assert.equal(run.prepared().reference, null);
   assert.equal(run.trace.some(e => e.kind === "agent" && e.name.startsWith("review-")), false);
   assert.deepEqual(run.journal.get("review-1-1-check"), { mutated: true });
-  assert.equal(run.trace.find(e => e.kind === "ask").askKind, "review-incomplete");
+  const ask = run.trace.find(e => e.kind === "ask");
+  assert.equal(ask.askKind, "review-incomplete");
+  assert.equal(ask.data.reason, "Checkout changed during preparation");
 });
 
 test("v3 rejects a mismatched journal reference before delivering material", async (t) => {
