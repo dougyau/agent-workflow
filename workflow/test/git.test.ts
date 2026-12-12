@@ -1,10 +1,14 @@
 // Run: node --test workflow/test/
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync,
+  realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { captureTree, readGit, untrackedHash } from "../lib/capture.ts";
 import { runShell } from "../lib/exec.ts";
 import {
   commitAll,
@@ -203,4 +207,205 @@ test("ralphBase finds where ralph's commits for a spec began, past commits that 
   gitIn(sha256, "add", "b");
   gitIn(sha256, "commit", "--quiet", "-m", "ralph(s): b Add b");
   assert.equal(await ralphBase(sha256, "s"), base256);
+});
+
+test("readGit keeps raw bytes and child-local input and reports overflow without returning a prefix", async () => {
+  const dir = repo();
+  const stdin = Buffer.from([32, 255, 0, 10, 32]);
+  const env = { GIT_INDEX_FILE: join(dir, ".git", "other") };
+  const original = process.env.GIT_INDEX_FILE;
+  await readGit(dir, ["add", ".gitignore"], { env });
+  assert.equal(existsSync(join(dir, ".git", "index")), false);
+  assert.equal(process.env.GIT_INDEX_FILE, original);
+  const oid = (await readGit(dir, ["hash-object", "-w", "--stdin"], { stdin })).bytes.toString().trim();
+  const args = ["cat-file", "blob", oid];
+  assert.deepEqual(await readGit(dir, args, { maxBytes: 5 }), { bytes: stdin, overflow: false });
+  assert.deepEqual(await readGit(dir, args, { maxBytes: 4 }), { bytes: Buffer.alloc(0), overflow: true });
+});
+
+const baseRepo = () => {
+  const dir = repo();
+  writeFileSync(join(dir, "tracked"), "first\nmiddle\nlast\n");
+  write(dir, "remove");
+  write(dir, "move");
+  write(dir, "mode");
+  gitIn(dir, "add", ".");
+  gitIn(dir, "commit", "-qm", "base");
+  return { dir, base: gitIn(dir, "rev-parse", "HEAD").toString().trim() };
+};
+
+const snapshot = async (dir: string, before = false) => {
+  // The shared fingerprint can refresh index stat data. Keep it outside the byte comparison.
+  const digest = before ? await fingerprint(dir) : undefined;
+  const gitDir = gitIn(dir, "rev-parse", "--absolute-git-dir").toString().trim();
+  return {
+    index: readFileSync(join(gitDir, "index")),
+    gitFiles: readdirSync(gitDir),
+    branch: branchOf(dir),
+    head: await headSha(dir),
+    refs: gitIn(dir, "show-ref"),
+    files: readdirSync(dir).filter((name) => name !== ".git").map((name) => {
+      const path = join(dir, name);
+      const stat = lstatSync(path);
+      return [name, stat.mode, stat.isSymbolicLink() ? readlinkSync(path) : readFileSync(path)];
+    }),
+    fingerprint: digest ?? await fingerprint(dir),
+  };
+};
+
+const inspectTree = (dir: string, tree: string) =>
+  Object.fromEntries(gitIn(dir, "ls-tree", "-rz", tree).toString().split("\0").slice(0, -1).map((row) => {
+    const [info, path] = row.split("\t");
+    const [mode, , oid] = info.split(" ");
+    return [path, [mode, gitIn(dir, "cat-file", "blob", oid).toString()]];
+  }));
+
+test("independent live trees survive soft reset, partial revert, return to HEAD and concurrent capture", async () => {
+  const initial = baseRepo();
+  const { base } = initial;
+  const dir = join(scratch, "linked");
+  gitIn(initial.dir, "worktree", "add", "-qb", "capture", dir);
+  const original = {
+    ".gitignore": ["100644", ".investigations/\ntarget/\n.ralph/\n*.log\n"],
+    tracked: ["100644", "first\nmiddle\nlast\n"],
+    remove: ["100644", "x"],
+    move: ["100644", "x"],
+    mode: ["100644", "x"],
+  };
+  const check = async (expected: Record<string, string[]>, previous?: string) => {
+    const before = await snapshot(dir, true);
+    const [one, two] = await Promise.all([captureTree(dir, base, previous), captureTree(dir, base, previous)]);
+    assert.deepEqual(await snapshot(dir), before);
+    assert.ok(one);
+    assert.deepEqual(two, one);
+    assert.deepEqual(inspectTree(dir, one.tree), expected);
+    assert.equal(one.untrackedHash, await untrackedHash(dir));
+    return one.tree;
+  };
+
+  writeFileSync(join(dir, "tracked"), "staged");
+  writeFileSync(join(dir, "forced.log"), "also staged");
+  gitIn(dir, "add", "-f", "tracked", "forced.log");
+  gitIn(dir, "commit", "-qm", "worker");
+  gitIn(dir, "reset", "--soft", base);
+  writeFileSync(join(dir, "forced.log"), "live A");
+  writeFileSync(join(dir, "tracked"), "FIRST\nmiddle\nLAST\n");
+  rmSync(join(dir, "remove"));
+  renameSync(join(dir, "move"), join(dir, "移動 "));
+  chmodSync(join(dir, "mode"), 0o755);
+  writeFileSync(join(dir, " new.txt"), "abc ");
+  const stateA = {
+    ".gitignore": original[".gitignore"],
+    tracked: ["100644", "FIRST\nmiddle\nLAST\n"],
+    "forced.log": ["100644", "live A"],
+    "移動 ": ["100644", "x"],
+    mode: ["100755", "x"],
+    " new.txt": ["100644", "abc "],
+  };
+  const a = await check(stateA);
+  writeFileSync(join(dir, "forced.log"), "live B");
+  writeFileSync(join(dir, "tracked"), "first\nmiddle\nLAST\n");
+  write(dir, "remove");
+  const b = await check({
+    ...stateA, remove: original.remove, tracked: ["100644", "first\nmiddle\nLAST\n"], "forced.log": ["100644", "live B"],
+  }, a);
+  gitIn(dir, "restore", "--staged", "--worktree", ".");
+  rmSync(join(dir, " new.txt"));
+  rmSync(join(dir, "移動 "));
+  const c = await check(original, b);
+  assert.equal(c, gitIn(dir, "rev-parse", "HEAD^{tree}").toString().trim());
+  assert.equal(await check(original, c), c);
+});
+
+test("untracked evidence distinguishes mode, link type and every byte of an exact path", async () => {
+  const { dir, base } = baseRepo();
+  assert.equal(await untrackedHash(dir), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  const path = join(dir, " new.txt");
+  writeFileSync(path, "abc");
+  const first = await untrackedHash(dir);
+  assert.equal(await untrackedHash(dir), first);
+  chmodSync(path, 0o755);
+  assert.notEqual(await untrackedHash(dir), first);
+  chmodSync(path, 0o644);
+  writeFileSync(path, "xyz");
+  assert.notEqual(await untrackedHash(dir), first);
+  rmSync(path);
+  writeFileSync(join(dir, "target.log"), "abc");
+  symlinkSync("target.log", path);
+  assert.notEqual(await untrackedHash(dir), first);
+  assert.equal(await captureTree(dir, base), null);
+});
+
+test("a previous addition hidden by ignore rules is not a verified deletion", async () => {
+  const { dir, base } = baseRepo();
+  write(dir, "hidden.log");
+  gitIn(dir, "add", "-f", "hidden.log");
+  const previous = await captureTree(dir, base);
+  assert.ok(previous);
+  gitIn(dir, "restore", "--staged", "hidden.log");
+  assert.equal(await captureTree(dir, base, previous.tree), null);
+  rmSync(join(dir, "hidden.log"));
+  assert.ok(await captureTree(dir, base, previous.tree));
+});
+
+test("unsupported states discard capture without disturbing the checkout", async (t) => {
+  const cases = {
+    conflict(dir: string) {
+      const oid = gitIn(dir, "rev-parse", "HEAD:tracked").toString().trim();
+      execFileSync("git", ["update-index", "--index-info"], {
+        cwd: dir, input: `0 ${"0".repeat(oid.length)}\ttracked\n100644 ${oid} 2\ttracked\n100644 ${oid} 3\ttracked\n`,
+      });
+    },
+    symlink(dir: string) { symlinkSync("tracked", join(dir, "link")); },
+    submodule(dir: string, base: string) { gitIn(dir, "update-index", "--add", "--cacheinfo", "160000", base, "sub"); },
+    filter(dir: string) { writeFileSync(join(dir, ".gitattributes"), "tracked filter=custom\n"); write(dir, "tracked"); },
+    conversion(dir: string) {
+      gitIn(dir, "config", "core.autocrlf", "input");
+      writeFileSync(join(dir, "tracked"), "first\r\nmiddle\r\nlast\r\n");
+    },
+    intent(dir: string) { write(dir, "intent"); gitIn(dir, "add", "-N", "intent"); },
+    skip(dir: string) { gitIn(dir, "update-index", "--skip-worktree", "tracked"); write(dir, "tracked"); },
+  };
+  for (const [name, setup] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const { dir, base } = baseRepo();
+      setup(dir, base);
+      const before = await snapshot(dir, true);
+      assert.equal(await captureTree(dir, base), null);
+      assert.deepEqual(await snapshot(dir), before);
+    });
+  }
+});
+
+test("failed reads discard the private index and never produce a placeholder hash", async () => {
+  const { dir, base } = baseRepo();
+  write(dir, "unreadable");
+  const before = await snapshot(dir, true);
+  const mode = lstatSync(join(dir, "unreadable")).mode;
+  chmodSync(join(dir, "unreadable"), 0);
+  try {
+    await assert.rejects(untrackedHash(dir), /EACCES/);
+    assert.equal(await captureTree(dir, base), null);
+  } finally {
+    chmodSync(join(dir, "unreadable"), mode);
+  }
+  assert.deepEqual(await snapshot(dir), before);
+});
+
+test("byte paths and a staged deletion reappearing untracked retain exact content and hash order", async () => {
+  const { dir, base } = baseRepo();
+  gitIn(dir, "rm", "--cached", "-q", "tracked");
+  writeFileSync(join(dir, "tracked"), "replacement");
+  write(dir, "before");
+  const name = Buffer.from([0xff, 9, 10, 32]);
+  const content = Buffer.from([255, 0, 32, 10]);
+  writeFileSync(Buffer.concat([Buffer.from(dir + "/"), name]), content);
+  const result = await captureTree(dir, base);
+  assert.ok(result);
+  assert.equal(result.untrackedHash, await untrackedHash(dir));
+  assert.equal(gitIn(dir, "show", result.tree + ":tracked").toString(), "replacement");
+  const row = gitIn(dir, "ls-tree", "-rz", result.tree).toString("latin1").split("\0")
+    .find((line) => line.endsWith("\t" + name.toString("latin1")));
+  assert.ok(row);
+  assert.deepEqual(gitIn(dir, "cat-file", "blob", row.split("\t")[0].split(" ")[2]), content);
 });
