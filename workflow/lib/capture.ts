@@ -31,14 +31,15 @@ export const readGit = (cwd: string, args: string[], options: Options = {}) =>
       else chunks.push(chunk);
     });
     child.on("close", (code) => {
-      if (failure || code !== 0) reject(failure ?? new Error(`git ${args[0]} exited ${code}`));
+      const noMatch = args[0] === "check-ignore" && code === 1;
+      if (failure || (code !== 0 && !noMatch)) reject(failure ?? new Error(`git ${args[0]} exited ${code}`));
       else resolve({ bytes: overflow ? Buffer.alloc(0) : Buffer.concat(chunks), overflow });
     });
     child.stdin.end(options.stdin);
   });
 
-const bytes = (value: string) => Buffer.from(value, "latin1");
-const fields = (output: Buffer) => {
+export const bytes = (value: string) => Buffer.from(value, "latin1");
+export const fields = (output: Buffer) => {
   const parts = output.toString("latin1").split("\0");
   if (parts.pop() !== "") throw new Error("Incomplete Git output");
   return parts;

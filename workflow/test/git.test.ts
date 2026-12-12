@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { captureTree, readGit, treeDelta, untrackedHash } from "../lib/capture.ts";
+import { ignoredDigest, ignoredHints, normalizeCachePaths } from "../lib/ignored.ts";
 import { runShell } from "../lib/exec.ts";
 import {
   commitAll,
@@ -513,4 +514,175 @@ test("serialized inventory has an independent inclusive UTF-16 budget", async ()
     }
     paths[0] += "x";
   }
+});
+
+test("ignored hints retain exact names independently of capture and old namesakes", async () => {
+  const dir = repo();
+  writeFileSync(join(dir, ".gitignore"), "*.csv\n");
+  const path = join(dir, " report.csv");
+  const since = Date.now() - 60_000;
+  for (const namesake of [false, true]) {
+    if (namesake) write(dir, "report.csv", new Date(1000));
+    writeFileSync(path, "abc");
+    const before = await ignoredDigest(dir);
+    assert.ok(before);
+    writeFileSync(path, "xyz");
+    const after = await ignoredDigest(dir);
+    assert.ok(after);
+    assert.notEqual(after.digest, before.digest);
+    assert.equal(await ignoredDigest(dir, { signal: AbortSignal.abort() }), null);
+    const hints = await ignoredHints(dir, since);
+    assert.match(hints, /^- " report.csv"$/m);
+    assert.doesNotMatch(hints, /^- "report.csv"$/m);
+  }
+  if (process.getuid?.() !== 0) {
+    chmodSync(path, 0);
+    assert.equal(await ignoredDigest(dir), null);
+    const hints = await ignoredHints(dir, since, ["*.csv"]);
+    assert.match(hints, /" report.csv"/);
+    assert.match(hints, /incomplete.*\n.*\*\.csv.*git ls-files/);
+  }
+});
+
+test("ignored directory and file bytes survive non-UTF8 names and embedded newlines", async () => {
+  const dir = repo();
+  const root = Buffer.concat([Buffer.from(dir + "/target/"), Buffer.of(255)]);
+  mkdirSync(root, { recursive: true });
+  const file = Buffer.concat([root, Buffer.from("/data")]);
+  writeFileSync(file, "abc");
+  write(dir, "target/a\nb ");
+  const hints = await ignoredHints(dir, 0);
+  assert.ok(hints.includes(JSON.stringify("target/a\nb ")));
+  assert.ok(hints.includes("7461726765742fff2f64617461"));
+  const before = await ignoredDigest(dir);
+  assert.ok(before);
+  writeFileSync(file, "xyz");
+  const after = await ignoredDigest(dir);
+  assert.ok(after);
+  assert.notEqual(after.digest, before.digest);
+});
+
+test("global ignored evidence covers old records, directory modes, additions and removals without dates", async () => {
+  const dir = repo();
+  const records = [".investigations/**"];
+  const path = join(dir, ".investigations/other/report");
+  write(dir, ".investigations/other/report", new Date(1000));
+  const snapshot = async () => {
+    const result = await ignoredDigest(dir, { records });
+    assert.ok(result);
+    return result.digest;
+  };
+  const initial = await snapshot();
+  assert.equal((await ignoredDigest(dir, { reviewCachePaths: [] }))?.digest, initial);
+  for (const patterns of [records, []]) {
+    assert.match(await ignoredHints(dir, undefined, patterns), /Missing ignoredSince.*\n.*records.*git ls-files.*-z/);
+  }
+  utimesSync(path, 2, 2);
+  assert.equal(await snapshot(), initial);
+  writeFileSync(path, "y");
+  utimesSync(path, 1, 1);
+  assert.notEqual(await snapshot(), initial);
+  rmSync(path);
+  const empty = await snapshot();
+  assert.notEqual(empty, initial);
+  const folder = join(dir, ".investigations/other");
+  chmodSync(folder, 0o711);
+  assert.notEqual(await snapshot(), empty);
+  rmSync(folder, { recursive: true });
+  assert.notEqual(await snapshot(), empty);
+  write(dir, "target/file");
+  if (process.getuid?.() !== 0) {
+    chmodSync(join(dir, "target"), 0);
+    try {
+      assert.equal(await ignoredDigest(dir), null);
+      assert.match(await ignoredHints(dir, 0), /incomplete ignored-file enumeration/);
+    } finally {
+      chmodSync(join(dir, "target"), 0o755);
+    }
+  }
+});
+
+test("only declared ignored paths outside records, outputs and Git-visible files can be excluded", async () => {
+  const dir = repo();
+  const reviewCachePaths = ["target/", "./target", " cache.log"];
+  assert.deepEqual(normalizeCachePaths(reviewCachePaths), [" cache.log", "target"]);
+  for (const bad of ["", ".", "/tmp", "../target", "x/../target", "C:/target", "a\\b", "t*", "a?", "[ab]"]) {
+    assert.throws(() => normalizeCachePaths([bad]));
+  }
+  write(dir, "target/artifact");
+  const link = join(dir, "target/latest");
+  symlinkSync("artifact", link);
+  write(dir, " cache.log");
+  write(dir, "target2/artifact.log");
+  const global = await ignoredDigest(dir);
+  const cached = await ignoredDigest(dir, { reviewCachePaths });
+  assert.ok(global && cached);
+  assert.deepEqual(cached.exclusions, [" cache.log", "target"]);
+  rmSync(link);
+  symlinkSync("next", link);
+  writeFileSync(join(dir, "target/artifact"), "new");
+  writeFileSync(join(dir, " cache.log"), "new");
+  const changed = await ignoredDigest(dir);
+  assert.ok(changed);
+  assert.notEqual(changed.digest, global.digest);
+  assert.deepEqual(await ignoredDigest(dir, { reviewCachePaths }), cached);
+  rmSync(link);
+  assert.match(await ignoredHints(dir, 0), /target\/artifact/);
+  writeFileSync(join(dir, "target2/artifact.log"), "new");
+  const sibling = await ignoredDigest(dir, { reviewCachePaths });
+  assert.ok(sibling);
+  assert.notEqual(sibling.digest, cached.digest);
+  for (const protection of [{ records: ["tar?et/**"] }, { outputs: ["target/future"] }]) {
+    assert.deepEqual((await ignoredDigest(dir, { reviewCachePaths, ...protection }))?.exclusions, [" cache.log"]);
+  }
+  gitIn(dir, "add", "-f", "target/artifact");
+  assert.deepEqual((await ignoredDigest(dir, { reviewCachePaths }))?.exclusions, [" cache.log"]);
+  symlinkSync("target", join(dir, "alias"));
+  assert.deepEqual((await ignoredDigest(dir, { reviewCachePaths: ["alias/artifact"] }))?.exclusions, []);
+  symlinkSync("target", join(dir, "alias.log"));
+  assert.deepEqual((await ignoredDigest(dir, { reviewCachePaths: ["alias.log"] }))?.exclusions, []);
+});
+
+test("presentation limits do not cap the ignored digest", async () => {
+  const dir = repo();
+  mkdirSync(join(dir, "target"));
+  for (let i = 0; i < 1025; i++) writeFileSync(join(dir, "target", String(i)), Buffer.alloc(1024));
+  assert.match(await ignoredHints(dir, 0), /incomplete ignored-file enumeration/);
+  const first = await ignoredDigest(dir);
+  assert.ok(first);
+  assert.deepEqual(await ignoredDigest(dir), first);
+  writeFileSync(join(dir, "target/0"), "changed");
+  const changed = await ignoredDigest(dir);
+  assert.ok(changed);
+  assert.notEqual(changed.digest, first.digest);
+});
+
+test("uncovered outputs and Git omissions cannot establish ignored equality", async () => {
+  const dir = repo();
+  write(dir, ".ralph/notes.log");
+  write(dir, ".codegraph/index.log");
+  const before = await ignoredDigest(dir);
+  assert.ok(before);
+  write(dir, ".ralph/new.log");
+  write(dir, ".codegraph/new.log");
+  assert.deepEqual(await ignoredDigest(dir), before);
+  assert.equal(await ignoredDigest(dir, { outputs: ["./.codegraph/new.log"] }), null);
+  symlinkSync(".codegraph", join(dir, "latest.log"));
+  assert.equal(await ignoredDigest(dir, { records: ["latest.log/*.log"] }), null);
+  assert.equal(await ignoredDigest(dir, { outputs: ["./latest.log/new.log"] }), null);
+  assert.ok(await ignoredDigest(dir, { records: ["latest.log"], outputs: ["latest.log2/new.log"] }));
+  const shared = mkdtempSync(join(scratch, "shared-reports-"));
+  write(shared, "report.csv");
+  symlinkSync(join(shared, "report.csv"), join(dir, "report.log"));
+  assert.equal(await ignoredDigest(dir, { outputs: ["./report.log"] }), null);
+  symlinkSync(shared, join(dir, "reports"));
+  gitIn(dir, "add", "reports");
+  gitIn(dir, "commit", "-qm", "Track the reports link");
+  assert.ok(await ignoredDigest(dir));
+  assert.equal(await ignoredDigest(dir, { records: ["reports/report.csv"] }), null);
+  assert.equal(await ignoredDigest(dir, { outputs: ["reports/report.csv"] }), null);
+  // Git lists an embedded repository as one path, hiding its individual files.
+  gitIn(dir, "init", "--quiet", "nested");
+  write(dir, "nested/output.log");
+  assert.equal(await ignoredDigest(dir), null);
 });
