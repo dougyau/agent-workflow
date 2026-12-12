@@ -37,6 +37,7 @@ const notesFor = (context: Context, role: "dispatcher" | "worker") =>
 const fenced = (value: unknown) => `\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\``;
 
 export interface Context {
+  readonly version?: 2 | 3;
   readonly specId: string;
   /** The spec file the run was started with. */
   readonly specPath: string;
@@ -81,7 +82,11 @@ export interface AnswerFile {
   readonly rejection: string | undefined;
 }
 
-const EXAMPLE = {
+const criteria = `Read the task with the spec and its exclusions. Apply only human clarifications relevant to
+this task. An older task may omit an applicable spec requirement. It still holds. A finding hint,
+a truncated note or an unsupported example creates no requirement.`;
+
+const example = (v3: boolean) => ({
   select: "parse-dates",
   changes: [
     {
@@ -90,8 +95,10 @@ const EXAMPLE = {
         id: "parse-dates",
         title: "Parse ISO dates in the importer",
         goal: "importer/parse.ts accepts ISO 8601 dates (spec R2).",
-        expectedResult: "Rows with ISO dates import; invalid dates are reported with the row number.",
-        specRefs: ["R2"],
+        expectedResult: v3
+          ? "ISO dates import. An invalid date identifies its row. Public flags stay unchanged. Check the importer tests and CLI help."
+          : "Rows with ISO dates import; invalid dates are reported with the row number.",
+        specRefs: v3 ? ["R2", "Exclusions"] : ["R2"],
         dependsOn: [],
         gates: [{ id: "tests", command: "npm test -- importer/parse", timeoutMs: 600000 }],
         metric: null,
@@ -103,7 +110,7 @@ const EXAMPLE = {
   guide: "Tests live next to the code they cover. Never change the public CLI flags (spec Exclusions).",
   records: null,
   reason: "Empty backlog: built from the spec; dates first because the other tasks depend on them.",
-};
+});
 
 export const dispatcher = (context: Context, backlog: Backlog, answer: AnswerFile) => `\
 You are the dispatcher of a ralph loop for spec "${context.specId}". Each cycle you choose ONE task;
@@ -152,6 +159,13 @@ and the example at the end show:
 - reason: why this task now.
 
 Rules for tasks:
+${context.version === 3 ? `- Bound the task in goal and cite its sources in specRefs. In expectedResult describe what the user
+  or caller observes. Where relevant, include a limit, a guarantee to preserve and the case, command
+  or output that checks it. Reuse existing gates and tests. No mandatory sections or test per example.
+  The importer example assumes its own spec requires those details. Do not copy unsupported criteria
+  or rewrite pending tasks for style, which can reset progress.
+- ${criteria}
+` : ""}\
 - Plan one verifiable outcome per task that a worker can finish in one sitting. Keep the implementation,
   its callers and tests together when they deliver that outcome, even across modules. Shared gates
   favor grouping related steps. Shared gates alone do not justify combining unrelated work.
@@ -193,11 +207,13 @@ ${section("Follow-ups", list(backlog.followUps ?? []))}\
 ${section("Backlog", `Every task in full (goal, expectedResult, gates, history) is in ${answer.backlog}; read it for the tasks you consider. Do not edit it. Index:\n\n${index(backlog.tasks) || "Empty."}`)}\
 ${skills([
   ["ponytail", "tasks that ask for the smallest change that does the whole job"],
-  ["scope-discipline", "every task and change traces to the spec, a human note or a finding"],
+  ["scope-discipline", context.version === 3
+    ? "trace each task and change to the spec or a relevant human clarification"
+    : "every task and change traces to the spec, a human note or a finding"],
 ])}\
 ${spec(context)}\
 ${section("Answer schema", `\`\`\`json\n${answer.schema}\n\`\`\``)}\
-${section("Example answer", fenced(EXAMPLE))}`;
+${section("Example answer", fenced(example(context.version === 3)))}`;
 
 /** The same dispatcher, after the workflow rejected its answer file. */
 export const dispatcherRetry = (path: string, rejection: string) => `\
@@ -206,6 +222,8 @@ The workflow rejected your answer in ${path}:
 ${rejection}
 
 Fix the file and return { summary } again. The same rules hold: write only that file.`;
+
+export const updateEvidence = "Update work for each criterion with a checkable reference, the observed result and anything still pending.";
 
 export const worker = (context: Context, backlog: Backlog, task: Task) => {
   const deps = task.dependsOn
@@ -225,7 +243,7 @@ Implement ONE task of spec "${context.specId}" in this checkout (branch ${contex
   workflow then runs the task's gates itself.
 
 Return { work, status, remaining, findings?, handoff?, commitMessage? }:
-- work: what you changed.
+- work: what you changed.${context.version === 3 ? ` ${updateEvidence}` : ""}
 - status: "complete" (ready for the gates), "continue" (progress made, more to do),
   "gaps" (you cannot make further progress), or "blocked" (needs a human decision; say which in remaining).
 - remaining: what is still left, one item per entry. Empty when complete.
@@ -236,6 +254,7 @@ Return { work, status, remaining, findings?, handoff?, commitMessage? }:
   then a body on why, when the subject is not enough. Do not name the spec, the task id or the loop
   (attempts, gates, reviews), and add no trailers.
 
+${context.version === 3 ? section("Criteria", criteria) : ""}\
 ${section("Guide for every task", backlog.guide ?? "")}\
 ${notesFor(context, "worker")}\
 ${section("Task", fenced(task))}\
@@ -269,7 +288,7 @@ const recordedFor = (backlog: Backlog) =>
   );
 
 /** The council's brief for one task's change: the task is the scope, the gates are the proof. */
-export const review = (context: Context, backlog: Backlog, task: Task) => {
+export const review = (context: Context, backlog: Backlog, task: Task, claim = "") => {
   const others = backlog.tasks
     .filter((other) => other.id !== task.id && other.status !== "obsolete")
     .map((other) => `${other.id} (${other.status}): ${other.title}`);
@@ -283,6 +302,12 @@ This change implements ONE task of spec "${context.specId}", in a loop that comm
   its output out of git (records, measurements). Review them as part of the work; a task whose
   whole output is ignored has an empty diff.
 
+${context.version === 3 ? section("Criteria", criteria + `
+Members independently verify the author's claim against the checkout. In synthesis, contrast
+both members' findings with the evidence. The claim cannot substitute for T3's gate results.`) : ""}\
+${context.version === 3 ? section("Human notes", list(backlog.human)) : ""}\
+${section("Author evidence", claim)}\
+${context.version === 3 ? "## T3 gate results\n\n" : ""}\
 The workflow already ran the task's gates on this change and all of them passed:
 ${task.gates.map((gate) => `- ${gate.id}: ${gate.command}`).join("\n")}
 

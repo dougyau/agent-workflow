@@ -80,6 +80,11 @@ t3 workflow start ralph --key <key> --input '<json>'
   file (`readlink -f ~/.t3/workflows/ralph.ts`). Change models there, not per
   run, unless the user asks for this run only.
 
+In v3, use `notes` for human clarifications. The worker and council apply only
+those relevant to the task alongside the spec and exclusions. The dispatcher
+names observable results and their sources. The worker updates evidence per
+criterion in `work`. The council checks these claims separately from T3's gates.
+
 The work happens in `worktree` on its branch, or else on branch
 `ralph/<spec-id>` in `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`. The
 backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of git. The

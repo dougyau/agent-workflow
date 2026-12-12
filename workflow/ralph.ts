@@ -137,6 +137,7 @@ const ralph = (version: 2 | 3) => workflow(
       io(async () => existsSync(join(setup.worktree, ".codegraph"))),
     );
     const context: Brief.Context = {
+      version,
       specId: setup.specId,
       specPath: isAbsolute(payload.spec) ? payload.spec : join(setup.repo, payload.spec),
       specText: setup.specText,
@@ -533,9 +534,9 @@ const ralph = (version: 2 | 3) => workflow(
           thread && previous
             ? {
                 thread,
-                brief: repairFindings
+                brief: (repairFindings
                   ? Brief.repair(attempt, repairFindings)
-                  : Brief.retry(attempt, previous, diagnosis),
+                  : Brief.retry(attempt, previous, diagnosis)) + (version === 3 ? `\n\n${Brief.updateEvidence}` : ""),
                 returns: WorkerResult,
                 timeout: "4 hours",
               }
@@ -615,6 +616,9 @@ const ralph = (version: 2 | 3) => workflow(
               io(async () => (await stat(archiveOf(cycle)).catch(() => undefined))?.mtimeMs ?? null),
             );
           }
+          const claim = version === 3
+            ? `Author's claim for worker attempt ${attempt}${rounds.at(-1)?.verdict === "incomplete" ? " (technical retry of the same attempt)" : ""}:\n${previous.work}`
+            : "";
           const round = yield* alongside(Council.round(`review-${cycle}-${index}`, {
             project: setup.repo,
             checkout: setup.worktree,
@@ -624,11 +628,13 @@ const ralph = (version: 2 | 3) => workflow(
               base: "HEAD",
               ...(since === null ? {} : { ignoredSince: since }),
             },
-            brief: Brief.review(context, backlog, task),
+            brief: Brief.review(context, backlog, task, index === 1 ? claim : ""),
             members: models.review.members,
             synthesizer: models.review.synthesizer ?? undefined,
             threshold: models.review.threshold,
-            prior: rounds.length > 0 ? Core.priorText(rounds, previous.work) : undefined,
+            prior: index === 1 ? undefined : version === 3
+              ? `${Core.priorText(rounds, "")}\n\n${claim}`
+              : Core.priorText(rounds, previous.work),
           }));
           rounds.push(round);
           backlog = B.addFollowUps(backlog, Core.followUps(round));

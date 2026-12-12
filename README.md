@@ -96,7 +96,16 @@ plan mode, such as Pi.
 
 Port of Pitako's `/execute`: a dispatcher keeps the backlog, workers take one
 task at a time, a council reviews each task, and a final phase checks the whole
-branch against the spec. Each cycle:
+branch against the spec.
+
+In v3 the dispatcher ties each task to its source and describes what the user
+or caller should observe, including relevant limits, guarantees and checks.
+Workers and reviewers read older tasks with the spec, exclusions and relevant
+human notes. The worker updates `work` with a reference, observed result and
+pending checks for each criterion. Reviewers verify those claims independently.
+T3 reports gate results separately.
+
+Each cycle:
 
 1. A dispatcher reads the spec, the backlog and the code, and writes its answer
    to `.ralph/<spec-id>.dispatch.json` in the run's worktree: edits to the

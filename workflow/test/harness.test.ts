@@ -193,3 +193,101 @@ test("invalid step results never enter the journal", async () => {
   const decode = Schema.decodeUnknownSync(Schema.Struct({ values: Schema.Array(Schema.NullOr(Schema.Number)) }));
   assert.throws(() => decode({ values: [null, "1"] }), /schema/);
 });
+
+test("v3 carries sourced criteria and current author evidence through repair and technical retry", async (t) => {
+  const { root, repo, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  const spec = "# Greeting\nWrite exactly one line, hello.\n# Exclusions\nLeave flags alone.";
+  writeFileSync(join(repo, "hello.md"), spec);
+  const digest = B.digest(spec);
+  const selection = { select: task.id, reason: "Greeting", acceptance: null, guide: null, changes: [] };
+  const added = B.applySelection(B.empty("hello", digest), {
+    ...selection, changes: [{ kind: "add", task, reason: "Greeting" }],
+  }, digest, 1);
+  assert.ok(added.ok);
+  const old = B.recordAttempt(added.backlog, task.id, {
+    status: "continue", work: "Draft", remaining: ["Check output"], findings: ["Maybe require a 5 MB limit"],
+  }, { ran: false, gates: [], mutated: false, metric: null }).backlog;
+  await B.save(worktree, old);
+
+  const initial = "grep found hello, line count pending";
+  const updated = "wc -l message returned 1";
+  const complete = (work: string) => ({ status: "complete", work, remaining: [], commitMessage: "Greet readers" });
+  const run = harness(await loadWorkflow("../ralph.ts"), {
+    repo, worktree, spec: "hello.md", maxCycles: 1,
+    notes: ["Greeting uses lowercase", "Billing uses USD", "Example only: add emoji…"],
+  }, {
+    "dispatcher-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.dispatch.json"), JSON.stringify(selection));
+      return { summary: "Keep the old task" };
+    },
+    "worker-1-1": () => {
+      writeFileSync(join(worktree, "message"), "hello\nextra\n");
+      return complete(initial);
+    },
+    ...council("review-1-1"),
+    "review-1-1-member-1": {
+      scores, summary: "Extra line found",
+      findings: [{ dimension: "correctness", severity: "major", claim: "Two lines", evidence: "Line 2 is extra" }],
+    },
+    "review-1-1-synthesis": {
+      dispositions: [{ id: "m1-1", decision: "include", classification: "scoped-defect",
+        requirement: "Greeting", reason: "Only one line allowed" }],
+      conflict: null, summary: "Fix line count",
+    },
+    "worker-1-2": { status: "continue", work: "Counting lines", remaining: ["Remove extra line"] },
+    "worker-1-3": () => {
+      writeFileSync(join(worktree, "message"), "hello\n");
+      return complete(updated);
+    },
+    ...council("review-1-2"),
+    "review-1-2-synthesis": { outcome: "failed", reason: "Offline" },
+    "review-decide-1-2": { choice: "retry" },
+    ...council("review-1-3"),
+  });
+  await run.run();
+  const event = (name: string) => run.trace.find((entry) => entry.name === name);
+  assert.deepEqual(event("apply-1").result.backlog.tasks, old.tasks);
+  const dispatch = event("dispatcher-1").brief;
+  assert.match(dispatch, /goal and cite its sources in specRefs.*expectedResult.*user\s+or caller/);
+  assert.match(dispatch, /Where relevant, include a limit, a guarantee/);
+  assert.match(dispatch, /Reuse existing gates and tests.*No mandatory sections or test per example/);
+  assert.match(dispatch, /rewrite pending tasks for style/);
+  assert.match(dispatch, /invalid date identifies its row.*Public flags stay unchanged.*importer tests and CLI help/);
+  const criteria = (brief: string) => {
+    for (const source of [task.goal, task.expectedResult, '"specRefs"', spec, "Greeting uses lowercase",
+      "Billing uses USD", "Example only: add emoji…"]) assert.ok(brief.includes(source), source);
+    assert.match(brief, /only human clarifications relevant/);
+    assert.match(brief, /older task may omit an applicable spec requirement. It still holds/);
+    assert.match(brief, /finding hint,\s+a truncated note or an unsupported example creates no requirement/);
+  };
+  const worker = event("worker-1-1");
+  criteria(worker.brief);
+  assert.match(worker.brief, /Maybe require a 5 MB limit/);
+  for (const call of [worker, event("worker-1-2"), event("worker-1-3")]) {
+    assert.deepEqual(call.result.thread, worker.result.thread);
+    assert.match(call.brief, /Update work for each criterion.*checkable reference.*observed result.*pending/);
+  }
+  for (const round of [1, 2, 3]) {
+    for (const role of ["member-1", "member-2", "synthesis"]) {
+      const brief = event(`review-1-${round}-${role}`).brief;
+      criteria(brief);
+      assert.match(brief, /independently verify the author's claim.*In synthesis, contrast\s+both members' findings/);
+      assert.doesNotMatch(brief, /Counting lines/);
+      assert.equal(brief.split(initial).length - 1, round === 1 ? 1 : 0);
+      assert.equal(brief.split(updated).length - 1, round === 1 ? 0 : 1);
+      assert.ok(brief.includes(`Author's claim for worker attempt ${round === 1 ? 1 : 3}`));
+      assert.equal(brief.includes("technical retry of the same attempt"), round === 3);
+      assert.equal(brief.includes("## Earlier rounds"), round > 1);
+      assert.equal(brief.indexOf("Author's claim") > brief.indexOf("## Brief"), round === 1);
+      assert.match(brief, /## T3 gate results\s+The workflow .*passed:\s+- text: grep -x hello message/);
+      if (role === "synthesis") {
+        assert.match(brief, /Greeting verified/);
+        assert.match(brief, round === 1 ? /Extra line found/ : /One suggestion/);
+      } else {
+        assert.doesNotMatch(brief, /Greeting verified|Extra line found|One suggestion/);
+      }
+    }
+  }
+});
