@@ -11,12 +11,13 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import * as A from "./lib/architecture-core.ts";
+import { localAgent } from "./lib/delivery.ts";
 import { ensureExcluded, fingerprint, status } from "./lib/git.ts";
 import { io } from "./lib/io.ts";
 import { architectureModels, readModelsFile } from "./lib/models.ts";
 import { Model } from "./lib/schemas.ts";
 
-const { workflow, step, agent, ask, stop, title, tags } = T3;
+const { workflow, step, ask, stop, title, tags } = T3;
 
 export const MAX_ROUNDS = 5;
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -140,6 +141,7 @@ export default workflow(
     yield* title(`architecture ${setup.id}`);
     yield* tags(["architecture"]);
 
+    const callAgent = localAgent(setup.dir);
     const maxRounds = Math.min(Math.max(1, Math.floor(payload.maxRounds ?? MAX_ROUNDS)), MAX_ROUNDS);
     const context: A.Context = {
       id: setup.id,
@@ -180,7 +182,7 @@ export default workflow(
       Effect.gen(function* () {
         if (result.outcome !== "done") return result;
         if (yield* step(`${name}-file`, { returns: Schema.Boolean }, io(() => nonEmpty(path)))) return result;
-        const again = (yield* agent.try(`${name}-retry`, {
+        const again = (yield* callAgent(`${name}-retry`, {
           thread: result.thread,
           brief: A.retryFileBrief(path),
           returns,
@@ -196,7 +198,7 @@ export default workflow(
       models.authors.map((model, index) =>
         Effect.gen(function* () {
           const name = `plan-${index + 1}`;
-          const first = (yield* agent.try(name, {
+          const first = (yield* callAgent(name, {
             ...fresh(model, `plan ${labels[index]}`),
             brief: A.authorBrief(context, planPaths[index]),
             returns: AuthorResult,
@@ -217,7 +219,7 @@ export default workflow(
     const cross = (yield* Effect.all(
       authorThreads.map((thread, index) => {
         const other = 1 - index;
-        return agent.try(`cross-${index + 1}`, {
+        return callAgent(`cross-${index + 1}`, {
           thread,
           brief: A.crossAttackBrief(labels[other], planPaths[other]),
           returns: AttackReport,
@@ -242,7 +244,7 @@ export default workflow(
     // -- 3. the judge verifies and writes the final plan -------------------------------------------
     const firstJudgment = (yield* withFile(
       "judge",
-      (yield* agent.try("judge", {
+      (yield* callAgent("judge", {
         ...fresh(models.judge, `judge (${models.judge.model})`),
         brief: A.judgeBrief(
           context,
@@ -305,7 +307,7 @@ export default workflow(
         if (starter === undefined) return yield* inNeedsYou(batch, questions);
         // The thread asks, ends its turn, and answers from a later one: `quiet` lets it wait for the
         // human. A thread that is gone or fails hands the batch to "Needs you".
-        const reply = (yield* agent.try(`questions-${batch}`, {
+        const reply = (yield* callAgent(`questions-${batch}`, {
           thread: starter,
           brief: A.threadQuestionsBrief(setup.id, planPath, questions),
           returns: ThreadReply,
@@ -323,7 +325,7 @@ export default workflow(
         batch++;
         const got = yield* askHuman(batch, judgment.questions);
         answers.push(...got);
-        const updated = (yield* agent.try(`judge-answers-${batch}`, {
+        const updated = (yield* callAgent(`judge-answers-${batch}`, {
           thread: judgeThread,
           brief: A.answersBrief(planPath, got),
           returns: Judgment,
@@ -347,7 +349,7 @@ export default workflow(
     for (let round = 1; round <= maxRounds; round++) {
       const reports = (yield* Effect.all(
         authorThreads.map((thread, index) =>
-          agent.try(`attack-${round}-${index + 1}`, {
+          callAgent(`attack-${round}-${index + 1}`, {
             thread,
             brief: A.finalAttackBrief(planPath, round, earlier),
             returns: AttackReport,
@@ -379,7 +381,7 @@ export default workflow(
       }
       const judged = (yield* withFile(
         `judge-${round}`,
-        (yield* agent.try(`judge-${round}`, {
+        (yield* callAgent(`judge-${round}`, {
           thread: judgeThread,
           brief: A.finalJudgeBrief(planPath, round, attacks),
           returns: Judgment,
@@ -430,7 +432,7 @@ export default workflow(
     const openQuestions = answers.filter((answer) => answer.outcome === "deferred").map((answer) => answer.question);
     // The starting thread hears the result; whether its turn succeeds does not change the run's.
     if (starter !== undefined) {
-      yield* agent.try("report", {
+      yield* callAgent("report", {
         thread: starter,
         brief: A.reportBrief(setup.id, {
           outcome,

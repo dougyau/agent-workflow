@@ -1,6 +1,7 @@
 // One council round as workflow primitives: members in parallel, then a synthesis.
 // Call it from a workflow body with a unique `prefix` per round; it names its steps after it.
 import * as Core from "./council-core.ts";
+import { deliver } from "./delivery.ts";
 import { runCommand } from "./exec.ts";
 import { fingerprint, ignoredChanges } from "./git.ts";
 import { io } from "./io.ts";
@@ -91,6 +92,7 @@ export interface RoundInput {
   readonly project: string;
   /** The folder reviewed: the project root, or one of its worktrees. */
   readonly checkout: string;
+  readonly briefDir?: string;
   readonly target: Core.Target;
   readonly brief: string;
   readonly members: ReadonlyArray<Core.ModelChoice>;
@@ -142,6 +144,9 @@ export const consult = (
       input.checkout === input.project ? {} : { workspace: { type: "existing_worktree" as const, worktreePath: input.checkout } };
     const target = input.target;
     const labels = input.members.map(Core.labelOf);
+    const message = memberMessage(input, material);
+    const memberText = input.briefDir && input.members.length
+      ? yield* deliver(prefix, input.briefDir, message) : message;
     const answers = yield* Effect.all(
       input.members.map((member, index) =>
         agent.try(`${prefix}-member-${index + 1}`, {
@@ -150,7 +155,7 @@ export const consult = (
           model: member,
           interactionMode: "plan",
           title: `council ${prefix}: ${labels[index]}`,
-          brief: memberMessage(input, material),
+          brief: memberText,
           returns: MemberReport,
           timeout: "1 hour",
         }),
@@ -181,7 +186,8 @@ export const consult = (
         Core.synthesisBrief({ target, material, brief: input.brief, reports, findings, prior: input.prior });
       let brief = compose(material);
       if (synthesisBudget && brief.length > synthesisBudget.limit) brief = compose(synthesisBudget.description);
-      const synthesis = synthesisBudget && brief.length > synthesisBudget.limit ? null : yield* agent.try(`${prefix}-synthesis`, {
+      if (input.briefDir) brief = yield* deliver(`${prefix}-synthesis`, input.briefDir, brief);
+      const synthesis = yield* agent.try(`${prefix}-synthesis`, {
         project: input.project,
         ...workspace,
         model: input.synthesizer ?? input.members[0],

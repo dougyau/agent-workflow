@@ -80,6 +80,13 @@ t3 workflow start ralph --key <key> --input '<json>'
   file (`readlink -f ~/.t3/workflows/ralph.ts`). Change models there, not per
   run, unless the user asks for this run only.
 
+Reviewed v3 tasks with the default worker start at low effort. The first and
+second council repairs use medium and high in the same thread. Gate retries
+keep the current effort. An explicit worker keeps its own settings. If an
+effort step pauses, check that the server can run T3 0.1.16 or later with
+`t3 thread configure` before resuming. Keep `.ralph/briefs/` available while
+the run is active. Oversized instructions are delivered there by reference.
+
 In v3, use `notes` for human clarifications. The worker and council apply only
 those relevant to the task alongside the spec and exclusions. The dispatcher
 names observable results and their sources. The worker updates evidence per

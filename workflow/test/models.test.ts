@@ -48,3 +48,18 @@ test("standalone and Ralph reviews use high reasoning effort with or without mod
     assert.deepEqual(ralph.worker.options, [{ id: "reasoningEffort", value: "medium" }]);
   }
 });
+
+test("only default reviewed v3 workers use the repair schedule", async () => {
+  for (const file of [{}, await readModelsFile()]) {
+    const models = ralphModels(file, {}, 3);
+    assert.equal(models.worker.options?.[0].value, "low");
+    assert.deepEqual(models.repairEfforts, ["medium", "high"]);
+    for (const fixed of [ralphModels(file, {}, 2), ralphModels(file, { review: false }, 3),
+      ralphModels(file, { worker: DEFAULTS.ralph.worker }, 3)]) {
+      assert.equal(fixed.worker.options?.[0].value, "medium");
+      assert.equal(fixed.repairEfforts, undefined);
+    }
+    assert.equal(ralphModels(file, { worker: haiku }, 3).worker, haiku);
+  }
+  assert.equal(ralphModels({ ralph: { adaptiveWorker: false } }, {}, 3).repairEfforts, undefined);
+});
