@@ -54,6 +54,7 @@ t3 workflow start ralph --key <key> --input '<json>'
 - `--key` names the run. Starting again with the same key returns the same run,
   even after it ended. Use `<spec-id>-<n>` and a new `n` for a new run of the same
   spec. If the start command itself has to be repeated, reuse the key.
+- New runs default to v3. Pending v2 runs keep their original inputs.
 - Input (JSON):
 
   | Field | Required | Meaning |
@@ -65,6 +66,7 @@ t3 workflow start ralph --key <key> --input '<json>'
   | `maxCycles` | no | A fixed limit of cycles for this run. Default: 2 per task in the backlog, plus 3, recounted each cycle. |
   | `maxAttempts` | no | Worker attempts per task per cycle. Default 3. |
   | `review` | no | Council reviews of each task and of the final branch. Default `true`. Acceptance and compliance run either way. |
+  | `reviewCachePaths` | no | v3 only. Array of checkout-relative strings naming ignored build or test caches outside the requested output. Pass only paths the person explicitly declares at launch for this run. Never infer, extend or inherit the list. |
   | `maxRepairs` | no | Repairs after the council asks for one, before the task is rejected. Default 5. |
   | `notes` | no | Notes for the dispatcher, workers and checks, ranked like a person's answers: host facts, rulings, what an earlier attempt learned. Added to the backlog once. |
   | `thread` | no | This thread's id, from `$T3CODE_THREAD_ID`. The run sends it each cycle's result, each question and the end. |
@@ -77,6 +79,29 @@ t3 workflow start ralph --key <key> --input '<json>'
 - Models normally come from the workflow's `models.json`, next to the installed
   file (`readlink -f ~/.t3/workflows/ralph.ts`). Change models there, not per
   run, unless the user asks for this run only.
+
+In v3, use `notes` for human clarifications. The worker and council apply only
+those relevant to the task alongside the spec and exclusions. The dispatcher
+names observable results and their sources. The worker updates evidence per
+criterion in `work`. The council checks these claims separately from T3's gates.
+
+After a v3 repair, the council can receive verified differences since the
+round that requested it. With `reviewCachePaths` omitted or empty, changes to
+ignored content outside internal directories force full review. Only declared
+caches validated at both rounds can be left out of that comparison. Use exact
+paths without globs. Git-visible files and records stay covered. Reviewers and
+synthesis see the exclusions. The material includes ignored-file hints.
+Different exclusions or an unreliable comparison restore full review.
+
+V3 limits each task review message to 120,000 characters. If the incremental
+message exceeds the limit, both reviewers get full review. Ralph may summarize
+the full diff and point to the checkout. It never cuts a patch. If the message
+still cannot fit, preparation fails. For synthesis, Ralph keeps the reports
+intact and can replace the material with checkout instructions. A message that
+still exceeds the limit leads to an incomplete review after the checkout check.
+
+If Git cannot list untracked files or summarize the diff in a full v3 task
+review, Ralph flags the missing information. Inspect the checkout directly.
 
 The work happens in `worktree` on its branch, or else on branch
 `ralph/<spec-id>` in `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`. The
@@ -139,7 +164,16 @@ The run stops and asks a person, under **Needs you**, when:
 - a review round could not finish (`review-decide-<cycle>-<round>`): `retry`,
   `admit` (commit anyway, reason required), `discard` or `stop`. If a reviewer
   changed the checkout, `retry` and `admit` first run the task's gates again,
-  and the attempt is discarded if they fail;
+  and the attempt is discarded if they fail. In v3, `retry` reviews the full
+  change. V3 detects visible edits from passing gates through commit, including
+  untracked file mode, type and content changes across a pause. If preparation
+  detects an edit, Ralph withholds material and reports “Checkout changed
+  after gates” or “Checkout changed during preparation”. An edit after review or
+  after the gates pass again for `admit` prompts another decision. An unavailable
+  snapshot alone keeps the full review and requires no answer. Inspect spec
+  outputs and records directly even when the diff or ignored list is empty.
+  Findings and follow-ups from the incomplete round are provisional.
+  Reviewers can raise them again. Only a valid round records follow-ups;
 - the final phase's review or compliance check could not finish
   (`final-decide-<cycle>`): `retry` (run the final phase again), `accept`
   (finish as complete, reason required) or `stop`.

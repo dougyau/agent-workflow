@@ -96,7 +96,16 @@ plan mode, such as Pi.
 
 Port of Pitako's `/execute`: a dispatcher keeps the backlog, workers take one
 task at a time, a council reviews each task, and a final phase checks the whole
-branch against the spec. Each cycle:
+branch against the spec.
+
+In v3 the dispatcher ties each task to its source and describes what the user
+or caller should observe, including relevant limits, guarantees and checks.
+Workers and reviewers read older tasks with the spec, exclusions and relevant
+human notes. The worker updates `work` with a reference, observed result and
+pending checks for each criterion. Reviewers verify those claims independently.
+T3 reports gate results separately.
+
+Each cycle:
 
 1. A dispatcher reads the spec, the backlog and the code, and writes its answer
    to `.ralph/<spec-id>.dispatch.json` in the run's worktree: edits to the
@@ -127,12 +136,28 @@ branch against the spec. Each cycle:
    - `revise`: the worker fixes the admitted findings in its thread, then the
      gates and a new round with the earlier rounds as context run again. After
      `maxRepairs` repairs (5) the task goes back to the dispatcher, pending,
-     with the findings.
+     with the findings. In v3 the next ready attempt can show just the verified
+     changes since the round that requested the repair, even after intervening
+     attempts or failed gates. Both reviewers still check admitted fixes and
+     can flag major or blocking defects anywhere. An empty patch grants no
+     approval. A new selection and the final branch review always start full.
    - `conflict` (the task cannot be done as defined, for example its goal
      needs something the spec excludes): no repair; the task goes back to the
      dispatcher with the reason.
-   - `incomplete` (a reviewer failed or changed the checkout): asks a person
-     whether to retry the round, commit anyway, discard the attempt or stop.
+   - `incomplete` (a member or synthesis failed, or the checkout
+     changed): asks a person whether to retry the round, commit anyway,
+     discard the attempt or stop. In v3 a retry reviews the full change.
+     V3 checks tracked changes and untracked file names, types, executable
+     bits and contents from passing gates through preparation, review and
+     commit, including on resume. If preparation detects a change, Ralph withholds
+     review material and reports whether the checkout changed after gates
+     or during preparation. A change before commit makes the review incomplete
+     even after a person admits the result and the gates pass again. If the optional
+     snapshot fails or exceeds 60 seconds, the council still reviews the
+     full change. Ignored file lists are hints, even with an empty diff.
+     The incomplete round provides hints only. Reviewers can raise them
+     again, and only a valid round can record a follow-up. Earlier valid
+     decisions still apply unless new evidence or a change warrants reopening them.
 
    A finding the synthesis discards because it is real but outside the change
    (already on the base, or other work) becomes a follow-up in the backlog. The
@@ -199,11 +224,94 @@ t3 workflow start ralph --key <spec-id> \
   turn of the thread's agent, which shows the user what matters; T3 has no way
   to post into a thread without one. A message goes out while the next agent
   works; one that waits more than 10 minutes behind another turn is dropped.
+- New runs default to Ralph v3. Pending v2 runs keep their original inputs.
+  Only the person launching a v3 run may supply `reviewCachePaths`, an optional
+  array of checkout-relative strings naming ignored build or test caches outside
+  the requested output. Ralph records the list for that run only. It never
+  infers or inherits paths. Without a list (or with `[]`), changes to ignored
+  content outside internal directories force a full repair review. A cache
+  validated at both rounds can change without forcing one. The council sees
+  the effective exclusions and still gets ignored-file hints. Git-visible files
+  and records stay covered. Changed scope, different exclusions or unverifiable
+  comparisons fall back to full review.
+- V3 task reviews allow 120,000 characters per message, including criteria and
+  history. If the incremental message is too long, both members get full review.
+  Ralph can replace the full diff with a labelled summary and checkout commands.
+  If Git cannot list untracked files or summarize the diff, reviewers get a
+  notice to inspect the checkout directly.
+  If the rest still exceeds the limit, preparation fails. An oversized synthesis
+  message keeps the reports and replaces only the material with checkout
+  instructions. If it still exceeds the limit, Ralph checks the checkout and
+  reports an incomplete review without repeating the members.
 - Optional: `maxCycles` (a fixed limit; default 2 per task plus 3), `maxAttempts`
   (3), `review` (true; false skips the council, not acceptance or compliance),
   `maxRepairs` (5), and `dispatcher` / `worker` / `compliance` as
   `{ "instanceId": "...", "model": "...", "options": [{ "id": "reasoningEffort", "value": "high" }] }`.
   See [Models](#models).
+
+#### Compare exported Ralph journals
+
+Use only authorized local exports. From the repository root, pass one JSON
+file per run, keeping the original entry order. Each file has numeric
+`version` (2 or 3), a unique string `runId` and an `entries` array of
+`{ "kind": "step", "name": "...", "result": ... }` or agent entries in the
+same shape. Keep `options.brief` or the harness's top-level `brief` when
+available. Progress notes are optional. Keep exports outside the repository.
+
+```sh
+node scripts/measure.ts /path/to/v2.json /path/to/v3.json
+node --test workflow/test/measure.test.ts
+```
+
+The JSON report lists runs in argument order and numbers tasks within each
+run. It keeps the first occurrence of each step name and excludes branch
+reviews. Compare the following distributions by version.
+
+- For each reviewed cycle, compare progress attempts and repairs with worker
+  calls, newly recorded `review-revise` history entries and observed repairs.
+  A repair requires a revise verdict and a later worker attempt. The first
+  subsequent prepare counts once even after intervening retries or failed
+  gates. A retry after an incomplete review on the same attempt is technical.
+  Check `withoutReview` for repairs that ended before another review. Only
+  closed cycles with known attempts and verdicts enter the run's mean repairs
+  and fraction of cycles with multiple repairs.
+- Inspect UTF-8 message bytes in member order, missing briefs, absent checks
+  and prepares without successful responses from every member. Compare
+  `v3.share` across exports using all post-repair prepares as the denominator,
+  including full fallbacks and prepares with unproven delivery. Unrecognized
+  fallback reasons are grouped as `other` to avoid printing private paths.
+- For adjacent rounds, divide repeated changed lines by all changed lines
+  in the second prepared patch. Match path, sign and exact text, counting
+  each occurrence at most once in each patch. Keep summaries, non-comparable
+  pairs and empty denominators separate. Compare exact included claim text
+  using reports and synthesis decisions. Text overlap alone says nothing
+  about correctness or time saved.
+
+`null` marks unavailable or inapplicable measurements. Check coverage before
+comparing runs. No new runs or savings threshold are required.
+
+#### Compare synthetic repairs
+
+From the repository root, run the paired v2 and v3 examples alongside the
+incomplete-journal checks. These use temporary repositories and scripted agents.
+
+```sh
+node --test workflow/test/measure.test.ts workflow/test/measure-synthetic.test.ts
+```
+
+Match JSON diagnostics by `control`. The negative balance is a major defect
+outside the repair delta. A wrong total in an ignored report and a changed
+binary attachment each force full review in v3. Each pair repeats one included
+finding and deliberately discards the missing currency. `missed` counts seeded
+defects absent from the included findings of the repair review.
+
+Compare `sentBytes` with `accumulatedBytes` from replaying the same preparation
+without a prior capture. `messageBytes` lists UTF-8 sizes for member 1, member 2
+and synthesis, in order. `prepareMs` times harness resumption through the repair
+prepare step. `bytesWritten` counts new Git object bytes retained during that
+step, excluding temporary writes. `journalBytes` measures the serialized harness
+journal through the repair check. These controls test delivery and counting.
+They cannot estimate real reviewer accuracy or predict time savings.
 
 ### `review`: council review
 

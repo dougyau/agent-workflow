@@ -1,0 +1,1417 @@
+[
+  {
+    "kind": "workflow",
+    "name": "ralph",
+    "version": 2,
+    "payload": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string"
+        },
+        "spec": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        },
+        "maxCycles": {
+          "type": "number"
+        },
+        "maxAttempts": {
+          "type": "number"
+        },
+        "dispatcher": {
+          "type": "object",
+          "properties": {
+            "instanceId": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "instanceId",
+            "model"
+          ],
+          "additionalProperties": false
+        },
+        "worker": {
+          "type": "object",
+          "properties": {
+            "instanceId": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "instanceId",
+            "model"
+          ],
+          "additionalProperties": false
+        },
+        "compliance": {
+          "type": "object",
+          "properties": {
+            "instanceId": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "instanceId",
+            "model"
+          ],
+          "additionalProperties": false
+        },
+        "review": {
+          "type": "boolean"
+        },
+        "maxRepairs": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "thread": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "spec"
+      ],
+      "additionalProperties": false
+    },
+    "asks": {
+      "blocked": "Worker blocked",
+      "dispatcher-failed": "Dispatcher could not run",
+      "needs-decision": "Task keeps stalling",
+      "review-incomplete": "Review could not finish",
+      "final-incomplete": "Final check could not finish"
+    }
+  },
+  {
+    "kind": "step",
+    "name": "setup",
+    "returns": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string"
+        },
+        "specId": {
+          "type": "string"
+        },
+        "specText": {
+          "type": "string"
+        },
+        "specDigest": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "baseSha": {
+          "type": "string"
+        },
+        "backlog": {}
+      },
+      "required": [
+        "repo",
+        "specId",
+        "specText",
+        "specDigest",
+        "worktree",
+        "branch",
+        "baseSha",
+        "backlog"
+      ],
+      "additionalProperties": false
+    },
+    "result": {
+      "repo": "<root>/repo",
+      "specId": "hello",
+      "specText": "# Greeting\nWrite hello to message.\n",
+      "specDigest": "367494a00bf65f2b1f6240c6724bb2331917a542814f7680b2edd596eedebd8c",
+      "worktree": "<root>/worktrees/repo/ralph-hello",
+      "branch": "ralph/hello",
+      "baseSha": "d72dd4dc8429bb2c1a353d0f3251cdebc50502c2",
+      "backlog": {
+        "version": 1,
+        "specId": "hello",
+        "specDigest": "367494a00bf65f2b1f6240c6724bb2331917a542814f7680b2edd596eedebd8c",
+        "tasks": [],
+        "findings": [],
+        "handoffs": {},
+        "human": [],
+        "base": "d72dd4dc8429bb2c1a353d0f3251cdebc50502c2"
+      }
+    }
+  },
+  {
+    "kind": "step",
+    "name": "models",
+    "returns": {
+      "type": "object",
+      "properties": {
+        "dispatcher": {
+          "type": "object",
+          "properties": {
+            "instanceId": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "instanceId",
+            "model"
+          ],
+          "additionalProperties": false
+        },
+        "worker": {
+          "type": "object",
+          "properties": {
+            "instanceId": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "instanceId",
+            "model"
+          ],
+          "additionalProperties": false
+        },
+        "compliance": {
+          "type": "object",
+          "properties": {
+            "instanceId": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "instanceId",
+            "model"
+          ],
+          "additionalProperties": false
+        },
+        "review": {
+          "type": "object",
+          "properties": {
+            "members": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "instanceId": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "boolean"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "instanceId",
+                  "model"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "synthesizer": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "instanceId": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "options": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "boolean"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "value"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "instanceId",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "threshold": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "members",
+            "synthesizer",
+            "threshold"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "dispatcher",
+        "worker",
+        "compliance",
+        "review"
+      ],
+      "additionalProperties": false
+    },
+    "result": {
+      "dispatcher": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "worker": {
+        "instanceId": "codex",
+        "model": "gpt-6.3-astra",
+        "options": [
+          {
+            "id": "reasoningEffort",
+            "value": "medium"
+          }
+        ]
+      },
+      "compliance": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "review": {
+        "members": [
+          {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5",
+            "options": [
+              {
+                "id": "effort",
+                "value": "high"
+              }
+            ]
+          },
+          {
+            "instanceId": "codex",
+            "model": "gpt-6.3-astra",
+            "options": [
+              {
+                "id": "reasoningEffort",
+                "value": "high"
+              }
+            ]
+          }
+        ],
+        "synthesizer": null,
+        "threshold": 10
+      }
+    }
+  },
+  {
+    "kind": "title",
+    "name": "title",
+    "title": "ralph hello",
+    "result": null
+  },
+  {
+    "kind": "tags",
+    "name": "tags",
+    "tags": [
+      "ralph"
+    ],
+    "result": null
+  },
+  {
+    "kind": "step",
+    "name": "codegraph",
+    "returns": {
+      "type": "boolean"
+    },
+    "result": false
+  },
+  {
+    "kind": "step",
+    "name": "head-1",
+    "returns": {
+      "type": "string"
+    },
+    "result": "d72dd4dc8429bb2c1a353d0f3251cdebc50502c2"
+  },
+  {
+    "kind": "step",
+    "name": "dispatch-prepare-1",
+    "returns": {
+      "type": "object",
+      "properties": {
+        "draft": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "draft"
+      ],
+      "additionalProperties": false
+    },
+    "result": {
+      "draft": null
+    }
+  },
+  {
+    "kind": "agent",
+    "name": "dispatcher-1",
+    "project": "<root>/repo",
+    "workspace": {
+      "type": "existing_worktree",
+      "worktreePath": "<root>/worktrees/repo/ralph-hello"
+    },
+    "runtimeMode": "full-access",
+    "model": {
+      "instanceId": "claudeAgent",
+      "model": "claude-opus-5-5",
+      "options": [
+        {
+          "id": "effort",
+          "value": "high"
+        }
+      ]
+    },
+    "title": "ralph hello: dispatcher 1",
+    "brief": "You are the dispatcher of a ralph loop for spec \"hello\". Each cycle you choose ONE task;\na fresh worker implements it, the workflow runs its gates, a review council checks it for\ncompleteness, correctness and scope, and the workflow commits it.\n\nYou do not change the code. Read the spec, the backlog and the code in this checkout (branch\nralph/hello) as much as you need. The only files you write are your answer:\n\n    <root>/worktrees/repo/ralph-hello/.ralph/hello.dispatch.json\n\nand the notes file named below. Do not edit any other file, run commands that write, commit, or delegate: if anything else in the\ncheckout changed, the workflow rejects the answer and reverts the checkout. Do not write a plan\nanywhere else. Write the answer in as many edits as you need. When the file holds the complete\nanswer as valid JSON, return { summary }: one or two sentences on what you chose.\n\nThe answer is one JSON object { select, changes, acceptance, guide, records, reason }, as the JSON Schema\nand the example at the end show:\n\n- changes: edits to the backlog, applied in order before select.\n  - { kind: \"add\", task, reason }: a new task. Ids are never reused.\n  - { kind: \"split\", id, tasks, reason }: replace a pending task with smaller ones.\n  - { kind: \"obsolete\", id, reason }: drop a pending task that is no longer needed.\n  - { kind: \"update\", id, patch, reason }: change a pending task's title, goal, expectedResult,\n    specRefs, dependsOn, gates or metric.\n  Done and obsolete tasks cannot change.\n- select: the id of one pending task whose dependsOn are all done. null only when no task is pending\n  and the spec is fully covered by done tasks. Then the workflow runs the final phase on the whole\n  branch: the acceptance commands, a council review against the spec, and a compliance check of\n  every obligation of the spec. What they find missing comes back to you as final-phase gaps.\n- acceptance: the project's complete verification, as gates: the whole test suite, type check,\n  lint, build; whatever the project and the spec require before the work counts as finished. Set it\n  when the backlog has none or it needs to change; otherwise null keeps it. It is required before\n  select can be null.\n- guide: instructions that hold for every task: rules of the spec a worker must follow everywhere,\n  where records go, a shared procedure, host facts. Every worker and every review gets the guide\n  with its task, so do not repeat it in the tasks: a task's goal says only what is particular to\n  it. Set it when the backlog has none or it needs to change; otherwise null keeps it. At most\n  16,000 characters.\n- records: when the spec has tasks keep output out of git (records, drafts, measurements), patterns\n  for those files, relative to the checkout root: `*` and `?` within a name, `**` for any folders.\n  Git puts the code back when a cycle's work is discarded; the workflow saves these files before each\n  task and puts them back the same way, so a discarded task leaves no record behind. Name the records\n  themselves, not logs, captures or build output: files over 10 MB are not saved. Set it when the backlog\n  has none and the spec needs it, or when it needs to change; otherwise null keeps it.\n- reason: why this task now.\n\nRules for tasks:\n- Plan one verifiable outcome per task that a worker can finish in one sitting. Keep the implementation,\n  its callers and tests together when they deliver that outcome, even across modules. Shared gates\n  favor grouping related steps. Shared gates alone do not justify combining unrelated work.\n- Split when parts have independent risks or responsibilities, or the whole is too large to implement\n  and verify in one sitting. Being able to test parts separately is not enough reason to split.\n- When combining pending tasks, update one to cover all goals, specRefs, checks and external\n  dependencies. Redirect pending dependents to it and mark the redundant tasks obsolete. Keep\n  dependsOn acyclic. Leave tasks separate if combining would lose a requirement or metric.\n- For a rejected or stalled task, diagnose the cause from its history before retrying. Fix the\n  specific blocker or clarify the goal and checks. Split only if the scope caused the failure.\n- id: letters, digits, \".\", \"_\" or \"-\". title: at most 80 characters.\n- gates: at least one focused shell command, run with bash from the checkout root (or a relative\n  cwd inside it); exit 0 is a pass. Gates must not write files git tracks or sees (ignored files\n  are fine). Not the whole suite unless the task needs it. A gate times out after 30 minutes unless\n  it sets timeoutMs; set it for anything slower, with margin.\n- metric (optional, else null): a command whose last stdout line is a number, and the target number.\n  Use it when progress is gradual (failing tests left, type errors left).\n- If the backlog is empty, build it from the spec with \"add\" changes.\n- A task with a \"stall\" in its history can only be selected again if this same output updates its\n  goal, expectedResult, gates, metric or dependsOn.\n- Human notes outrank findings and the notes file; those outrank handoffs. The code outranks all of them.\n- The guide and the tasks name the spec by the path given with it below, never another copy.\n- Final-phase gaps: add tasks that close them before anything else; every gap must end up covered by\n  a task, or explain in reason why it is not a real gap.\n- Follow-ups are real defects a review found outside the change it reviewed. When the spec covers one,\n  add a task for it or put it in a pending task's goal, unless a task already covers it. One the spec\n  does not cover is not a task: the run reports it to a person at the end.\n\n## Guide\n\nNone yet.\n\n## Notes\n\n<root>/worktrees/repo/ralph-hello/.ralph/notes.md (out of git; it may not exist yet) holds what earlier tasks and runs learned about this repository: its rules, procedures that work, host facts, and what reviews keep asking for. Read it before you start. You may also edit it: merge duplicates, drop what no longer holds, and move rules every task needs into the guide. Keep it under 12,000 characters.\n\n## Acceptance\n\nNone yet.\n\n## Records\n\nNone yet.\n\n## Backlog\n\nEvery task in full (goal, expectedResult, gates, history) is in <root>/worktrees/repo/ralph-hello/.ralph/hello.backlog.json; read it for the tasks you consider. Do not edit it. Index:\n\nEmpty.\n\n## Skills\n\nLoad these skills if you have them, and apply them within this brief. They never widen the task,\ndrop a gate, or change what you return:\n- ponytail at level full (`ponytail:ponytail` in Claude, `$ponytail:ponytail` in Codex), unless your context already says PONYTAIL MODE ACTIVE: tasks that ask for the smallest change that does the whole job\n- scope-discipline: every task and change traces to the spec, a human note or a finding\n\n## Spec hello\n\nFrom <root>/repo/hello.md. This text is the spec; another copy of it elsewhere does not count. Other specs it names by id are looked for in the same folder first.\n\n# Greeting\nWrite hello to message.\n\n## Answer schema\n\n```json\n{\n \"schema\": {\n  \"type\": \"object\",\n  \"properties\": {\n   \"select\": {\n    \"anyOf\": [\n     {\n      \"type\": \"string\"\n     },\n     {\n      \"type\": \"null\"\n     }\n    ]\n   },\n   \"changes\": {\n    \"type\": \"array\",\n    \"items\": {\n     \"anyOf\": [\n      {\n       \"type\": \"object\",\n       \"properties\": {\n        \"kind\": {\n         \"const\": \"add\"\n        },\n        \"task\": {\n         \"type\": \"object\",\n         \"properties\": {\n          \"id\": {\n           \"type\": \"string\"\n          },\n          \"title\": {\n           \"type\": \"string\"\n          },\n          \"goal\": {\n           \"type\": \"string\"\n          },\n          \"expectedResult\": {\n           \"type\": \"string\"\n          },\n          \"specRefs\": {\n           \"type\": \"array\",\n           \"items\": {\n            \"type\": \"string\"\n           }\n          },\n          \"dependsOn\": {\n           \"type\": \"array\",\n           \"items\": {\n            \"type\": \"string\"\n           }\n          },\n          \"gates\": {\n           \"type\": \"array\",\n           \"items\": {\n            \"type\": \"object\",\n            \"properties\": {\n             \"id\": {\n              \"type\": \"string\"\n             },\n             \"command\": {\n              \"type\": \"string\"\n             },\n             \"cwd\": {\n              \"type\": \"string\"\n             },\n             \"timeoutMs\": {\n              \"type\": \"number\"\n             }\n            },\n            \"required\": [\n             \"id\",\n             \"command\"\n            ],\n            \"additionalProperties\": false\n           }\n          },\n          \"metric\": {\n           \"anyOf\": [\n            {\n             \"type\": \"object\",\n             \"properties\": {\n              \"command\": {\n               \"type\": \"string\"\n              },\n              \"unit\": {\n               \"type\": \"string\"\n              },\n              \"target\": {\n               \"type\": \"number\"\n              }\n             },\n             \"required\": [\n              \"command\",\n              \"unit\",\n              \"target\"\n             ],\n             \"additionalProperties\": false\n            },\n            {\n             \"type\": \"null\"\n            }\n           ]\n          }\n         },\n         \"required\": [\n          \"id\",\n          \"title\",\n          \"goal\",\n          \"expectedResult\",\n          \"specRefs\",\n          \"dependsOn\",\n          \"gates\",\n          \"metric\"\n         ],\n         \"additionalProperties\": false\n        },\n        \"reason\": {\n         \"type\": \"string\"\n        }\n       },\n       \"required\": [\n        \"kind\",\n        \"task\",\n        \"reason\"\n       ],\n       \"additionalProperties\": false\n      },\n      {\n       \"type\": \"object\",\n       \"properties\": {\n        \"kind\": {\n         \"const\": \"split\"\n        },\n        \"id\": {\n         \"type\": \"string\"\n        },\n        \"tasks\": {\n         \"type\": \"array\",\n         \"items\": {\n          \"type\": \"object\",\n          \"properties\": {\n           \"id\": {\n            \"type\": \"string\"\n           },\n           \"title\": {\n            \"type\": \"string\"\n           },\n           \"goal\": {\n            \"type\": \"string\"\n           },\n           \"expectedResult\": {\n            \"type\": \"string\"\n           },\n           \"specRefs\": {\n            \"type\": \"array\",\n            \"items\": {\n             \"type\": \"string\"\n            }\n           },\n           \"dependsOn\": {\n            \"type\": \"array\",\n            \"items\": {\n             \"type\": \"string\"\n            }\n           },\n           \"gates\": {\n            \"type\": \"array\",\n            \"items\": {\n             \"type\": \"object\",\n             \"properties\": {\n              \"id\": {\n               \"type\": \"string\"\n              },\n              \"command\": {\n               \"type\": \"string\"\n              },\n              \"cwd\": {\n               \"type\": \"string\"\n              },\n              \"timeoutMs\": {\n               \"type\": \"number\"\n              }\n             },\n             \"required\": [\n              \"id\",\n              \"command\"\n             ],\n             \"additionalProperties\": false\n            }\n           },\n           \"metric\": {\n            \"anyOf\": [\n             {\n              \"type\": \"object\",\n              \"properties\": {\n               \"command\": {\n                \"type\": \"string\"\n               },\n               \"unit\": {\n                \"type\": \"string\"\n               },\n               \"target\": {\n                \"type\": \"number\"\n               }\n              },\n              \"required\": [\n               \"command\",\n               \"unit\",\n               \"target\"\n              ],\n              \"additionalProperties\": false\n             },\n             {\n              \"type\": \"null\"\n             }\n            ]\n           }\n          },\n          \"required\": [\n           \"id\",\n           \"title\",\n           \"goal\",\n           \"expectedResult\",\n           \"specRefs\",\n           \"dependsOn\",\n           \"gates\",\n           \"metric\"\n          ],\n          \"additionalProperties\": false\n         }\n        },\n        \"reason\": {\n         \"type\": \"string\"\n        }\n       },\n       \"required\": [\n        \"kind\",\n        \"id\",\n        \"tasks\",\n        \"reason\"\n       ],\n       \"additionalProperties\": false\n      },\n      {\n       \"type\": \"object\",\n       \"properties\": {\n        \"kind\": {\n         \"const\": \"obsolete\"\n        },\n        \"id\": {\n         \"type\": \"string\"\n        },\n        \"reason\": {\n         \"type\": \"string\"\n        }\n       },\n       \"required\": [\n        \"kind\",\n        \"id\",\n        \"reason\"\n       ],\n       \"additionalProperties\": false\n      },\n      {\n       \"type\": \"object\",\n       \"properties\": {\n        \"kind\": {\n         \"const\": \"update\"\n        },\n        \"id\": {\n         \"type\": \"string\"\n        },\n        \"patch\": {\n         \"type\": \"object\",\n         \"properties\": {\n          \"title\": {\n           \"type\": \"string\"\n          },\n          \"goal\": {\n           \"type\": \"string\"\n          },\n          \"expectedResult\": {\n           \"type\": \"string\"\n          },\n          \"specRefs\": {\n           \"type\": \"array\",\n           \"items\": {\n            \"type\": \"string\"\n           }\n          },\n          \"dependsOn\": {\n           \"type\": \"array\",\n           \"items\": {\n            \"type\": \"string\"\n           }\n          },\n          \"gates\": {\n           \"type\": \"array\",\n           \"items\": {\n            \"type\": \"object\",\n            \"properties\": {\n             \"id\": {\n              \"type\": \"string\"\n             },\n             \"command\": {\n              \"type\": \"string\"\n             },\n             \"cwd\": {\n              \"type\": \"string\"\n             },\n             \"timeoutMs\": {\n              \"type\": \"number\"\n             }\n            },\n            \"required\": [\n             \"id\",\n             \"command\"\n            ],\n            \"additionalProperties\": false\n           }\n          },\n          \"metric\": {\n           \"anyOf\": [\n            {\n             \"type\": \"object\",\n             \"properties\": {\n              \"command\": {\n               \"type\": \"string\"\n              },\n              \"unit\": {\n               \"type\": \"string\"\n              },\n              \"target\": {\n               \"type\": \"number\"\n              }\n             },\n             \"required\": [\n              \"command\",\n              \"unit\",\n              \"target\"\n             ],\n             \"additionalProperties\": false\n            },\n            {\n             \"type\": \"null\"\n            }\n           ]\n          }\n         },\n         \"required\": [],\n         \"additionalProperties\": false\n        },\n        \"reason\": {\n         \"type\": \"string\"\n        }\n       },\n       \"required\": [\n        \"kind\",\n        \"id\",\n        \"patch\",\n        \"reason\"\n       ],\n       \"additionalProperties\": false\n      }\n     ]\n    }\n   },\n   \"acceptance\": {\n    \"anyOf\": [\n     {\n      \"type\": \"array\",\n      \"items\": {\n       \"type\": \"object\",\n       \"properties\": {\n        \"id\": {\n         \"type\": \"string\"\n        },\n        \"command\": {\n         \"type\": \"string\"\n        },\n        \"cwd\": {\n         \"type\": \"string\"\n        },\n        \"timeoutMs\": {\n         \"type\": \"number\"\n        }\n       },\n       \"required\": [\n        \"id\",\n        \"command\"\n       ],\n       \"additionalProperties\": false\n      }\n     },\n     {\n      \"type\": \"null\"\n     }\n    ]\n   },\n   \"guide\": {\n    \"anyOf\": [\n     {\n      \"type\": \"string\"\n     },\n     {\n      \"type\": \"null\"\n     }\n    ]\n   },\n   \"records\": {\n    \"anyOf\": [\n     {\n      \"type\": \"array\",\n      \"items\": {\n       \"type\": \"string\"\n      }\n     },\n     {\n      \"type\": \"null\"\n     }\n    ]\n   },\n   \"reason\": {\n    \"type\": \"string\"\n   }\n  },\n  \"required\": [\n   \"select\",\n   \"changes\",\n   \"acceptance\",\n   \"guide\",\n   \"reason\"\n  ],\n  \"additionalProperties\": false\n },\n \"definitions\": {}\n}\n```\n\n## Example answer\n\n```json\n{\n  \"select\": \"parse-dates\",\n  \"changes\": [\n    {\n      \"kind\": \"add\",\n      \"task\": {\n        \"id\": \"parse-dates\",\n        \"title\": \"Parse ISO dates in the importer\",\n        \"goal\": \"importer/parse.ts accepts ISO 8601 dates (spec R2).\",\n        \"expectedResult\": \"Rows with ISO dates import; invalid dates are reported with the row number.\",\n        \"specRefs\": [\n          \"R2\"\n        ],\n        \"dependsOn\": [],\n        \"gates\": [\n          {\n            \"id\": \"tests\",\n            \"command\": \"npm test -- importer/parse\",\n            \"timeoutMs\": 600000\n          }\n        ],\n        \"metric\": null\n      },\n      \"reason\": \"Spec R2; everything else reads dates.\"\n    }\n  ],\n  \"acceptance\": [\n    {\n      \"id\": \"all\",\n      \"command\": \"npm test && npm run lint\",\n      \"timeoutMs\": 3600000\n    }\n  ],\n  \"guide\": \"Tests live next to the code they cover. Never change the public CLI flags (spec Exclusions).\",\n  \"records\": null,\n  \"reason\": \"Empty backlog: built from the spec; dates first because the other tasks depend on them.\"\n}\n```\n\n",
+    "returns": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    "timeout": "2 hours",
+    "result": {
+      "outcome": "done",
+      "value": {
+        "summary": "Selected greeting"
+      },
+      "thread": {
+        "threadId": "dispatcher-1"
+      }
+    }
+  },
+  {
+    "kind": "step",
+    "name": "apply-1",
+    "returns": {},
+    "result": {
+      "ok": true,
+      "backlog": {
+        "version": 1,
+        "specId": "hello",
+        "specDigest": "367494a00bf65f2b1f6240c6724bb2331917a542814f7680b2edd596eedebd8c",
+        "tasks": [
+          {
+            "id": "hello",
+            "title": "Greeting",
+            "goal": "Update message",
+            "expectedResult": "message contains hello",
+            "specRefs": [
+              "Greeting"
+            ],
+            "dependsOn": [],
+            "gates": [
+              {
+                "id": "text",
+                "command": "grep -x hello message"
+              }
+            ],
+            "metric": null,
+            "status": "pending",
+            "origin": "dispatcher",
+            "parent": null,
+            "remaining": "",
+            "progress": {
+              "nonImproving": 0,
+              "best": null,
+              "last5": [],
+              "stalls": 0
+            },
+            "history": []
+          }
+        ],
+        "findings": [],
+        "handoffs": {},
+        "human": [],
+        "base": "d72dd4dc8429bb2c1a353d0f3251cdebc50502c2"
+      },
+      "select": "hello"
+    }
+  },
+  {
+    "kind": "step",
+    "name": "records-1",
+    "returns": {},
+    "result": {
+      "saved": 0,
+      "large": []
+    }
+  },
+  {
+    "kind": "agent",
+    "name": "worker-1-1",
+    "project": "<root>/repo",
+    "workspace": {
+      "type": "existing_worktree",
+      "worktreePath": "<root>/worktrees/repo/ralph-hello"
+    },
+    "runtimeMode": "full-access",
+    "model": {
+      "instanceId": "codex",
+      "model": "gpt-6.3-astra",
+      "options": [
+        {
+          "id": "reasoningEffort",
+          "value": "medium"
+        }
+      ]
+    },
+    "title": "ralph hello: hello",
+    "brief": "Implement ONE task of spec \"hello\" in this checkout (branch ralph/hello).\n\n- Do only this task. Do not pick another one, and do not edit the backlog under .ralph/ (the notes\n  file below is yours to add to).\n- Stay inside its goal. A review council rejects work the task did not ask for: other tasks' work,\n  unrequested features, refactors, renames, dependencies or cleanups, and anything the spec\n  excludes. If the task cannot be done without such work, report it in findings instead.\n- Do not commit, switch branches or rewrite history. The workflow commits when the gates pass.\n- When you think it is done, run what you need to be confident, but not the whole suite. The\n  workflow then runs the task's gates itself.\n\nReturn { work, status, remaining, findings?, handoff?, commitMessage? }:\n- work: what you changed.\n- status: \"complete\" (ready for the gates), \"continue\" (progress made, more to do),\n  \"gaps\" (you cannot make further progress), or \"blocked\" (needs a human decision; say which in remaining).\n- remaining: what is still left, one item per entry. Empty when complete.\n- findings: only facts that change how this or another task should be done.\n- handoff: the current state of the code for this task (files, seams, metric value), not a narrative.\n- commitMessage: when status is \"complete\", the message for this task's commit, in the style of\n  this repository's recent commits (git log). A subject that says what the change does for its users,\n  then a body on why, when the subject is not enough. Do not name the spec, the task id or the loop\n  (attempts, gates, reviews), and add no trailers.\n\n## Notes\n\n<root>/worktrees/repo/ralph-hello/.ralph/notes.md (out of git; it may not exist yet) holds what earlier tasks and runs learned about this repository: its rules, procedures that work, host facts, and what reviews keep asking for. Read it before you start. Add to it a durable fact a later task would otherwise rediscover, as a short bullet under a fitting heading: a rule the repository or the reviews enforce, a procedure, a host fact. Not this task's status or what you changed. Keep the other entries.\n\n## Task\n\n```json\n{\n  \"id\": \"hello\",\n  \"title\": \"Greeting\",\n  \"goal\": \"Update message\",\n  \"expectedResult\": \"message contains hello\",\n  \"specRefs\": [\n    \"Greeting\"\n  ],\n  \"dependsOn\": [],\n  \"gates\": [\n    {\n      \"id\": \"text\",\n      \"command\": \"grep -x hello message\"\n    }\n  ],\n  \"metric\": null,\n  \"status\": \"pending\",\n  \"origin\": \"dispatcher\",\n  \"parent\": null,\n  \"remaining\": \"\",\n  \"progress\": {\n    \"nonImproving\": 0,\n    \"best\": null,\n    \"last5\": [],\n    \"stalls\": 0\n  },\n  \"history\": []\n}\n```\n\n## Skills\n\nLoad these skills if you have them, and apply them within this brief. They never widen the task,\ndrop a gate, or change what you return:\n- ponytail at level full (`ponytail:ponytail` in Claude, `$ponytail:ponytail` in Codex), unless your context already says PONYTAIL MODE ACTIVE: the smallest change that does the whole task\n- scope-discipline: before you widen the work or its verification\n- verify-behavior: mode verify, before you report the task complete\n\n## Spec hello\n\nFrom <root>/repo/hello.md. This text is the spec; another copy of it elsewhere does not count. Other specs it names by id are looked for in the same folder first.\n\n# Greeting\nWrite hello to message.\n\n",
+    "returns": {
+      "type": "object",
+      "properties": {
+        "work": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "complete",
+            "continue",
+            "gaps",
+            "blocked"
+          ]
+        },
+        "remaining": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "handoff": {
+          "type": "string"
+        },
+        "commitMessage": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "work",
+        "status",
+        "remaining"
+      ],
+      "additionalProperties": false
+    },
+    "timeout": "4 hours",
+    "result": {
+      "outcome": "done",
+      "value": {
+        "status": "complete",
+        "work": "Updated message",
+        "remaining": [],
+        "commitMessage": "Greet readers"
+      },
+      "thread": {
+        "threadId": "worker-1-1"
+      }
+    }
+  },
+  {
+    "kind": "step",
+    "name": "gates-1-1",
+    "returns": {},
+    "result": {
+      "ran": true,
+      "metric": null,
+      "gates": [
+        {
+          "id": "text",
+          "status": "pass",
+          "exit": 0,
+          "ms": 0,
+          "tail": "hello"
+        }
+      ],
+      "mutated": false
+    }
+  },
+  {
+    "kind": "step",
+    "name": "settle-1-1",
+    "returns": {},
+    "result": {
+      "version": 1,
+      "specId": "hello",
+      "specDigest": "367494a00bf65f2b1f6240c6724bb2331917a542814f7680b2edd596eedebd8c",
+      "tasks": [
+        {
+          "id": "hello",
+          "title": "Greeting",
+          "goal": "Update message",
+          "expectedResult": "message contains hello",
+          "specRefs": [
+            "Greeting"
+          ],
+          "dependsOn": [],
+          "gates": [
+            {
+              "id": "text",
+              "command": "grep -x hello message"
+            }
+          ],
+          "metric": null,
+          "status": "pending",
+          "origin": "dispatcher",
+          "parent": null,
+          "remaining": "",
+          "progress": {
+            "nonImproving": 0,
+            "best": 1,
+            "last5": [
+              {
+                "value": 1,
+                "gatesPassed": 1,
+                "gatesTotal": 1,
+                "mutated": false
+              }
+            ],
+            "stalls": 0
+          },
+          "history": []
+        }
+      ],
+      "findings": [],
+      "handoffs": {},
+      "human": [],
+      "base": "d72dd4dc8429bb2c1a353d0f3251cdebc50502c2"
+    }
+  },
+  {
+    "kind": "step",
+    "name": "review-since-1",
+    "returns": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "result": 1577836800000
+  },
+  {
+    "kind": "step",
+    "name": "review-1-1-prepare",
+    "returns": {
+      "type": "object",
+      "properties": {
+        "material": {
+          "type": "string"
+        },
+        "before": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "material",
+        "before"
+      ],
+      "additionalProperties": false
+    },
+    "result": {
+      "material": "```diff\ndiff --git a/message b/message\nindex 3367afd..ce01362 100644\n--- a/message\n+++ b/message\n@@ -1 +1 @@\n-old\n+hello\n\n```",
+      "before": "7b12791d48e70bf51387f3b29b486d87ca111918462c32d9a281571f29f3acb2"
+    }
+  },
+  {
+    "kind": "agent",
+    "name": "review-1-1-member-1",
+    "project": "<root>/repo",
+    "workspace": {
+      "type": "existing_worktree",
+      "worktreePath": "<root>/worktrees/repo/ralph-hello"
+    },
+    "model": {
+      "instanceId": "claudeAgent",
+      "model": "claude-opus-5-5",
+      "options": [
+        {
+          "id": "effort",
+          "value": "high"
+        }
+      ]
+    },
+    "interactionMode": "plan",
+    "title": "council review-1-1: claude-opus-5-5",
+    "brief": "You are one of 2 members of a review council. Each member uses a model from a\ndifferent provider and reviews the same target independently; you will not see the others' reports.\n\nYou are read-only: do not edit files, commit, or delegate. Read anything in this checkout and run\ncommands that write nothing (tests are fine if they only write ignored build output).\n\nAnswer three questions about the target, against the brief. The brief's requirements define the scope.\n- completeness: does the target do everything the brief requires? A requirement it misses or only\n  half meets is a finding.\n- correctness: does what it does work, without breaking an existing guarantee or introducing a\n  failure? A concrete wrong behavior is a finding.\n- scope: does it stay inside the brief? Work the brief did not ask for (an unrequested feature,\n  refactor, rename, dependency or cleanup), work that belongs to another part of a larger plan, or\n  anything the brief excludes is a finding; its fix is to remove it.\n\nHow to review:\n- Report only problems you can reach: a concrete input or path, a file and line, a failing command.\n  No speculative guards.\n- Report problems that matter, not every imperfection you can find. Each finding names its\n  consequence: what goes wrong if the target ships as it is, and for whom (a user, a caller, the\n  next piece of work, a reader who acts on a document). When you cannot name one, the finding is at\n  most a \"nit\". A sentence that could be more precise, but that no one would act on wrongly, is a nit.\n- The trigger must happen in normal use: something a person does following the documentation, or\n  something agents commonly do (commit, create or switch branches, leave processes running, time\n  out). Say in evidence how likely it is: common, plausible or rare. A trigger that needs the\n  repository or environment set up on purpose (crafted ref or file names, unusual git or system\n  settings, an agent sabotaging the work) is at most a \"nit\", unless the damage would be grave and\n  unrecoverable, such as lost data.\n- Do not deduct points for missing permanent tests on narrow fixes, UI polish, or exotic edges when\n  the brief gives verification proof. Flag low-value or redundant new tests in the target.\n- Do not ask for more than the brief requires. A problem in code the target did not touch, or an\n  improvement the brief did not ask for, is at most a \"nit\" whose claim starts with \"Out of scope:\",\n  and it does not lower a score.\n\n## Skills\n\nLoad these skills if you have them, and apply them within this brief. They never widen the task,\ndrop a gate, or change what you return:\n- ponytail-review (`ponytail:ponytail-review` in Claude, `$ponytail:ponytail-review` in Codex): the quality of the change: logic, safety, risky code without tests, lines not needed\n- verify-behavior: mode review-diff: whether the evidence shows the behavior the brief requires\n- scope-discipline: whether a demand traces to the brief before you raise it\n\nReturn { scores, summary, findings }:\n- scores: { completeness, correctness, scope }, each out of 10. 10 = nothing to fix on that\n  question. Any score below 10 needs at least one finding of that dimension that explains it.\n  null only if you could not review.\n- findings: { dimension, severity, file?, line?, claim, evidence, fix? }. dimension is the question\n  it answers. severity is the consequence, not how sure you are:\n  - \"blocker\": wrong behavior, data loss or a security hole.\n  - \"major\": a missed requirement, work outside the scope, or a defect that a user, a caller or the\n    next piece of work will hit.\n  - \"minor\": a real defect with a small consequence: a rare path, or a detail a reader could act on\n    wrongly.\n  - \"nit\": wording, style, or precision that changes no one's decision.\n  The evidence says why the severity fits. An empty list is a valid answer.\n\n## Brief\n\nThis change implements ONE task of spec \"hello\", in a loop that commits one task at a time.\n- completeness: the task's goal and expected result, read with the spec below, are the requirements.\n  Work that belongs to another task of the backlog is not missing here.\n- scope: the task's goal and specRefs, and the spec's scope and exclusions, are the limits. Work\n  that belongs to another task, or that no task asks for, is outside the scope of this change.\n- The change includes the files git ignores listed after the diff, when the task or the spec keeps\n  its output out of git (records, measurements). Review them as part of the work; a task whose\n  whole output is ignored has an empty diff.\n\nThe workflow already ran the task's gates on this change and all of them passed:\n- text: grep -x hello message\n\n## Task\n\n```json\n{\n  \"id\": \"hello\",\n  \"title\": \"Greeting\",\n  \"goal\": \"Update message\",\n  \"expectedResult\": \"message contains hello\",\n  \"specRefs\": [\n    \"Greeting\"\n  ]\n}\n```\n\n## Spec hello\n\nFrom <root>/repo/hello.md. This text is the spec; another copy of it elsewhere does not count. Other specs it names by id are looked for in the same folder first.\n\n# Greeting\nWrite hello to message.\n\n## Target: diff\n\ntask hello (Greeting) on ralph/hello (against HEAD)\n\n## Material\n\n```diff\ndiff --git a/message b/message\nindex 3367afd..ce01362 100644\n--- a/message\n+++ b/message\n@@ -1 +1 @@\n-old\n+hello\n\n```\n\n",
+    "returns": {
+      "type": "object",
+      "properties": {
+        "scores": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "completeness": {
+                  "type": "number"
+                },
+                "correctness": {
+                  "type": "number"
+                },
+                "scope": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "completeness",
+                "correctness",
+                "scope"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "type": "string"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "dimension": {
+                "enum": [
+                  "completeness",
+                  "correctness",
+                  "scope"
+                ]
+              },
+              "severity": {
+                "enum": [
+                  "blocker",
+                  "major",
+                  "minor",
+                  "nit"
+                ]
+              },
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "type": "number"
+              },
+              "claim": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "string"
+              },
+              "fix": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "dimension",
+              "severity",
+              "claim",
+              "evidence"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "scores",
+        "summary",
+        "findings"
+      ],
+      "additionalProperties": false
+    },
+    "timeout": "1 hour",
+    "result": {
+      "outcome": "done",
+      "value": {
+        "scores": {
+          "completeness": 10,
+          "correctness": 10,
+          "scope": 10
+        },
+        "summary": "One suggestion",
+        "findings": [
+          {
+            "dimension": "scope",
+            "severity": "nit",
+            "claim": "Use uppercase",
+            "evidence": "Lowercase greeting"
+          }
+        ]
+      },
+      "thread": {
+        "threadId": "review-1-1-member-1"
+      }
+    }
+  },
+  {
+    "kind": "agent",
+    "name": "review-1-1-member-2",
+    "project": "<root>/repo",
+    "workspace": {
+      "type": "existing_worktree",
+      "worktreePath": "<root>/worktrees/repo/ralph-hello"
+    },
+    "model": {
+      "instanceId": "codex",
+      "model": "gpt-6.3-astra",
+      "options": [
+        {
+          "id": "reasoningEffort",
+          "value": "high"
+        }
+      ]
+    },
+    "interactionMode": "plan",
+    "title": "council review-1-1: gpt-6.3-astra",
+    "brief": "You are one of 2 members of a review council. Each member uses a model from a\ndifferent provider and reviews the same target independently; you will not see the others' reports.\n\nYou are read-only: do not edit files, commit, or delegate. Read anything in this checkout and run\ncommands that write nothing (tests are fine if they only write ignored build output).\n\nAnswer three questions about the target, against the brief. The brief's requirements define the scope.\n- completeness: does the target do everything the brief requires? A requirement it misses or only\n  half meets is a finding.\n- correctness: does what it does work, without breaking an existing guarantee or introducing a\n  failure? A concrete wrong behavior is a finding.\n- scope: does it stay inside the brief? Work the brief did not ask for (an unrequested feature,\n  refactor, rename, dependency or cleanup), work that belongs to another part of a larger plan, or\n  anything the brief excludes is a finding; its fix is to remove it.\n\nHow to review:\n- Report only problems you can reach: a concrete input or path, a file and line, a failing command.\n  No speculative guards.\n- Report problems that matter, not every imperfection you can find. Each finding names its\n  consequence: what goes wrong if the target ships as it is, and for whom (a user, a caller, the\n  next piece of work, a reader who acts on a document). When you cannot name one, the finding is at\n  most a \"nit\". A sentence that could be more precise, but that no one would act on wrongly, is a nit.\n- The trigger must happen in normal use: something a person does following the documentation, or\n  something agents commonly do (commit, create or switch branches, leave processes running, time\n  out). Say in evidence how likely it is: common, plausible or rare. A trigger that needs the\n  repository or environment set up on purpose (crafted ref or file names, unusual git or system\n  settings, an agent sabotaging the work) is at most a \"nit\", unless the damage would be grave and\n  unrecoverable, such as lost data.\n- Do not deduct points for missing permanent tests on narrow fixes, UI polish, or exotic edges when\n  the brief gives verification proof. Flag low-value or redundant new tests in the target.\n- Do not ask for more than the brief requires. A problem in code the target did not touch, or an\n  improvement the brief did not ask for, is at most a \"nit\" whose claim starts with \"Out of scope:\",\n  and it does not lower a score.\n\n## Skills\n\nLoad these skills if you have them, and apply them within this brief. They never widen the task,\ndrop a gate, or change what you return:\n- ponytail-review (`ponytail:ponytail-review` in Claude, `$ponytail:ponytail-review` in Codex): the quality of the change: logic, safety, risky code without tests, lines not needed\n- verify-behavior: mode review-diff: whether the evidence shows the behavior the brief requires\n- scope-discipline: whether a demand traces to the brief before you raise it\n\nReturn { scores, summary, findings }:\n- scores: { completeness, correctness, scope }, each out of 10. 10 = nothing to fix on that\n  question. Any score below 10 needs at least one finding of that dimension that explains it.\n  null only if you could not review.\n- findings: { dimension, severity, file?, line?, claim, evidence, fix? }. dimension is the question\n  it answers. severity is the consequence, not how sure you are:\n  - \"blocker\": wrong behavior, data loss or a security hole.\n  - \"major\": a missed requirement, work outside the scope, or a defect that a user, a caller or the\n    next piece of work will hit.\n  - \"minor\": a real defect with a small consequence: a rare path, or a detail a reader could act on\n    wrongly.\n  - \"nit\": wording, style, or precision that changes no one's decision.\n  The evidence says why the severity fits. An empty list is a valid answer.\n\n## Brief\n\nThis change implements ONE task of spec \"hello\", in a loop that commits one task at a time.\n- completeness: the task's goal and expected result, read with the spec below, are the requirements.\n  Work that belongs to another task of the backlog is not missing here.\n- scope: the task's goal and specRefs, and the spec's scope and exclusions, are the limits. Work\n  that belongs to another task, or that no task asks for, is outside the scope of this change.\n- The change includes the files git ignores listed after the diff, when the task or the spec keeps\n  its output out of git (records, measurements). Review them as part of the work; a task whose\n  whole output is ignored has an empty diff.\n\nThe workflow already ran the task's gates on this change and all of them passed:\n- text: grep -x hello message\n\n## Task\n\n```json\n{\n  \"id\": \"hello\",\n  \"title\": \"Greeting\",\n  \"goal\": \"Update message\",\n  \"expectedResult\": \"message contains hello\",\n  \"specRefs\": [\n    \"Greeting\"\n  ]\n}\n```\n\n## Spec hello\n\nFrom <root>/repo/hello.md. This text is the spec; another copy of it elsewhere does not count. Other specs it names by id are looked for in the same folder first.\n\n# Greeting\nWrite hello to message.\n\n## Target: diff\n\ntask hello (Greeting) on ralph/hello (against HEAD)\n\n## Material\n\n```diff\ndiff --git a/message b/message\nindex 3367afd..ce01362 100644\n--- a/message\n+++ b/message\n@@ -1 +1 @@\n-old\n+hello\n\n```\n\n",
+    "returns": {
+      "type": "object",
+      "properties": {
+        "scores": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "completeness": {
+                  "type": "number"
+                },
+                "correctness": {
+                  "type": "number"
+                },
+                "scope": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "completeness",
+                "correctness",
+                "scope"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "type": "string"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "dimension": {
+                "enum": [
+                  "completeness",
+                  "correctness",
+                  "scope"
+                ]
+              },
+              "severity": {
+                "enum": [
+                  "blocker",
+                  "major",
+                  "minor",
+                  "nit"
+                ]
+              },
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "type": "number"
+              },
+              "claim": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "string"
+              },
+              "fix": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "dimension",
+              "severity",
+              "claim",
+              "evidence"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "scores",
+        "summary",
+        "findings"
+      ],
+      "additionalProperties": false
+    },
+    "timeout": "1 hour",
+    "result": {
+      "outcome": "done",
+      "value": {
+        "scores": {
+          "completeness": 10,
+          "correctness": 10,
+          "scope": 10
+        },
+        "summary": "Greeting verified",
+        "findings": []
+      },
+      "thread": {
+        "threadId": "review-1-1-member-2"
+      }
+    }
+  },
+  {
+    "kind": "agent",
+    "name": "review-1-1-synthesis",
+    "project": "<root>/repo",
+    "workspace": {
+      "type": "existing_worktree",
+      "worktreePath": "<root>/worktrees/repo/ralph-hello"
+    },
+    "model": {
+      "instanceId": "claudeAgent",
+      "model": "claude-opus-5-5",
+      "options": [
+        {
+          "id": "effort",
+          "value": "high"
+        }
+      ]
+    },
+    "interactionMode": "plan",
+    "title": "council review-1-1: synthesis",
+    "brief": "You are the synthesizer of a review council. 2 members from different providers\nreviewed the same target independently. You are read-only: do not edit files, commit, or delegate.\n\nCheck every finding against the code in this checkout yourself. Evidence decides, not how many\nmembers raised it: two members agreeing is not proof, and a split is not a tie to break by preference.\n\nReturn { dispositions, conflict, summary }:\n- dispositions: exactly one per finding id below:\n  { id, decision: \"include\" | \"discard\" | \"uncertain\",\n    classification: \"scoped-defect\" | \"related-improvement\" | \"out-of-scope\" | \"uncertain\",\n    requirement, reason, followUp }\n  - scoped-defect: the target misses a requirement of the brief, breaks a requirement or an existing\n    guarantee, or does work outside the brief's scope. Cite the requirement, scope or exclusion in\n    requirement (null otherwise). Only a scoped-defect can be \"include\", and never a nit.\n  - related-improvement / out-of-scope: a suggestion beyond what the brief asks. Never include.\n  - A claim you could not confirm or refute is uncertain, never include.\n  - Weigh the consequence the member names, not only whether the claim is true. A true claim whose\n    only consequence is a less precise sentence that no one would act on wrongly is a nit: discard it.\n  - A defect whose trigger needs a contrived setup (the repository or environment prepared on\n    purpose, not normal use by a person or an agent) is discarded, unless the damage would be grave\n    and unrecoverable, such as lost data.\n  - Duplicates: include or keep one, discard the rest with reason \"duplicate of <id>\".\n  - followUp: null, unless you discard a finding that the evidence confirms as a real defect outside\n    this target's scope (it is already on the base, or it belongs to other work). Then one or two\n    sentences that later work can act on: what is wrong, where, and the consequence. A defect the\n    brief already records for later gets no followUp.\n- conflict: null, unless the brief cannot be met as written: meeting one of its requirements would\n  break an exclusion or another requirement, so no fix of the target can satisfy both. Then say\n  which ones collide. A defect the author can fix is never a conflict.\n- summary: the useful findings, the disagreements between members, and the next steps.\n\n## Skills\n\nLoad these skills if you have them, and apply them within this brief. They never widen the task,\ndrop a gate, or change what you return:\n- verify-behavior: mode review-diff: whether a finding's evidence holds\n- scope-discipline: whether a finding's demand traces to the brief\n\n## Findings\n\n[\n  {\n    \"dimension\": \"scope\",\n    \"severity\": \"nit\",\n    \"claim\": \"Use uppercase\",\n    \"evidence\": \"Lowercase greeting\",\n    \"id\": \"m1-1\",\n    \"member\": \"claude-opus-5-5\"\n  }\n]\n\n## Member summaries\n\n- claude-opus-5-5: completeness 10, correctness 10, scope 10. One suggestion\n- gpt-6.3-astra: completeness 10, correctness 10, scope 10. Greeting verified\n\n## Brief\n\nThis change implements ONE task of spec \"hello\", in a loop that commits one task at a time.\n- completeness: the task's goal and expected result, read with the spec below, are the requirements.\n  Work that belongs to another task of the backlog is not missing here.\n- scope: the task's goal and specRefs, and the spec's scope and exclusions, are the limits. Work\n  that belongs to another task, or that no task asks for, is outside the scope of this change.\n- The change includes the files git ignores listed after the diff, when the task or the spec keeps\n  its output out of git (records, measurements). Review them as part of the work; a task whose\n  whole output is ignored has an empty diff.\n\nThe workflow already ran the task's gates on this change and all of them passed:\n- text: grep -x hello message\n\n## Task\n\n```json\n{\n  \"id\": \"hello\",\n  \"title\": \"Greeting\",\n  \"goal\": \"Update message\",\n  \"expectedResult\": \"message contains hello\",\n  \"specRefs\": [\n    \"Greeting\"\n  ]\n}\n```\n\n## Spec hello\n\nFrom <root>/repo/hello.md. This text is the spec; another copy of it elsewhere does not count. Other specs it names by id are looked for in the same folder first.\n\n# Greeting\nWrite hello to message.\n\n## Target: diff\n\ntask hello (Greeting) on ralph/hello (against HEAD)\n\n## Material\n\n```diff\ndiff --git a/message b/message\nindex 3367afd..ce01362 100644\n--- a/message\n+++ b/message\n@@ -1 +1 @@\n-old\n+hello\n\n```\n\n",
+    "returns": {
+      "type": "object",
+      "properties": {
+        "dispositions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "decision": {
+                "enum": [
+                  "include",
+                  "discard",
+                  "uncertain"
+                ]
+              },
+              "classification": {
+                "enum": [
+                  "scoped-defect",
+                  "related-improvement",
+                  "out-of-scope",
+                  "uncertain"
+                ]
+              },
+              "requirement": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "followUp": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "decision",
+              "classification",
+              "requirement",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "conflict": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "dispositions",
+        "conflict",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    "timeout": "1 hour",
+    "result": {
+      "outcome": "done",
+      "value": {
+        "dispositions": [
+          {
+            "id": "m1-1",
+            "decision": "discard",
+            "classification": "out-of-scope",
+            "requirement": null,
+            "reason": "The requested greeting is lowercase"
+          }
+        ],
+        "conflict": null,
+        "summary": "No fixes needed"
+      },
+      "thread": {
+        "threadId": "review-1-1-synthesis"
+      }
+    }
+  },
+  {
+    "kind": "step",
+    "name": "review-1-1-check",
+    "returns": {
+      "type": "object",
+      "properties": {
+        "mutated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mutated"
+      ],
+      "additionalProperties": false
+    },
+    "result": {
+      "mutated": false
+    }
+  },
+  {
+    "kind": "step",
+    "name": "commit-1-1",
+    "returns": {},
+    "result": {
+      "version": 1,
+      "specId": "hello",
+      "specDigest": "367494a00bf65f2b1f6240c6724bb2331917a542814f7680b2edd596eedebd8c",
+      "tasks": [
+        {
+          "id": "hello",
+          "title": "Greeting",
+          "goal": "Update message",
+          "expectedResult": "message contains hello",
+          "specRefs": [
+            "Greeting"
+          ],
+          "dependsOn": [],
+          "gates": [
+            {
+              "id": "text",
+              "command": "grep -x hello message"
+            }
+          ],
+          "metric": null,
+          "status": "done",
+          "origin": "dispatcher",
+          "parent": null,
+          "remaining": "",
+          "progress": {
+            "nonImproving": 0,
+            "best": 1,
+            "last5": [
+              {
+                "value": 1,
+                "gatesPassed": 1,
+                "gatesTotal": 1,
+                "mutated": false
+              }
+            ],
+            "stalls": 0
+          },
+          "history": [
+            {
+              "cycle": 1,
+              "event": "done",
+              "reason": "172e9050db3b97bfe610a3fe38d516d2d876f194"
+            }
+          ],
+          "commit": "172e9050db3b97bfe610a3fe38d516d2d876f194",
+          "reviews": [
+            [
+              {
+                "member": "claude-opus-5-5",
+                "scores": {
+                  "completeness": 10,
+                  "correctness": 10,
+                  "scope": 10
+                }
+              },
+              {
+                "member": "gpt-6.3-astra",
+                "scores": {
+                  "completeness": 10,
+                  "correctness": 10,
+                  "scope": 10
+                }
+              }
+            ]
+          ]
+        }
+      ],
+      "findings": [],
+      "handoffs": {},
+      "human": [],
+      "base": "d72dd4dc8429bb2c1a353d0f3251cdebc50502c2"
+    }
+  },
+  {
+    "kind": "step",
+    "name": "leave",
+    "returns": {
+      "type": "null"
+    },
+    "result": null
+  },
+  {
+    "kind": "return",
+    "result": {
+      "outcome": "partial",
+      "cycles": 1,
+      "branch": "ralph/hello",
+      "worktree": "<root>/worktrees/repo/ralph-hello",
+      "done": [
+        "hello"
+      ],
+      "pending": [],
+      "obsolete": [],
+      "reviews": {
+        "hello": "## Council review\n\nRounds: 1. Scores out of 10: completeness · correctness · scope.\n\n| Delegate | Round 1 |\n| --- | --- |\n| claude-opus-5-5 | 10 · 10 · 10 |\n| gpt-6.3-astra | 10 · 10 · 10 |"
+      }
+    }
+  }
+]

@@ -161,7 +161,7 @@ const currentBranch = async (cwd: string) => {
 };
 
 /** Fail, changing nothing, when an agent left the checkout on another branch than the run's. */
-const onBranch = async (cwd: string, branch: string) => {
+export const onBranch = async (cwd: string, branch: string) => {
   const current = await currentBranch(cwd);
   if (current !== branch) {
     throw new Error(`the checkout is on ${current}, not the run's branch ${branch}; switch it back to ${branch}, then resume the run`);
