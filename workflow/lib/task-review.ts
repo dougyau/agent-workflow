@@ -1,7 +1,7 @@
 // Only Ralph v3 task rounds journal checkout evidence.
 import { digest, type Backlog, type NewTask } from "./backlog.ts";
 import { captureTree, fields, readGit, treeDelta, untrackedHash } from "./capture.ts";
-import { consult, diffMaterial, type RoundInput } from "./council.ts";
+import { consult, diffMaterial, memberMessage, type RoundInput } from "./council.ts";
 import { fingerprint, headSha, onBranch } from "./git.ts";
 import { display as displayPath, ignoredDigest, ignoredHints } from "./ignored.ts";
 import { io } from "./io.ts";
@@ -22,6 +22,7 @@ type TaskReview = {
 
 const Prepared = Schema.Struct({
   material: Schema.String,
+  exclusions: Schema.Array(Schema.String),
   mode: Schema.Literals(["full", "incremental"]),
   previous: Schema.NullOr(Schema.Struct({
     round: Schema.String,
@@ -87,7 +88,13 @@ const comparison = async (checkout: string, head: string, index: number, from: s
   }
 };
 
-const prepare = async (prefix: string, { checkout, target }: RoundInput, review: TaskReview) => {
+const messageLimit = 120_000;
+const access = (head: string, exclusions: readonly string[]) =>
+  `Run git diff ${head} -- and git ls-files --others --exclude-standard. Use -z for ambiguous paths.\n\n` +
+  `Ignored cache exclusions from the digest: ${JSON.stringify(exclusions)}`;
+
+const prepare = async (prefix: string, input: RoundInput, review: TaskReview) => {
+  const { checkout, target } = input;
   const { branch, head, attempt, cycle, index, task, backlog, repair, reviewCachePaths } = review;
   const records = backlog.records ?? [];
   const previous = repair && { round: repair.round, attempt: repair.attempt, before: repair.before };
@@ -127,13 +134,27 @@ const prepare = async (prefix: string, { checkout, target }: RoundInput, review:
   const compared = from && capture && first === capture.untrackedHash
     ? await comparison(checkout, head, index, from, capture.tree, signal)
     : null;
-  const incremental = compared?.mode === "incremental" ? compared.material : null;
-  const fullDiff = () => diffMaterial(checkout, head, undefined, untracked);
-  let diff = incremental ? "" : await fullDiff();
+  const exclusions = ignored?.exclusions ?? [];
+  const context = [access(head, exclusions), hints].filter(Boolean).join("\n\n");
+  // Both members receive the same composed message, including criteria and history.
+  const fits = (material: string) => memberMessage(input, material).length <= messageLimit;
+  const candidate = compared?.mode === "incremental" ? `${compared.material}\n\n${context}` : "";
+  const incremental = candidate && fits(candidate) ? candidate : "";
+  const full = async () => {
+    const compose = (diff: string) => [
+      "Review the full change. Lists may be partial, grouped or missing data. Even with an empty diff, inspect the checkout directly.",
+      context, diff, untracked && `Untracked files (read them in the checkout):\n${untracked}`,
+    ].filter(Boolean).join("\n\n");
+    const ordinary = compose(await diffMaterial(checkout, head, undefined, ""));
+    if (fits(ordinary)) return ordinary;
+    const stat = await readGit(checkout, ["diff", "--shortstat", head, "--"]);
+    return compose(`Diff summary (patch omitted for size): ${stat.bytes.toString().trim() || "No tracked changes."}`);
+  };
+  let material = incremental || await full();
   const last = await measure();
   const timedOut = signal.aborted;
   const hash = first === last ? first : null;
-  if (incremental && (!hash || timedOut)) diff = await fullDiff();
+  if (incremental && (!hash || timedOut)) material = await full();
   const after = await fingerprint(checkout);
   await verifyBase();
 
@@ -148,16 +169,12 @@ const prepare = async (prefix: string, { checkout, target }: RoundInput, review:
     : !hash ? "Untracked hash unavailable"
     : !capture ? "Tree capture unavailable"
     : !ignored ? "Ignored digest unavailable"
+    : candidate && !incremental ? "Incremental member message exceeds budget"
     : compared?.reason ?? fallback ?? "Comparison unavailable";
   const mode: "incremental" | "full" = reference && incremental ? "incremental" : "full";
-  const material = mutated ? "" : [
-    mode === "incremental" ? incremental :
-      "Review the full change. Lists may be partial, grouped or missing data. Even with an empty diff, inspect the checkout directly.",
-    `Run git diff ${head} -- and git ls-files --others --exclude-standard. Use -z for ambiguous paths.`,
-    `Ignored cache exclusions from the digest: ${JSON.stringify(ignored?.exclusions ?? [])}`,
-    hints, mode === "full" ? diff : "",
-  ].filter(Boolean).join("\n\n");
-  return { before, previous, untrackedHash: hash, material, mode, reason, reference, mutated };
+  if (mutated) material = "";
+  else if (!fits(material)) throw new Error("Task review member message exceeds 120,000 characters");
+  return { before, previous, untrackedHash: hash, material, exclusions, mode, reason, reference, mutated };
 };
 
 export const taskRound = (prefix: string, input: RoundInput, task: TaskReview) =>
@@ -177,7 +194,13 @@ export const taskRound = (prefix: string, input: RoundInput, task: TaskReview) =
       return prepared.mutated || after !== prepared.before
         || (prepared.untrackedHash !== null && hash !== null && hash !== prepared.untrackedHash);
     };
-    const round = yield* consult(prefix, prepared.mutated ? { ...input, members: [] } : input, prepared.material, changed);
+    const description = [
+      `Material omitted for size. Delivered mode: ${prepared.mode}. Rounds: ${previous ? previous.round + " to " : ""}${prefix}.`,
+      access(task.head, prepared.exclusions),
+      "Inspect the checkout directly and run git ls-files --others --ignored --exclude-standard -z.",
+    ].join("\n\n");
+    const round = yield* consult(prefix, prepared.mutated ? { ...input, members: [] } : input, prepared.material, changed,
+      { limit: messageLimit, description });
     const repair = round.verdict === "revise"
       ? { round: prefix, attempt: task.attempt, before: prepared.before, reference: prepared.reference }
       : null;

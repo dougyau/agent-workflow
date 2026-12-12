@@ -130,7 +130,13 @@ export const round = (prefix: string, input: RoundInput) =>
     return yield* consult(prefix, input, prepared.material, async () => (await fingerprint(input.checkout)) !== prepared.before);
   });
 
-export const consult = (prefix: string, input: RoundInput, material: string, changed: () => Promise<boolean>) =>
+export const memberMessage = (input: RoundInput, material: string) =>
+  Core.memberBrief({ ...input, members: input.members.length, material });
+
+export const consult = (
+  prefix: string, input: RoundInput, material: string, changed: () => Promise<boolean>,
+  synthesisBudget?: { limit: number; description: string },
+) =>
   Effect.gen(function* () {
     const workspace =
       input.checkout === input.project ? {} : { workspace: { type: "existing_worktree" as const, worktreePath: input.checkout } };
@@ -144,13 +150,7 @@ export const consult = (prefix: string, input: RoundInput, material: string, cha
           model: member,
           interactionMode: "plan",
           title: `council ${prefix}: ${labels[index]}`,
-          brief: Core.memberBrief({
-            members: input.members.length,
-            target,
-            material,
-            brief: input.brief,
-            prior: input.prior,
-          }),
+          brief: memberMessage(input, material),
           returns: MemberReport,
           timeout: "1 hour",
         }),
@@ -177,17 +177,21 @@ export const consult = (prefix: string, input: RoundInput, material: string, cha
     let conflict: string | null = null;
     let summary = reports.map(({ member, report }) => `${member}: ${report?.summary ?? "did not answer"}`).join("\n");
     if (findings.length > 0) {
-      const synthesis = yield* agent.try(`${prefix}-synthesis`, {
+      const compose = (material: string) =>
+        Core.synthesisBrief({ target, material, brief: input.brief, reports, findings, prior: input.prior });
+      let brief = compose(material);
+      if (synthesisBudget && brief.length > synthesisBudget.limit) brief = compose(synthesisBudget.description);
+      const synthesis = synthesisBudget && brief.length > synthesisBudget.limit ? null : yield* agent.try(`${prefix}-synthesis`, {
         project: input.project,
         ...workspace,
         model: input.synthesizer ?? input.members[0],
         interactionMode: "plan",
         title: `council ${prefix}: synthesis`,
-        brief: Core.synthesisBrief({ target, material, brief: input.brief, reports, findings, prior: input.prior }),
+        brief,
         returns: Synthesis,
         timeout: "1 hour",
       });
-      if (synthesis.outcome === "done") {
+      if (synthesis?.outcome === "done") {
         const value = synthesis.value as { dispositions: Core.Disposition[]; conflict: string | null; summary: string };
         dispositions = value.dispositions;
         conflict = value.conflict;

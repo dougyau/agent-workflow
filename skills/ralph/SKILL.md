@@ -90,8 +90,15 @@ round that requested it. With `reviewCachePaths` omitted or empty, changes to
 ignored content outside internal directories force full review. Only declared
 caches validated at both rounds can be left out of that comparison. Use exact
 paths without globs. Git-visible files and records stay covered. Reviewers and
-synthesis see the exclusions and ignored-file hints. Different exclusions or
-an unreliable comparison restore full review.
+synthesis see the exclusions. The material includes ignored-file hints.
+Different exclusions or an unreliable comparison restore full review.
+
+V3 limits each task review message to 120,000 characters. If the incremental
+message exceeds the limit, both reviewers get full review. Ralph may summarize
+the full diff and point to the checkout. It never cuts a patch. If the message
+still cannot fit, preparation fails. For synthesis, Ralph keeps the reports
+intact and can replace the material with checkout instructions. A message that
+still exceeds the limit leads to an incomplete review after the checkout check.
 
 The work happens in `worktree` on its branch, or else on branch
 `ralph/<spec-id>` in `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`. The

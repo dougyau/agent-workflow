@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import * as B from "../lib/backlog.ts";
+import { treeDelta } from "../lib/capture.ts";
 import { harness, loadWorkflow, T3 } from "./harness.ts";
 import { effect, Effect, Option, Schema } from "./shims.ts";
 
@@ -774,4 +775,131 @@ test("a conflict, new run, discard and reselection keep the first and closing re
   const final = event("final-3-review-prepare").result;
   assert.deepEqual(Object.keys(final).sort(), ["before", "material"]);
   assert.match(final.material, /-old\n\+hello/);
+});
+
+test("v3 budgets composed repair messages and preserves recorded delivery on replay", async (t) => {
+  const prefix = "review-1-2";
+  let member = "", synthesis = "", material = "";
+  for (const scenario of ["baseline", "member limit", "member excess", "synthesis limit", "synthesis excess", "incomplete"]) {
+    await t.test(scenario, async (t) => {
+      const run = await taskReview(t);
+      const pad = (before: string, size: number) => "🐈" + "x".repeat(size - before.length - 2);
+      const work = scenario.startsWith("member") ? pad(member, scenario === "member limit" ? 120_000 : 120_001) : "";
+      const summary = scenario.startsWith("synthesis") ? pad(synthesis, scenario === "synthesis limit" ? 120_000 : 120_001)
+        : scenario === "incomplete" ? "x".repeat(120_000) : "";
+      Object.assign(run.script, revise("review-1-1"), council(prefix), {
+        "worker-1-2": () => {
+          writeFileSync(join(run.worktree, " new.txt"), "abc\n" + "delta".repeat(1000) + "\n");
+          return { ...repaired, work: repaired.work + work };
+        },
+        "review-1-2-member-2": { scores, summary: "Greeting verified" + summary, findings: [] },
+        "review-decide-1-2": { choice: "stop" },
+      });
+      await run.run({ after: prefix + "-prepare" });
+      const saved = run.trace.at(-1).result;
+      if (scenario !== "baseline") {
+        for (const step of ["member-1", "member-2", "check"]) {
+          const boundary = { after: prefix + "-" + step };
+          assert.deepEqual(await run.run(boundary), { paused: boundary });
+        }
+      }
+      await run.run();
+      const calls = run.trace.filter(e => e.kind === "agent" && e.name.startsWith(prefix));
+      assert.equal(calls.length, scenario === "incomplete" ? 2 : 3);
+      const [first, second, judge] = calls.map(e => e.brief.replaceAll(run.root, "_".repeat(run.root.length)));
+      assert.equal(first, second);
+      assert.ok(first.includes(saved.material) && first.length <= 120_000);
+      assert.equal(saved.mode, scenario === "member excess" ? "full" : "incremental");
+      if (scenario === "baseline") {
+        member = first;
+        synthesis = judge;
+        material = saved.material;
+        assert.ok(material.includes("delta".repeat(1000)));
+      } else if (scenario === "member excess") {
+        assert.match(saved.reason, /budget/);
+        assert.doesNotMatch(first, /Begin patch|deltadelta/);
+        assert.ok(first.includes(repaired.work + work));
+      } else if (scenario === "member limit") {
+        assert.equal(first.length, 120_000);
+        assert.equal(first.replace(work, ""), member);
+      } else if (scenario === "incomplete") {
+        assert.deepEqual(run.journal.get(prefix + "-check"), { mutated: false });
+        const ask = run.trace.find(e => e.kind === "ask");
+        assert.equal(ask.askKind, "review-incomplete");
+        assert.match(ask.data.reason, /synthesis/i);
+        assert.ok(run.trace.indexOf(ask) > run.trace.findIndex(e => e.name === prefix + "-check"));
+      } else {
+        assert.equal(first, member);
+        assert.equal(saved.material, material);
+        if (scenario === "synthesis limit") {
+          assert.equal(judge.length, 120_000);
+          assert.equal(judge.replace(summary, ""), synthesis);
+        } else {
+          assert.ok(judge.length <= 120_000);
+          assert.ok(judge.startsWith(synthesis.split(material)[0].replace("Greeting verified", "Greeting verified" + summary)));
+          assert.doesNotMatch(judge, /Begin patch|deltadelta/);
+          for (const part of ["omitted for size", "incremental", "review-1-1", prefix, '["cache"]',
+            `git diff ${saved.reference.head} --`, "git ls-files --others --exclude-standard",
+            "git ls-files --others --ignored --exclude-standard"]) assert.ok(judge.includes(part), part);
+        }
+      }
+    });
+  }
+});
+
+test("v3 replaces only an oversized full diff and fails prepare if the rest cannot fit", async (t) => {
+  const run = await taskReview(t);
+  Object.assign(run.script, revise("review-1-1"), {
+    "worker-1-2": () => {
+      writeFileSync(join(run.worktree, "message"), "patch".repeat(8000));
+      return { ...repaired, work: "claim".repeat(17000) };
+    },
+    ...revise("review-1-2", "Still missing"),
+    "worker-1-3": { ...repaired, work: "claim".repeat(25000) },
+  });
+  await assert.rejects(run.run(), /member message exceeds/);
+  const saved = run.trace.find(e => e.name === "review-1-2-prepare").result;
+  assert.equal(saved.mode, "full");
+  assert.match(saved.material, /Diff summary.*1 file changed/);
+  assert.doesNotMatch(saved.material, /patchpatch|Begin patch/);
+  for (const part of ['" new.txt"', '" report.csv"', '["cache"]', `git diff ${saved.reference.head} --`])
+    assert.ok(saved.material.includes(part));
+  assert.equal(run.journal.has("review-1-3-prepare"), false);
+  assert.equal(run.journal.has("review-1-3-member-1"), false);
+});
+
+test("v3 checks the whole member message even when both comparison artifacts fit exactly", async (t) => {
+  const run = await taskReview(t);
+  const paths = Array.from({ length: 320 }, (_, i) => String(i).padStart(3, "0"));
+  const oid = run.git("rev-parse", "HEAD:message");
+  const entry = { oldMode: "100644", oldOid: oid, mode: "100755", oid };
+  const inventory = JSON.stringify([...paths, "message"].map(path => [path, entry]));
+  for (let i = 0; i < 60_000 - inventory.length; i++) paths[i % paths.length] += "x";
+  const initial = run.script["worker-1-1"];
+  assert.ok(typeof initial === "function");
+  Object.assign(run.script, revise("review-1-1"), {
+    "worker-1-1": () => {
+      for (const path of paths) writeFileSync(join(run.worktree, path), "old\n");
+      execFileSync("git", ["add", "--", ...paths], { cwd: run.worktree });
+      return initial({ name: "worker-1-1" });
+    },
+    "worker-1-2": () => {
+      for (const path of paths) chmodSync(join(run.worktree, path), 0o755);
+      const file = join(run.worktree, "message");
+      writeFileSync(file, "new\n");
+      const patch = execFileSync("git", ["diff", "--full-index", run.prepared().reference.tree, "--", ...paths, "message"],
+        { cwd: run.worktree, encoding: "utf8" });
+      writeFileSync(file, "new" + "x".repeat(60_000 - patch.length) + "\n");
+      return { ...repaired, work: "w".repeat(55000) };
+    },
+  });
+  await run.run({ after: "review-1-2-prepare" });
+  const saved = run.trace.at(-1).result;
+  const result = await treeDelta(run.worktree, run.prepared().reference.tree, saved.reference.tree);
+  assert.ok(result.mode === "incremental", result.reason);
+  assert.equal(result.delta.length, 60_000);
+  assert.equal(result.inventory.length, 60_000);
+  assert.equal(saved.mode, "full");
+  assert.match(saved.reason, /member message exceeds/);
+  assert.doesNotMatch(saved.material, /Begin patch/);
 });

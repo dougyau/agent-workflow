@@ -231,6 +231,13 @@ t3 workflow start ralph --key <spec-id> \
   the effective exclusions and still gets ignored-file hints. Git-visible files
   and records stay covered. Changed scope, different exclusions or unverifiable
   comparisons fall back to full review.
+- V3 task reviews allow 120,000 characters per message, including criteria and
+  history. If the incremental message is too long, both members get full review.
+  Ralph can replace the full diff with a labelled summary and checkout commands.
+  If the rest still exceeds the limit, preparation fails. An oversized synthesis
+  message keeps the reports and replaces only the material with checkout
+  instructions. If it still exceeds the limit, Ralph checks the checkout and
+  reports an incomplete review without repeating the members.
 - Optional: `maxCycles` (a fixed limit; default 2 per task plus 3), `maxAttempts`
   (3), `review` (true; false skips the council, not acceptance or compliance),
   `maxRepairs` (5), and `dispatcher` / `worker` / `compliance` as
