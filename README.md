@@ -136,7 +136,11 @@ Each cycle:
    - `revise`: the worker fixes the admitted findings in its thread, then the
      gates and a new round with the earlier rounds as context run again. After
      `maxRepairs` repairs (5) the task goes back to the dispatcher, pending,
-     with the findings.
+     with the findings. In v3 the next ready attempt can show just the verified
+     changes since the round that requested the repair, even after intervening
+     attempts or failed gates. Both reviewers still check admitted fixes and
+     can flag major or blocking defects anywhere. An empty patch grants no
+     approval. A new selection and the final branch review always start full.
    - `conflict` (the task cannot be done as defined, for example its goal
      needs something the spec excludes): no repair; the task goes back to the
      dispatcher with the reason.
@@ -221,7 +225,12 @@ t3 workflow start ralph --key <spec-id> \
   Only the person launching a v3 run may supply `reviewCachePaths`, an optional
   array of checkout-relative strings naming ignored build or test caches outside
   the requested output. Ralph records the list for that run only. It never
-  infers or inherits paths.
+  infers or inherits paths. Without a list (or with `[]`), changes to ignored
+  content outside internal directories force a full repair review. A cache
+  validated at both rounds can change without forcing one. The council sees
+  the effective exclusions and still gets ignored-file hints. Git-visible files
+  and records stay covered. Changed scope, different exclusions or unverifiable
+  comparisons fall back to full review.
 - Optional: `maxCycles` (a fixed limit; default 2 per task plus 3), `maxAttempts`
   (3), `review` (true; false skips the council, not acceptance or compliance),
   `maxRepairs` (5), and `dispatcher` / `worker` / `compliance` as

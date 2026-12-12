@@ -31,7 +31,7 @@ import {
 } from "./lib/git.ts";
 import { io } from "./lib/io.ts";
 import { ralphModels, readModelsFile } from "./lib/models.ts";
-import { taskRound } from "./lib/task-review.ts";
+import { taskRound, type Repair } from "./lib/task-review.ts";
 import * as Progress from "./lib/progress.ts";
 import { restoreRecords, saveRecords } from "./lib/records.ts";
 import { Compliance, DispatchDone, Json, Payload, PayloadV3, RalphModels, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
@@ -514,6 +514,7 @@ const ralph = (version: 2 | 3) => workflow(
       // When this task's work began: the dispatcher's applied answer was written just before it.
       // The review lists the ignored files changed since, since a task may keep its output there.
       let since: number | null | undefined;
+      let repair: Repair | null = null;
       let repairFindings = "";
       let repairs = 0;
       let attempts = 0;
@@ -638,12 +639,15 @@ const ralph = (version: 2 | 3) => workflow(
               ? Core.taskPrior(rounds, claim)
               : Core.priorText(rounds, previous.work),
           };
-          const round = yield* alongside(version === 3
-            ? taskRound(prefix, input, {
-                branch: setup.branch, head, attempt, records: backlog.records ?? [],
-                reviewCachePaths: payload.reviewCachePaths ?? [],
-              })
-            : Council.round(prefix, input));
+          let round: Council.RoundResult;
+          if (version === 3) {
+            ({ round, repair } = yield* alongside(taskRound(prefix, input, {
+              branch: setup.branch, head, attempt, cycle, index, task, backlog, repair,
+              reviewCachePaths: payload.reviewCachePaths ?? [],
+            })));
+          } else {
+            round = yield* alongside(Council.round(prefix, input));
+          }
           rounds.push(round);
           if (version === 2 || round.verdict !== "incomplete") {
             backlog = B.addFollowUps(backlog, Core.followUps(round));

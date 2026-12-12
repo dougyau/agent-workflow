@@ -85,6 +85,14 @@ those relevant to the task alongside the spec and exclusions. The dispatcher
 names observable results and their sources. The worker updates evidence per
 criterion in `work`. The council checks these claims separately from T3's gates.
 
+After a v3 repair, the council can receive verified differences since the
+round that requested it. With `reviewCachePaths` omitted or empty, changes to
+ignored content outside internal directories force full review. Only declared
+caches validated at both rounds can be left out of that comparison. Use exact
+paths without globs. Git-visible files and records stay covered. Reviewers and
+synthesis see the exclusions and ignored-file hints. Different exclusions or
+an unreliable comparison restore full review.
+
 The work happens in `worktree` on its branch, or else on branch
 `ralph/<spec-id>` in `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`. The
 backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of git. The

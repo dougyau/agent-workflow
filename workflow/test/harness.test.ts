@@ -238,6 +238,10 @@ test("v3 carries sourced criteria and current author evidence through repair and
     },
     "worker-1-2": { status: "continue", work: "Counting lines", remaining: ["Remove extra line"] },
     "worker-1-3": () => {
+      writeFileSync(join(worktree, "message"), "failed gate\n");
+      return complete("Intermediate edit");
+    },
+    "worker-1-4": () => {
       writeFileSync(join(worktree, "message"), "hello\n");
       return complete(updated);
     },
@@ -265,22 +269,33 @@ test("v3 carries sourced criteria and current author evidence through repair and
   const worker = event("worker-1-1");
   criteria(worker.brief);
   assert.match(worker.brief, /Maybe require a 5 MB limit/);
-  for (const call of [worker, event("worker-1-2"), event("worker-1-3")]) {
+  for (const call of [worker, event("worker-1-2"), event("worker-1-3"), event("worker-1-4")]) {
     assert.deepEqual(call.result.thread, worker.result.thread);
     assert.match(call.brief, /Update work for each criterion.*checkable reference.*observed result.*pending/);
   }
   for (const round of [1, 2, 3]) {
     const prepared = event(`review-1-${round}-prepare`).result;
-    assert.equal(prepared.reference.attempt, round === 1 ? 1 : 3);
+    assert.equal(prepared.reference.attempt, round === 1 ? 1 : 4);
     assert.equal(prepared.reference.round, `review-1-${round}`);
+    assert.equal(prepared.mode, round === 2 ? "incremental" : "full");
+    const first = event("review-1-1-prepare").result;
+    assert.deepEqual(prepared.previous, round === 2 ? { round: "review-1-1", attempt: 1, before: first.before } : null);
+    if (round === 2) {
+      assert.equal(event("gates-1-3").result.gates[0].status, "fail");
+      assert.equal(prepared.reference.scope, first.reference.scope);
+      assert.match(prepared.material, /Solo diferencias desde la ronda 1 hasta 2\. El cambio total está en el checkout/);
+      assert.match(prepared.material, /-extra\nEnd patch/);
+      assert.doesNotMatch(prepared.material, /failed gate|-old/);
+    }
     for (const role of ["member-1", "member-2", "synthesis"]) {
       const brief = event(`review-1-${round}-${role}`).brief;
       criteria(brief);
+      assert.ok(brief.includes(prepared.material));
       assert.match(brief, /independently verify the author's claim.*In synthesis, contrast\s+both members' findings/);
       assert.doesNotMatch(brief, /Counting lines/);
       assert.equal(brief.split(initial).length - 1, round === 1 ? 1 : 0);
       assert.equal(brief.split(updated).length - 1, round === 1 ? 0 : 1);
-      assert.ok(brief.includes(`Author's claim for worker attempt ${round === 1 ? 1 : 3}`));
+      assert.ok(brief.includes(`Author's claim for worker attempt ${round === 1 ? 1 : 4}`));
       assert.equal(brief.includes("technical retry of the same attempt"), round === 3);
       assert.equal(brief.includes("## Earlier rounds"), round > 1);
       assert.equal(brief.indexOf("Author's claim") > brief.indexOf("## Brief"), round === 1);
@@ -355,6 +370,8 @@ for (const failure of ["member", "synthesis", "mutation", "member then confirmed
     });
     await run.run();
     const event = (name: string) => run.trace.find((entry) => entry.name === name);
+    assert.equal(event("review-1-3-prepare").result.mode, "full");
+    assert.equal(event("review-1-3-prepare").result.previous, null);
     assert.equal(event("review-1-2-check").result.mutated, failure === "mutation");
     assert.equal(event("review-decide-1-2").askKind, "review-incomplete");
     assert.equal(event("regate-1-2").result.gates[0].status, "pass");
@@ -375,6 +392,8 @@ for (const failure of ["member", "synthesis", "mutation", "member then confirmed
       assert.match(history, /Major and blocker findings remain admissible anywhere in the change/);
     }
     if (confirmed) {
+      assert.equal(event("review-1-4-prepare").result.mode, "incremental");
+      assert.equal(event("review-1-4-prepare").result.previous.round, "review-1-3");
       assert.match(event("worker-1-3").brief, /Extra banner/);
       assert.match(event("review-1-4-member-1").brief, /Already recorded for later[\s\S]*Handle empty locale/);
     }
@@ -382,16 +401,15 @@ for (const failure of ["member", "synthesis", "mutation", "member then confirmed
   });
 }
 
-async function taskReview(t: TestContext, duringReview?: (worktree: string) => void, review = true) {
+async function taskReview(t: TestContext, duringReview?: (worktree: string) => void, review = true,
+  options: { reviewCachePaths?: string[] } = { reviewCachePaths: ["./cache/", "cache"] }) {
   const { repo, root, git } = checkout(t);
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
   writeFileSync(join(repo, ".git/info/exclude"), "*.csv\ncache/\n");
   writeFileSync(join(repo, "hello.md"), "Write abc to the new file and generate a report.");
   const answers = council("review-1-1");
-  const run = harness(await loadWorkflow("../ralph.ts"), {
-    repo, worktree, spec: "hello.md", maxCycles: 1, review, reviewCachePaths: ["./cache/", "cache"],
-  }, {
+  const script: Parameters<typeof harness>[2] = {
     "dispatcher-1": () => {
       const file = join(worktree, ".ralph/hello.dispatch.json");
       writeFileSync(file, JSON.stringify({
@@ -414,8 +432,11 @@ async function taskReview(t: TestContext, duringReview?: (worktree: string) => v
       return answers["review-1-1-member-1"];
     },
     "review-decide-1-1": { choice: "stop" },
-  });
-  return { ...run, root, git, worktree, prepared: () => run.trace.find(e => e.name === "review-1-1-prepare").result };
+  };
+  const run = harness(await loadWorkflow("../ralph.ts"), {
+    repo, worktree, spec: "hello.md", maxCycles: 1, review, ...options,
+  }, script);
+  return { ...run, script, root, git, worktree, prepared: () => run.trace.find(e => e.name === "review-1-1-prepare").result };
 }
 
 test("v3 journals full material once and replays the same task across every review boundary", async (t) => {
@@ -568,4 +589,189 @@ test("v3 resumes from recorded material after losing the tree and changing only 
   }
   assert.deepEqual(run.journal.get("review-1-1-check"), { mutated: false });
   assert.ok(run.journal.has("commit-1-1"));
+});
+
+const repaired = { status: "complete", work: "Checked report", remaining: [], commitMessage: "Generate report" };
+
+function revise(prefix: string, claim = "Missing report column") {
+  return {
+    ...council(prefix),
+    [`${prefix}-member-1`]: {
+      scores, summary: "Missing output",
+      findings: [{ dimension: "correctness", severity: "major", file: " report.csv",
+        claim, evidence: "Only one column" }],
+    },
+    [`${prefix}-synthesis`]: {
+      dispositions: [{ id: "m1-1", decision: "include", classification: "scoped-defect",
+        requirement: "Report", reason: "Missing column" }],
+      conflict: null, summary: "Fix report",
+    },
+  };
+}
+
+for (const change of ["undeclared", "empty", "declared", "exclusions", "scope"]) {
+  test(`v3 compares ignored caches and review scope at both ends: ${change}`, async (t) => {
+    const run = await taskReview(t, undefined, true, change === "undeclared" ? {} :
+      change === "empty" ? { reviewCachePaths: [] } : undefined);
+    Object.assign(run.script, revise("review-1-1"), {
+      "worker-1-2": () => {
+        if (change === "exclusions") rmSync(join(run.worktree, "cache"), { recursive: true });
+        else writeFileSync(join(run.worktree, "cache/log"), "rebuild");
+        return repaired;
+      },
+    }, council("review-1-2"));
+    if (change === "scope") {
+      await run.run({ after: "settle-1-2" });
+      const backlog = run.journal.get("settle-1-2") as B.Backlog;
+      run.journal.set("settle-1-2", { ...backlog, human: ["Include a timestamp"] });
+    }
+    await run.run();
+    const first = run.prepared();
+    assert.equal(first.previous, null);
+    assert.equal(first.reference.cycle, 1);
+    assert.equal(first.reference.task, task.id);
+    assert.equal(first.reference.checkout, run.worktree);
+    assert.equal(first.reference.branch, "greeting");
+    assert.equal(first.reference.head, run.git("rev-parse", "main"));
+    assert.match(first.reference.scope, /^[a-f0-9]{64}$/);
+    const next = run.trace.find(e => e.name === "review-1-2-prepare").result;
+    assert.equal(next.mode, change === "declared" ? "incremental" : "full");
+    assert.match(next.reason, change === "declared" ? /No verified differences/ :
+      change === "exclusions" ? /exclusions changed/ : change === "scope" ? /scope changed/ : /digest changed/);
+    if (change === "declared") {
+      assert.match(next.material, /No verified differences between these states. This alone admits nothing/);
+      assert.match(next.material, /"cache\/log"/);
+    }
+    const calls = run.trace.filter(e => e.kind === "agent" && e.name.startsWith("review-1-2"));
+    assert.equal(calls.length, 3);
+    for (const call of calls) {
+      assert.ok(call.brief.includes(next.material));
+      assert.ok(call.brief.includes("Ignored cache exclusions from the digest: " + JSON.stringify(next.reference.exclusions)));
+      assert.match(call.brief, /Verify admitted fixes/);
+    }
+    assert.equal(run.trace.some(e => e.kind === "ask"), false);
+    assert.ok(run.journal.has("commit-1-2"));
+  });
+}
+
+test("v3 replays the recorded patch, then reviews in full when its tree is lost", async (t) => {
+  const run = await taskReview(t);
+  Object.assign(run.script, revise("review-1-1"), revise("review-1-2", "Missing report header"), {
+    "worker-1-2": () => {
+      writeFileSync(join(run.worktree, "message"), "hello  \n");
+      return repaired;
+    },
+    "worker-1-3": repaired,
+  }, council("review-1-3"));
+  await run.run({ after: "review-1-2-prepare" });
+  const { material, reference, mode } = run.trace.at(-1).result;
+  assert.equal(mode, "incremental");
+  assert.match(material, /\+hello  \nEnd patch/);
+  assert.match(material, /Cumulative statistics[\s\S]*create mode 100644  new.txt/);
+  assert.doesNotMatch(material, /\+abc/);
+  rmSync(join(run.root, "repo/.git/objects", reference.tree.slice(0, 2), reference.tree.slice(2)));
+  await run.run();
+  for (const role of ["member-1", "member-2", "synthesis"]) {
+    const calls = run.trace.filter(e => e.name === "review-1-2-" + role);
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].brief.includes(material));
+    assert.match(calls[0].brief, /Major and blocker findings remain admissible anywhere/);
+  }
+  assert.match(run.trace.find(e => e.name === "worker-1-3").brief, /Missing report header/);
+  const third = run.trace.find(e => e.name === "review-1-3-prepare").result;
+  assert.equal(third.previous.round, "review-1-2");
+  assert.equal(third.mode, "full");
+  assert.match(third.reason, /tree or object unavailable/);
+  assert.match(third.material, /-old/);
+  assert.ok(run.journal.has("commit-1-3"));
+});
+
+test("a failed v3 capture supersedes older trees and a later full review can start a repair", async (t) => {
+  const run = await taskReview(t);
+  Object.assign(run.script, revise("review-1-1"), revise("review-1-2"), revise("review-1-3"), {
+    "worker-1-2": () => {
+      symlinkSync("message", join(run.worktree, "link"));
+      return repaired;
+    },
+    "worker-1-3": () => {
+      rmSync(join(run.worktree, "link"));
+      return repaired;
+    },
+    "worker-1-4": repaired,
+  }, council("review-1-4"));
+  await run.run();
+  const prepare = (n: number) => run.trace.find(e => e.name === `review-1-${n}-prepare`).result;
+  assert.ok(prepare(1).reference);
+  assert.equal(prepare(2).reference, null);
+  assert.equal(prepare(3).previous.round, "review-1-2");
+  assert.equal(prepare(3).mode, "full");
+  assert.match(prepare(3).reason, /Previous capture unavailable/);
+  assert.equal(prepare(4).previous.round, "review-1-3");
+  assert.equal(prepare(4).mode, "incremental");
+  assert.equal(run.trace.filter(e => e.kind === "agent" && e.name.startsWith("review-")).length, 12);
+});
+
+test("a conflict, new run, discard and reselection keep the first and closing reviews full", async (t) => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Write hello");
+  const workflow = await loadWorkflow("../ralph.ts");
+  const input = { repo, worktree, spec: "hello.md" };
+  const dispatch = (select: string | null, changes: object[] = []) => () => {
+    writeFileSync(join(worktree, ".ralph/hello.dispatch.json"), JSON.stringify({
+      changes, select, reason: "Greeting", acceptance: task.gates, guide: null,
+    }));
+    return { summary: "Greeting" };
+  };
+  const greet = () => {
+    writeFileSync(join(worktree, "message"), "hello\n");
+    return repaired;
+  };
+  const first = harness(workflow, { ...input, maxCycles: 1 }, {
+    "dispatcher-1": dispatch(task.id, [{ kind: "add", task, reason: "Greeting" }]),
+    "worker-1-1": greet,
+    ...revise("review-1-1"),
+    "worker-1-2": greet,
+    ...council("review-1-2"),
+    "review-1-2-synthesis": { dispositions: [], conflict: "Incompatible requirements", summary: "Replan" },
+  });
+  await first.run();
+  assert.equal(first.trace.find(e => e.name === "review-1-2-prepare").result.mode, "incremental");
+  assert.match(JSON.stringify(first.journal.get("end-1")), /Incompatible requirements/);
+  assert.equal(git("rev-parse", "greeting"), git("rev-parse", "main"));
+
+  const next = harness(workflow, { ...input, maxCycles: 3 }, {
+    "dispatcher-1": dispatch(task.id),
+    "worker-1-1": greet,
+    ...revise("review-1-1"),
+    "worker-1-2": greet,
+    ...council("review-1-2"),
+    "review-1-2-member-2": { outcome: "failed", reason: "offline" },
+    "review-decide-1-2": { choice: "discard" },
+    "dispatcher-2": dispatch(task.id),
+    "worker-2-1": greet,
+    ...council("review-2-1"),
+    "review-2-1-member-2": { scores: { ...scores, scope: 8 }, findings: [], summary: "Reservations" },
+    "dispatcher-3": dispatch(null),
+    ...council("final-3-review"),
+    "final-3-compliance": { verdict: "fulfilled", summary: "OK", obligations: [
+      { requirement: "Greeting", source: "hello.md", status: "fulfilled", evidence: "message" },
+    ] },
+  });
+  assert.equal((await next.run()).outcome, "complete");
+  const event = (name: string) => next.trace.find(e => e.name === name);
+  for (const cycle of [1, 2]) {
+    const prepared = event(`review-${cycle}-1-prepare`).result;
+    assert.equal(prepared.mode, "full");
+    assert.equal(prepared.previous, null);
+    assert.equal(prepared.reference.cycle, cycle);
+    assert.doesNotMatch(event(`review-${cycle}-1-member-1`).brief, /## Earlier rounds/);
+  }
+  assert.equal(next.trace.filter(e => e.kind === "ask").length, 1);
+  assert.ok(next.journal.has("end-1"));
+  assert.match(JSON.stringify(next.journal.get("commit-2-1")), /threshold 10/);
+  const final = event("final-3-review-prepare").result;
+  assert.deepEqual(Object.keys(final).sort(), ["before", "material"]);
+  assert.match(final.material, /-old\n\+hello/);
 });
