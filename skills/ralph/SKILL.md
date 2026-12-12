@@ -162,8 +162,10 @@ The run stops and asks a person, under **Needs you**, when:
   `admit` (commit anyway, reason required), `discard` or `stop`. If a reviewer
   changed the checkout, `retry` and `admit` first run the task's gates again,
   and the attempt is discarded if they fail. In v3, `retry` reviews the full
-  change. V3 detects visible edits during preparation and review, including
-  untracked file mode, type and content changes across a pause. An unavailable
+  change. V3 detects visible edits from passing gates through commit, including
+  untracked file mode, type and content changes across a pause. An edit before
+  preparation withholds material from reviewers. An edit after review or
+  after the gates pass again for `admit` prompts another decision. An unavailable
   snapshot alone keeps the full review and requires no answer. Inspect spec
   outputs and records directly even when the diff or ignored list is empty.
   Findings and follow-ups from the incomplete round are provisional.

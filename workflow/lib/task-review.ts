@@ -8,7 +8,19 @@ import { io } from "./io.ts";
 
 const { step } = T3;
 
+export type CheckoutState = { before: string; untrackedHash: string | null; tree?: string | null };
+
+export const checkoutState = async (checkout: string): Promise<CheckoutState> => ({
+  before: await fingerprint(checkout),
+  untrackedHash: await untrackedHash(checkout).catch(() => null),
+});
+
+export const differs = (expected: CheckoutState, live: CheckoutState) =>
+  expected.before !== live.before || (expected.untrackedHash !== null && live.untrackedHash !== null
+    && expected.untrackedHash !== live.untrackedHash);
+
 type TaskReview = {
+  gated: CheckoutState;
   branch: string;
   head: string;
   attempt: number;
@@ -106,8 +118,11 @@ const prepare = async (prefix: string, input: RoundInput, review: TaskReview) =>
   await verifyBase();
   const before = await fingerprint(checkout);
   const signal = AbortSignal.timeout(60_000);
-  const measure = () => untrackedHash(checkout, signal).catch(() => null);
-  const first = await measure();
+  const first = await untrackedHash(checkout, signal).catch(() => null);
+  if (differs(review.gated, { before, untrackedHash: first })) {
+    return { before, previous, untrackedHash: first, material: "", exclusions: [], mode: "full" as const,
+      reason: "Checkout changed after gates", reference: null, mutated: true };
+  }
   const paths = await readGit(checkout, ["ls-files", "--others", "--exclude-standard", "-z"], { maxBytes: 120_000 });
   const untracked = paths.overflow ? "List omitted for size. Inspect the checkout." : fields(paths.bytes).map(displayPath).join("\n");
   const hints = await ignoredHints(checkout, target.ignoredSince, records);
@@ -151,7 +166,7 @@ const prepare = async (prefix: string, input: RoundInput, review: TaskReview) =>
     return compose(`Diff summary (patch omitted for size): ${stat.bytes.toString().trim() || "No tracked changes."}`);
   };
   let material = incremental || await full();
-  const last = await measure();
+  const last = await untrackedHash(checkout, signal).catch(() => null);
   const timedOut = signal.aborted;
   const hash = first === last ? first : null;
   if (incremental && (!hash || timedOut)) material = await full();
@@ -188,11 +203,14 @@ export const taskRound = (prefix: string, input: RoundInput, task: TaskReview) =
         || reference.untrackedHash !== prepared.untrackedHash || prepared.mutated))) {
       throw new Error(`Invalid review reference in ${prefix}-prepare`);
     }
+    const reviewed = {
+      before: prepared.before,
+      untrackedHash: prepared.untrackedHash ?? task.gated.untrackedHash,
+      tree: task.gated.tree ?? reference?.tree,
+    };
     const changed = async () => {
-      const after = await fingerprint(input.checkout);
-      const hash = await untrackedHash(input.checkout).catch(() => null);
-      return prepared.mutated || after !== prepared.before
-        || (prepared.untrackedHash !== null && hash !== null && hash !== prepared.untrackedHash);
+      const live = await checkoutState(input.checkout);
+      return prepared.mutated || differs(reviewed, live);
     };
     const description = [
       `Material omitted for size. Delivered mode: ${prepared.mode}. Rounds: ${previous ? previous.round + " to " : ""}${prefix}.`,
@@ -204,5 +222,5 @@ export const taskRound = (prefix: string, input: RoundInput, task: TaskReview) =
     const repair = round.verdict === "revise"
       ? { round: prefix, attempt: task.attempt, before: prepared.before, reference: prepared.reference }
       : null;
-    return { round, repair };
+    return { round, repair, reviewed };
   });

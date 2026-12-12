@@ -477,6 +477,56 @@ test("v3 journals full material once and replays the same task across every revi
   }
 });
 
+for (const path of ["message", "added.txt", " new.txt"]) {
+  test(`v3 regates and reviews the full checkout after a post-check edit to ${path}`, async (t) => {
+    const run = await taskReview(t);
+    Object.assign(run.script, { "review-decide-1-1": { choice: "retry" } }, council("review-1-2"));
+    await run.run({ after: "review-1-1-check" });
+    if (path === " new.txt") chmodSync(join(run.worktree, path), 0o755);
+    else writeFileSync(join(run.worktree, path), "edited");
+    await run.run({ after: "review-decide-1-1" });
+    assert.equal(run.trace.at(-1).askKind, "review-incomplete");
+    assert.equal(run.git("rev-parse", "greeting"), run.git("rev-parse", "main"));
+    await run.run();
+    assert.equal(run.trace.find(e => e.name === "regate-1-1").result.gates[0].status, "pass");
+    const retry = run.trace.find(e => e.name === "review-1-2-prepare").result;
+    assert.equal(retry.mode, "full");
+    assert.equal(retry.previous, null);
+    for (const member of [1, 2]) {
+      assert.ok(run.trace.find(e => e.name === `review-1-2-member-${member}`).brief.includes(retry.material));
+    }
+    assert.equal(run.git("rev-parse", "greeting^{tree}"), retry.reference.tree);
+    assert.equal(run.git("rev-list", "--count", "main..greeting"), "1");
+    assert.equal(run.trace.filter(e => e.kind === "agent" && e.name.startsWith("review-")).length, 6);
+  });
+}
+
+test("v3 withholds review material for an untracked mode change after gates", async (t) => {
+  const run = await taskReview(t);
+  await run.run({ after: "gates-1-1" });
+  chmodSync(join(run.worktree, " new.txt"), 0o755);
+  await run.run();
+  assert.equal(run.prepared().material, "");
+  assert.equal(run.prepared().reference, null);
+  assert.equal(run.trace.some(e => e.kind === "agent" && e.name.startsWith("review-")), false);
+  assert.deepEqual(run.journal.get("review-1-1-check"), { mutated: true });
+  assert.equal(run.trace.find(e => e.kind === "ask").askKind, "review-incomplete");
+});
+
+for (const edited of [false, true]) {
+  test(`v3 human admission ${edited ? "refuses edits after" : "commits the state from"} the regate`, async (t) => {
+    const run = await taskReview(t, cwd => writeFileSync(join(cwd, "message"), "regated"));
+    run.script["review-decide-1-1"] = { choice: "admit", reason: "Verified manually" };
+    run.script["review-decide-1-1-2"] = { choice: "stop" };
+    await run.run({ after: "regate-1-1" });
+    if (edited) writeFileSync(join(run.worktree, "message"), "later");
+    await run.run();
+    assert.equal(run.git("show", "greeting:message"), edited ? "old" : "regated");
+    assert.equal(run.git("rev-list", "--count", "main..greeting"), edited ? "0" : "1");
+    assert.equal(run.trace.filter(e => e.askKind === "review-incomplete").length, edited ? 2 : 1);
+  });
+}
+
 for (const change of ["executable", "symlink", "bytes", "tracked"]) {
   for (const resume of [false, true]) {
     test(`v3 rejects ${change} mutation ${resume ? "on resume" : "during review"}`, async (t) => {
@@ -506,15 +556,78 @@ for (const change of ["executable", "symlink", "bytes", "tracked"]) {
   }
 }
 
-for (const failure of ["timeout", "symlink", "conflict"]) {
+test("v3 leaves the commit pending until the reviewed branch is restored", async (t) => {
+  const run = await taskReview(t);
+  await run.run({ after: "review-1-1-check" });
+  run.git("-C", run.worktree, "switch", "-qc", "other");
+  run.git("-C", run.worktree, "commit", "-qm", "Other branch", "--allow-empty");
+  await assert.rejects(run.run(), /on other/);
+  assert.equal(run.journal.has("commit-1-1"), false);
+  run.git("-C", run.worktree, "switch", "-q", "greeting");
+  await run.run();
+  assert.equal(run.git("show", "greeting: new.txt"), "abc");
+  assert.equal(run.trace.some(e => e.kind === "ask"), false);
+});
+
+for (const pause of ["before save", "after save", "different tree", "human admit", "symlink"]) {
+  test(`v3 verifies a commit missing from the journal: ${pause}`, async (t) => {
+    const run = await taskReview(t, pause === "human admit"
+      ? cwd => writeFileSync(join(cwd, "message"), "regated") : undefined);
+    if (pause === "human admit") run.script["review-decide-1-1"] = { choice: "admit", reason: "Verified" };
+    if (pause === "symlink") {
+      await run.run({ before: "gates-1-1" });
+      symlinkSync("message", join(run.worktree, "link"));
+    }
+    if (pause === "after save") {
+      await run.run({ after: "commit-1-1" });
+      run.journal.delete("commit-1-1");
+    } else {
+      await run.run({ before: "commit-1-1" });
+      if (pause === "different tree") writeFileSync(join(run.worktree, "message"), "unexpected");
+      run.git("-C", run.worktree, "add", "--all");
+      run.git("-C", run.worktree, "commit", "-qm", "Generate report");
+    }
+    const sha = run.git("rev-parse", "greeting");
+    await run.run();
+    if (pause === "different tree") {
+      assert.equal(run.trace.find(e => e.kind === "ask").askKind, "review-incomplete");
+      assert.equal(run.git("rev-parse", "greeting"), run.git("rev-parse", "main"));
+    } else {
+      assert.equal(run.trace.filter(e => e.kind === "ask").length, pause === "human admit" ? 1 : 0);
+      assert.equal(run.git("rev-parse", "greeting"), sha);
+      const saved = await B.load(run.worktree, "hello", "");
+      assert.equal(B.find(saved, task.id)?.commit, sha);
+      assert.deepEqual(run.journal.get("commit-1-1"), saved);
+    }
+  });
+}
+
+for (const edit of ["none", "unstaged", "untracked", "staged"]) {
+  test(`v3 checks interrupted staging before commit with edits: ${edit}`, async (t) => {
+    const run = await taskReview(t);
+    await run.run({ before: "commit-1-1" });
+    if (edit === "staged") writeFileSync(join(run.worktree, "message"), "changed");
+    run.git("-C", run.worktree, "add", "--all");
+    if (edit === "unstaged") writeFileSync(join(run.worktree, "message"), "changed");
+    if (edit === "untracked") writeFileSync(join(run.worktree, "extra"), "changed");
+    await run.run();
+    assert.equal(run.trace.some(e => e.askKind === "review-incomplete"), edit !== "none");
+    assert.equal(run.git("rev-list", "--count", "main..greeting"), edit === "none" ? "1" : "0");
+  });
+}
+
+for (const failure of ["timeout", "symlink", "conflict", "nested repository"]) {
   test(`v3 still delivers full material and exact ignored hints after capture ${failure}`, async (t) => {
     const run = await taskReview(t);
-    await run.run({ before: "review-1-1-prepare" });
+    await run.run({ before: failure === "timeout" ? "review-1-1-prepare" : "gates-1-1" });
     if (failure === "timeout") {
       t.mock.method(AbortSignal, "timeout", (ms: number) => {
         assert.equal(ms, 60_000);
         return AbortSignal.abort();
       });
+    } else if (failure === "nested repository") {
+      run.git("-C", run.worktree, "init", "-q", "nested");
+      run.git("-C", join(run.worktree, "nested"), "commit", "--allow-empty", "-qm", "Nested");
     } else if (failure === "symlink") {
       symlinkSync("message", join(run.worktree, "link"));
     } else {
@@ -526,11 +639,12 @@ for (const failure of ["timeout", "symlink", "conflict"]) {
     const { mode, reference, reason, material } = run.prepared();
     assert.equal(mode, "full");
     assert.equal(reference, null);
-    assert.match(reason, failure === "timeout" ? /timed out/ : /capture unavailable/);
+    assert.match(reason, failure === "timeout" ? /timed out/ : failure === "nested repository" ? /hash unavailable/ : /capture unavailable/);
     assert.match(material, /" report.csv"/);
     assert.equal(run.trace.filter(e => e.kind === "agent" && e.brief.includes(material)).length, 3);
     assert.equal(run.trace.some(e => e.kind === "ask"), false);
     assert.ok(run.journal.has("commit-1-1"));
+    assert.equal(run.trace.find(e => e.name === "gates-1-1").result.state.tree, run.git("rev-parse", "greeting^{tree}"));
   });
 }
 

@@ -2,7 +2,7 @@
 // (latin1) for map keys, and use the original bytes for Git and the filesystem.
 import { spawn } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";
-import { lstat, mkdtemp, readFile, readlink, rm } from "node:fs/promises";
+import { copyFile, lstat, mkdtemp, readFile, readlink, rm } from "node:fs/promises";
 import { join } from "node:path";
 
 type Options = { stdin?: Buffer; env?: NodeJS.ProcessEnv; maxBytes?: number; signal?: AbortSignal };
@@ -148,6 +148,32 @@ const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const privateDirectory = async (git: Git) => {
   const gitDir = (await git(["rev-parse", "--absolute-git-dir"])).subarray(0, -1);
   return mkdtemp(join(new TextDecoder("utf-8", { fatal: true }).decode(gitDir), "ralph-"));
+};
+
+// Predict commitAll from the real index, without restoring missing historical review objects.
+export const commitTree = async (cwd: string, stagedOnly = false) => {
+  const git = reader(cwd);
+  const dir = await privateDirectory(git);
+  try {
+    const path = async (name: string) =>
+      (await git(["rev-parse", "--path-format=absolute", "--git-path", name])).subarray(0, -1).toString();
+    const index = join(dir, "index");
+    await copyFile(await path("index"), index);
+    const privateGit = reader(cwd, undefined, {
+      GIT_INDEX_FILE: index,
+      GIT_OBJECT_DIRECTORY: dir,
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(await path("objects")),
+    });
+    if (stagedOnly) {
+      if ((await privateGit(["diff", "--raw", "-z", "--ignore-submodules=none", "--"])).length
+        || (await untracked(privateGit)).length) return null;
+    } else {
+      await privateGit(["add", "--all", "--no-warn-embedded-repo"]);
+    }
+    return (await privateGit(["write-tree"])).toString().trim();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 };
 
 const capture = async (cwd: string, base: string, previous?: string, signal?: AbortSignal) => {
