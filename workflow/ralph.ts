@@ -33,7 +33,7 @@ import { io } from "./lib/io.ts";
 import { ralphModels, readModelsFile } from "./lib/models.ts";
 import * as Progress from "./lib/progress.ts";
 import { restoreRecords, saveRecords } from "./lib/records.ts";
-import { Compliance, DispatchDone, Json, Payload, RalphModels, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
+import { Compliance, DispatchDone, Json, Payload, PayloadV3, RalphModels, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
 
 const { workflow, step, agent, ask, stop, title, tags } = T3;
 
@@ -62,11 +62,11 @@ const complianceGaps = (report: ComplianceReport): { gaps: string[] } | { invali
 
 // ---- workflow ------------------------------------------------------------------------------
 
-export default workflow(
+const ralph = (version: 2 | 3) => workflow(
   "ralph",
   {
-    version: 2,
-    payload: Payload,
+    version,
+    payload: version === 2 ? Payload : PayloadV3,
     asks: {
       blocked: "Worker blocked",
       "dispatcher-failed": "Dispatcher could not run",
@@ -812,3 +812,5 @@ export default workflow(
     return yield* done("partial", cycles);
   }),
 );
+
+export default [ralph(2), ralph(3)];

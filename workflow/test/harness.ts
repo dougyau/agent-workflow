@@ -104,8 +104,12 @@ export function harness(definition: Definition, input: object, script: Script) {
         if (until && "before" in until && until.before === name) throw pause;
         const result = json(await execute());
         journal.set(name, result);
-        const question = kind === "ask" && "kind" in options ? { askKind: options.kind } : {};
-        trace.push({ ...options, ...question, kind, name, result });
+        if (kind === "ask" && "kind" in options) {
+          const { kind: askKind, ...rest } = options;
+          trace.push({ kind, name, ...rest, askKind, result });
+        } else {
+          trace.push({ kind, name, ...options, result });
+        }
         if (until && "after" in until && until.after === name) throw pause;
         return json(result);
       },

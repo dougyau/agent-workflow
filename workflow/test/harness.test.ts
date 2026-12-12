@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import * as B from "../lib/backlog.ts";
 import { harness, loadWorkflow, T3 } from "./harness.ts";
 import { effect, Effect, Option, Schema } from "./shims.ts";
 
@@ -52,7 +53,7 @@ function council(prefix: string) {
 function golden(name: string, root: string, trace: unknown[]) {
   const file = new URL(`./${name}.json`, import.meta.url);
   const actual = JSON.stringify(trace, null, 2).replaceAll(root, "<root>") + "\n";
-  assert.deepEqual(JSON.parse(actual), JSON.parse(readFileSync(file, "utf8")));
+  assert.equal(actual, readFileSync(file, "utf8"));
 }
 
 const task = {
@@ -93,6 +94,45 @@ for (const until of [undefined, { before: "setup" }, { after: "review-1-1-member
     golden("ralph-v2", root, run.trace);
   });
 }
+
+test("implicit Ralph starts accept optional cache paths only in v3", async () => {
+  const v2 = await loadWorkflow("../ralph.ts", 2);
+  const current = await loadWorkflow("../ralph.ts");
+  assert.equal(current.version, 3);
+  const input = { repo: "/repo", spec: "hello.md" };
+  assert.ok("properties" in v2.payload && typeof v2.payload.properties === "object");
+  assert.deepEqual(current.payload, {
+    ...v2.payload,
+    properties: { ...v2.payload.properties, reviewCachePaths: Schema.Array(Schema.String) },
+  });
+  assert.throws(() => harness(current, { ...input, reviewCachePaths: [1] }, {}), /schema/);
+  const run = harness(current, { ...input, reviewCachePaths: ["build/cache", "test cache"] }, {});
+  assert.deepEqual(await run.run({ before: "setup" }), { paused: { before: "setup" } });
+});
+
+test("v2 and implicit v3 setup preserve v1 history, progress and stall eligibility", async (t) => {
+  const { root, repo, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const digest = B.digest("Greeting");
+  const selection = { select: task.id, acceptance: null, guide: null, reason: "Greeting", changes: [] };
+  const added = B.applySelection(B.empty("hello", digest), {
+    ...selection, changes: [{ kind: "add", task, reason: "Greeting" }],
+  }, digest, 1);
+  assert.ok(added.ok);
+  const stalled = B.endCycle(added.backlog, task.id, 1, "stall", "No progress");
+  await B.save(worktree, stalled);
+  for (const version of [2, undefined]) {
+    const run = harness(await loadWorkflow("../ralph.ts", version), { repo, worktree, spec: "hello.md" }, {});
+    await run.run({ after: "setup" });
+    const loaded = run.trace.at(-1).result.backlog;
+    assert.deepEqual(loaded, { ...stalled, base: git("rev-parse", "HEAD") });
+    const result = B.applySelection(loaded, selection, digest, 2);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.reason, /without changing its definition/);
+  }
+});
 
 test("standalone review matches the original council trace", async (t) => {
   const { root, repo } = checkout(t);

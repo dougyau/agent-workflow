@@ -54,6 +54,7 @@ t3 workflow start ralph --key <key> --input '<json>'
 - `--key` names the run. Starting again with the same key returns the same run,
   even after it ended. Use `<spec-id>-<n>` and a new `n` for a new run of the same
   spec. If the start command itself has to be repeated, reuse the key.
+- New runs default to v3. Pending v2 runs keep their original inputs.
 - Input (JSON):
 
   | Field | Required | Meaning |
@@ -65,6 +66,7 @@ t3 workflow start ralph --key <key> --input '<json>'
   | `maxCycles` | no | A fixed limit of cycles for this run. Default: 2 per task in the backlog, plus 3, recounted each cycle. |
   | `maxAttempts` | no | Worker attempts per task per cycle. Default 3. |
   | `review` | no | Council reviews of each task and of the final branch. Default `true`. Acceptance and compliance run either way. |
+  | `reviewCachePaths` | no | v3 only. Array of checkout-relative strings naming ignored build or test caches outside the requested output. Pass only paths the person explicitly declares at launch for this run. Never infer, extend or inherit the list. |
   | `maxRepairs` | no | Repairs after the council asks for one, before the task is rejected. Default 5. |
   | `notes` | no | Notes for the dispatcher, workers and checks, ranked like a person's answers: host facts, rulings, what an earlier attempt learned. Added to the backlog once. |
   | `thread` | no | This thread's id, from `$T3CODE_THREAD_ID`. The run sends it each cycle's result, each question and the end. |

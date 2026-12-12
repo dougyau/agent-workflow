@@ -11,7 +11,7 @@ export const Model = Schema.Struct({
   ),
 });
 
-export const Payload = Schema.Struct({
+const payloadFields = {
   /** Absolute path of the repository, registered as a T3 project. */
   repo: Schema.String,
   /** The spec: a Markdown file, absolute or relative to `repo`. Its name (without .md) is the spec id. */
@@ -41,6 +41,14 @@ export const Payload = Schema.Struct({
    * question and the end as JSON.
    */
   thread: Schema.optional(Schema.String),
+};
+
+// Pending v2 runs keep their original input, even before setup.
+export const Payload = Schema.Struct(payloadFields);
+export const PayloadV3 = Schema.Struct({
+  ...payloadFields,
+  /** Only the person launching this run may declare ignored build or test cache paths. Never inherited. */
+  reviewCachePaths: Schema.optional(Schema.Array(Schema.String)),
 });
 
 export const Gate = Schema.Struct({

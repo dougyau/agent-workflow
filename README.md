@@ -199,6 +199,11 @@ t3 workflow start ralph --key <spec-id> \
   turn of the thread's agent, which shows the user what matters; T3 has no way
   to post into a thread without one. A message goes out while the next agent
   works; one that waits more than 10 minutes behind another turn is dropped.
+- New runs default to Ralph v3. Pending v2 runs keep their original inputs.
+  Only the person launching a v3 run may supply `reviewCachePaths`, an optional
+  array of checkout-relative strings naming ignored build or test caches outside
+  the requested output. Ralph records the list for that run only. It never
+  infers or inherits paths.
 - Optional: `maxCycles` (a fixed limit; default 2 per task plus 3), `maxAttempts`
   (3), `review` (true; false skips the council, not acceptance or compliance),
   `maxRepairs` (5), and `dispatcher` / `worker` / `compliance` as
