@@ -142,8 +142,14 @@ const verifyAbsent = async (cwd: string, path: string) => {
   }
 };
 
+const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
+const privateDirectory = async (git: Git) => {
+  const gitDir = (await git(["rev-parse", "--absolute-git-dir"])).subarray(0, -1);
+  return mkdtemp(join(new TextDecoder("utf-8", { fatal: true }).decode(gitDir), "ralph-"));
+};
+
 const capture = async (cwd: string, base: string, previous?: string, signal?: AbortSignal) => {
-  const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
   if (!objectId.test(base) || (previous !== undefined && !objectId.test(previous))) {
     throw new Error("Invalid capture reference");
   }
@@ -165,8 +171,7 @@ const capture = async (cwd: string, base: string, previous?: string, signal?: Ab
     }
   }
 
-  const gitDir = (await git(["rev-parse", "--absolute-git-dir"])).subarray(0, -1);
-  const dir = await mkdtemp(join(new TextDecoder("utf-8", { fatal: true }).decode(gitDir), "ralph-"));
+  const dir = await privateDirectory(git);
   try {
     const privateGit = reader(cwd, signal, { GIT_INDEX_FILE: join(dir, "index") });
     await privateGit(["read-tree", base]);
@@ -219,3 +224,60 @@ const capture = async (cwd: string, base: string, previous?: string, signal?: Ab
 
 export const captureTree = (cwd: string, base: string, previous?: string, signal?: AbortSignal) =>
   capture(cwd, base, previous, signal).catch(() => null);
+
+const artifactLimit = 60_000;
+
+const compareTrees = async (cwd: string, from: string, to: string, signal?: AbortSignal) => {
+  const env = { GIT_NO_REPLACE_OBJECTS: "1" };
+  const git = reader(cwd, signal, env);
+  for (const tree of new Set([from, to])) {
+    if (!objectId.test(tree) || (await git(["cat-file", "-t", tree])).toString() !== "tree\n") {
+      throw new Error("Invalid capture tree");
+    }
+  }
+  // Diff skips shared subtrees and read-tree can succeed with missing blobs.
+  await git(["rev-list", "--objects", "--quiet", from, to]);
+  const artifact: Git = async (args) => {
+    // Each UTF-16 unit encodes to at most three UTF-8 bytes.
+    const result = await readGit(cwd, args, { signal, env, maxBytes: 3 * artifactLimit });
+    if (result.overflow) throw new Error("Comparison artifact exceeds budget");
+    return result.bytes;
+  };
+  const raw = await changes(artifact, from, to);
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  const inventory = JSON.stringify([...raw].map(([path, entry]) => [decoder.decode(bytes(path)), entry]));
+  if (inventory.length > artifactLimit) throw new Error("Inventory exceeds budget");
+  if (from === to) return { mode: "incremental" as const, inventory, delta: "", reason: "No verified differences between these states." };
+
+  const patch = await artifact([
+    "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--full-index", from, to, "--",
+  ]);
+  const delta = decoder.decode(patch);
+  if (delta.length > artifactLimit) throw new Error("Delta exceeds budget");
+  if (!raw.size || !delta || delta.includes("\0")) throw new Error("Missing or binary delta");
+
+  const dir = await privateDirectory(git);
+  try {
+    const index = reader(cwd, signal, { ...env, GIT_INDEX_FILE: join(dir, "index") });
+    await index(["read-tree", from]);
+    const apply = ["apply", "--cached", "--whitespace=nowarn"];
+    const stats = fields(await index([...apply, "--numstat", "-z", "--apply"], patch));
+    for (const row of stats) {
+      const match = /^\d+\t\d+\t(.+)$/s.exec(row);
+      if (!match || !raw.delete(match[1])) throw new Error("Binary or unexpected patch entry");
+    }
+    if (raw.size || (await index(["write-tree"])).toString().trim() !== to) {
+      throw new Error("Incomplete delta");
+    }
+    await index([...apply, "--reverse"], patch);
+    if ((await index(["write-tree"])).toString().trim() !== from) throw new Error("Irreversible delta");
+    return { mode: "incremental" as const, inventory, delta, reason: "Verified text delta." };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+};
+
+export const treeDelta = (cwd: string, from: string, to: string, signal?: AbortSignal) =>
+  compareTrees(cwd, from, to, signal).catch((error) => ({
+    mode: "full" as const, reason: error instanceof Error ? error.message : "Tree comparison failed",
+  }));

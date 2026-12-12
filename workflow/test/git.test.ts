@@ -8,7 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { captureTree, readGit, untrackedHash } from "../lib/capture.ts";
+import { captureTree, readGit, treeDelta, untrackedHash } from "../lib/capture.ts";
 import { runShell } from "../lib/exec.ts";
 import {
   commitAll,
@@ -272,11 +272,30 @@ test("independent live trees survive soft reset, partial revert, return to HEAD 
     move: ["100644", "x"],
     mode: ["100644", "x"],
   };
+  const copy = join(scratch, "apply");
+  gitIn(initial.dir, "worktree", "add", "-q", "--detach", copy, base);
   const check = async (expected: Record<string, string[]>, previous?: string) => {
     const before = await snapshot(dir, true);
     const [one, two] = await Promise.all([captureTree(dir, base, previous), captureTree(dir, base, previous)]);
-    assert.deepEqual(await snapshot(dir), before);
     assert.ok(one);
+    if (previous) {
+      const result = await treeDelta(dir, previous, one.tree);
+      assert.ok(result.mode === "incremental", result.reason);
+      if (previous === one.tree) {
+        assert.equal(result.delta, "");
+        assert.match(result.reason, /no verified differences/i);
+      } else {
+        if (expected.remove && expected["forced.log"]) {
+          assert.ok((result.delta.match(/^@@ /gm) ?? []).length >= 4);
+        }
+        execFileSync("git", ["apply", "--index", "--whitespace=nowarn"], { cwd: copy, input: result.delta });
+      }
+      assert.deepEqual(inspectTree(copy, gitIn(copy, "write-tree").toString().trim()), expected);
+      gitIn(copy, "diff", "--exit-code");
+    } else {
+      gitIn(copy, "read-tree", "--reset", "-u", one.tree);
+    }
+    assert.deepEqual(await snapshot(dir), before);
     assert.deepEqual(two, one);
     assert.deepEqual(inspectTree(dir, one.tree), expected);
     assert.equal(one.untrackedHash, await untrackedHash(dir));
@@ -289,14 +308,17 @@ test("independent live trees survive soft reset, partial revert, return to HEAD 
   gitIn(dir, "commit", "-qm", "worker");
   gitIn(dir, "reset", "--soft", base);
   writeFileSync(join(dir, "forced.log"), "live A");
-  writeFileSync(join(dir, "tracked"), "FIRST\nmiddle\nLAST\n");
+  const middle = "unchanged\n".repeat(10);
+  const textA = `FIRST\n${middle}LAST\n`;
+  const textB = `first\n${middle}修正 🐈  \n`;
+  writeFileSync(join(dir, "tracked"), textA);
   rmSync(join(dir, "remove"));
   renameSync(join(dir, "move"), join(dir, "移動 "));
   chmodSync(join(dir, "mode"), 0o755);
   writeFileSync(join(dir, " new.txt"), "abc ");
   const stateA = {
     ".gitignore": original[".gitignore"],
-    tracked: ["100644", "FIRST\nmiddle\nLAST\n"],
+    tracked: ["100644", textA],
     "forced.log": ["100644", "live A"],
     "移動 ": ["100644", "x"],
     mode: ["100755", "x"],
@@ -304,10 +326,10 @@ test("independent live trees survive soft reset, partial revert, return to HEAD 
   };
   const a = await check(stateA);
   writeFileSync(join(dir, "forced.log"), "live B");
-  writeFileSync(join(dir, "tracked"), "first\nmiddle\nLAST\n");
+  writeFileSync(join(dir, "tracked"), textB);
   write(dir, "remove");
   const b = await check({
-    ...stateA, remove: original.remove, tracked: ["100644", "first\nmiddle\nLAST\n"], "forced.log": ["100644", "live B"],
+    ...stateA, remove: original.remove, tracked: ["100644", textB], "forced.log": ["100644", "live B"],
   }, a);
   gitIn(dir, "restore", "--staged", "--worktree", ".");
   rmSync(join(dir, " new.txt"));
@@ -408,4 +430,87 @@ test("byte paths and a staged deletion reappearing untracked retain exact conten
     .find((line) => line.endsWith("\t" + name.toString("latin1")));
   assert.ok(row);
   assert.deepEqual(gitIn(dir, "cat-file", "blob", row.split("\t")[0].split(" ")[2]), content);
+});
+
+const expectFull = (result: Awaited<ReturnType<typeof treeDelta>>) => {
+  assert.equal(result.mode, "full");
+  assert.ok(result.reason);
+  assert.equal("delta" in result, false);
+};
+
+test("delta falls back without a prefix on binary, unreadable or missing data", async () => {
+  const { dir, base } = baseRepo();
+  const a = gitIn(dir, "rev-parse", "HEAD^{tree}").toString().trim();
+  writeFileSync(join(dir, "tracked"), "text change\n");
+  writeFileSync(join(dir, "z"), Buffer.from([0, 1]));
+  const binary = await captureTree(dir, base);
+  assert.ok(binary);
+  expectFull(await treeDelta(dir, a, binary.tree));
+  writeFileSync(join(dir, "z"), Buffer.from([255]));
+  const invalid = await captureTree(dir, base);
+  assert.ok(invalid);
+  expectFull(await treeDelta(dir, a, invalid.tree));
+  rmSync(join(dir, "z"));
+  const b = await captureTree(dir, base);
+  assert.ok(b);
+  expectFull(await treeDelta(dir, a, b.tree, AbortSignal.abort()));
+  const oid = gitIn(dir, "rev-parse", b.tree + ":tracked").toString().trim();
+  rmSync(join(dir, ".git", "objects", oid.slice(0, 2), oid.slice(2)));
+  gitIn(dir, "cat-file", "-e", b.tree);
+  expectFull(await treeDelta(dir, b.tree, a));
+  expectFull(await treeDelta(dir, b.tree, b.tree));
+});
+
+test("delta budget counts UTF-16 units including the final newline", async () => {
+  const { dir, base } = baseRepo();
+  const a = gitIn(dir, "rev-parse", "HEAD^{tree}").toString().trim();
+  const patch = (tree: string) => gitIn(dir, "diff", "--full-index", a, tree, "--").toString();
+  const makeTree = async (padding: number) => {
+    writeFileSync(join(dir, "tracked"), "🐈漢" + "x".repeat(padding) + "  \n");
+    const capture = await captureTree(dir, base);
+    assert.ok(capture);
+    return capture.tree;
+  };
+  const overhead = patch(await makeTree(0)).length;
+  for (const size of [59_999, 60_000, 60_001]) {
+    const b = await makeTree(size - overhead);
+    const expected = patch(b);
+    assert.equal(expected.length, size);
+    const result = await treeDelta(dir, a, b);
+    if (size > 60_000) expectFull(result);
+    else {
+      assert.ok(result.mode === "incremental", result.reason);
+      assert.equal(result.delta, expected);
+      assert.ok(result.inventory.length < 60_000);
+    }
+  }
+});
+
+test("serialized inventory has an independent inclusive UTF-16 budget", async () => {
+  const { dir } = baseRepo();
+  const oid = gitIn(dir, "rev-parse", ":mode").toString().trim();
+  const entry = { oldMode: "100644", oldOid: oid, mode: "100755", oid };
+  const paths = Array.from({ length: 300 }, (_, i) => "🐈" + String(i).padStart(3, "0"));
+  const inventory = () => JSON.stringify(paths.map((path) => [path, entry]));
+  const makeTree = (mode: string) => {
+    gitIn(dir, "read-tree", "--empty");
+    const input = paths.map((path) => `${mode} ${oid}\t${path}\0`).join("");
+    execFileSync("git", ["update-index", "-z", "--index-info"], { cwd: dir, input });
+    return gitIn(dir, "write-tree").toString().trim();
+  };
+  const padding = 59_999 - inventory().length;
+  for (let i = 0; i < padding; i++) paths[i % paths.length] += "x";
+  for (const size of [59_999, 60_000, 60_001]) {
+    const a = makeTree(entry.oldMode);
+    const b = makeTree(entry.mode);
+    assert.equal(inventory().length, size);
+    assert.ok(gitIn(dir, "diff", "--full-index", a, b, "--").toString().length < 60_000);
+    const result = await treeDelta(dir, a, b);
+    if (size > 60_000) expectFull(result);
+    else {
+      assert.ok(result.mode === "incremental", result.reason);
+      assert.equal(result.inventory, inventory());
+    }
+    paths[0] += "x";
+  }
 });
