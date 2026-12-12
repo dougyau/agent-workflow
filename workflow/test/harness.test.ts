@@ -271,6 +271,14 @@ test("v3 carries sourced criteria and current author evidence through repair and
   };
   const worker = event("worker-1-1");
   criteria(worker.brief);
+  assert.match(worker.brief, /each observable outcome.*most likely counterexample/);
+  assert.match(worker.brief, /interacting boundary conditions.*affected callers/);
+  const repair = event("worker-1-2").brief;
+  assert.match(repair, /Two lines[\s\S]*underlying cause[\s\S]*equivalent cases within this task's scope/);
+  assert.match(repair, /interactions with previous repairs/);
+  for (const name of ["worker-1-3", "worker-1-4"]) {
+    assert.doesNotMatch(event(name).brief, /For each admitted finding/);
+  }
   assert.equal(worker.model.options[0].value, "low");
   assert.equal(readFileSync(join(root, "t3.calls"), "utf8"), "reasoningEffort=medium\n");
   assert.match(worker.brief, /Maybe require a 5 MB limit/);
@@ -309,6 +317,8 @@ test("v3 carries sourced criteria and current author evidence through repair and
         assert.match(brief, /Greeting verified/);
         assert.match(brief, round === 1 ? /Extra line found/ : /One suggestion/);
       } else {
+        assert.match(brief, /reachable trigger and observable consequence[\s\S]*leaves required work undone/);
+        assert.match(brief, /Group symptoms with one cause[\s\S]*speculative hardening/);
         assert.doesNotMatch(brief, /Greeting verified|Extra line found|One suggestion/);
       }
     }

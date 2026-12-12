@@ -254,7 +254,11 @@ Return { work, status, remaining, findings?, handoff?, commitMessage? }:
   then a body on why, when the subject is not enough. Do not name the spec, the task id or the loop
   (attempts, gates, reviews), and add no trailers.
 
-${context.version === 3 ? section("Criteria", criteria) : ""}\
+${context.version === 3 ? section("Criteria", criteria + `
+Before reporting completion, identify what must stay true across valid inputs and state changes.
+Use focused checks to verify each observable outcome. Try the most likely counterexample,
+including interacting boundary conditions where relevant. Check affected callers and behavior
+the task must preserve. Reuse existing evidence where it suffices.`) : ""}\
 ${section("Guide for every task", backlog.guide ?? "")}\
 ${notesFor(context, "worker")}\
 ${section("Task", fenced(task))}\
@@ -312,8 +316,12 @@ Members independently verify the author's claim against the checkout. In synthes
 both members' findings with the evidence. The claim cannot substitute for T3's gate results.
 Trace each criterion to the changed code and its evidence. Check the most likely counterexample
 and affected callers. Use focused reads and checks. Repeat a passing gate only to resolve a
-specific doubt. For a defect, identify the trigger, observed result and violated requirement.
-Group symptoms with one cause and omit cosmetic suggestions.`) : ""}\
+specific doubt.
+Members: before submitting a finding, cite the requirement, existing guarantee or scope limit,
+show a reachable trigger and observable consequence, and explain how this change causes it or
+leaves required work undone. Group symptoms with one cause. Omit cosmetic suggestions, optional
+improvements, speculative hardening and requests to implement another task. Still flag work
+this change added outside its scope.`) : ""}\
 ${context.version === 3 ? section("Human notes", list(backlog.human)) : ""}\
 ${section("Author evidence", claim)}\
 ${context.version === 3 ? "## T3 gate results\n\n" : ""}\
@@ -329,13 +337,17 @@ ${recordedFor(backlog, context.version === 3
 ${spec(context)}`;
 };
 
-export const repair = (attempt: number, findings: string) => `\
+export const repair = (attempt: number, findings: string, version: 2 | 3 = 2) => `\
 Attempt ${attempt} on the same task. Your change passed the gates, but a review council found problems
 that must be fixed before it can be committed:
 
 ${findings}
 
-Fix exactly these. A completeness finding is a requirement still missing; a scope finding is work to
+${version === 3 ? `For each admitted finding, identify the violated rule and the underlying cause. Treat the example
+as a counterexample to that rule. Fix the cause for equivalent cases within this task's scope.
+Check the reported case, adjacent boundaries and interactions with previous repairs. Preserve
+working behavior. Avoid unrelated changes and speculative generalization.
+` : "Fix exactly these. "}A completeness finding is a requirement still missing; a scope finding is work to
 remove. Do not add tests, helpers or other changes beyond what the fixes need. The workflow runs the
 gates and the review again afterwards. When a finding comes from a rule that holds beyond this task,
 add that rule to the notes file, so later tasks follow it from the start. Return the same shape as before.`;

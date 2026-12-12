@@ -554,7 +554,7 @@ const ralph = (version: 2 | 3) => workflow(
             ? {
                 thread,
                 brief: (repairFindings
-                  ? Brief.repair(attempt, repairFindings)
+                  ? Brief.repair(attempt, repairFindings, version)
                   : Brief.retry(attempt, previous, diagnosis)) + (version === 3 ? `\n\n${Brief.updateEvidence}` : ""),
                 returns: WorkerResult,
                 timeout: "4 hours",
