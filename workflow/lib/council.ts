@@ -97,7 +97,7 @@ export interface RoundInput {
   readonly synthesizer?: Core.ModelChoice;
   readonly threshold: number;
   /** For a round after fixes: what earlier rounds admitted, discarded and what changed since. */
-  readonly prior?: string;
+  readonly prior?: Core.Prior;
 }
 
 export interface RoundResult {

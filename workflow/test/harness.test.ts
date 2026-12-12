@@ -291,3 +291,90 @@ test("v3 carries sourced criteria and current author evidence through repair and
     }
   }
 });
+
+for (const failure of ["member", "synthesis", "mutation", "member then confirmed"]) {
+  test(`v3 retries the full task with provisional hints after ${failure}`, async (t) => {
+    const { repo } = checkout(t);
+    writeFileSync(join(repo, "hello.md"), "# Greeting\nWrite exactly one line, hello.\n");
+    const confirmed = failure === "member then confirmed";
+    let worktree: string;
+    const worker = (message: string) => () => {
+      writeFileSync(join(worktree, "message"), message);
+      if (confirmed) writeFileSync(join(worktree, "banner"), "Unrequested banner");
+      return { status: "complete", work: "Updated greeting", remaining: [], commitMessage: "Greet readers" };
+    };
+    const failed = { outcome: "failed", reason: "Offline" };
+    const minor = { dimension: "correctness", severity: "minor", claim: "Missing fallback", evidence: "Empty locale" };
+    const followUp = "Handle empty locale on the base";
+    const discard = { id: "m1-1", decision: "discard", classification: "out-of-scope",
+      requirement: null, reason: "Already on base", followUp };
+    const synthesis = { dispositions: [discard], conflict: null, summary: "Outside this task" };
+    const run = harness(await loadWorkflow("../ralph.ts"), { repo, spec: "hello.md", maxCycles: 1 }, {
+      "dispatcher-1": ({ workspace }) => {
+        worktree = workspace!.worktreePath;
+        writeFileSync(join(worktree, ".ralph/hello.dispatch.json"), JSON.stringify({
+          changes: [{ kind: "add", task, reason: "Greeting" }],
+          select: task.id, reason: "Greeting", acceptance: null, guide: null,
+        }));
+        return { summary: "Greeting" };
+      },
+      "worker-1-1": worker("hello\nextra\n"),
+      ...council("review-1-1"),
+      "review-1-1-member-2": { scores, summary: "Extra line",
+        findings: [{ ...minor, severity: "major", claim: "Two lines", evidence: "Line 2" }] },
+      "review-1-1-synthesis": {
+        dispositions: [
+          ...council("review-1-1")["review-1-1-synthesis"].dispositions,
+          { id: "m2-1", decision: "include", classification: "scoped-defect", requirement: "Greeting", reason: "One line" },
+        ], conflict: null, summary: "Fix line count",
+      },
+      "worker-1-2": worker("hello\n"),
+      "review-1-2-member-1": ({ workspace }) => {
+        if (failure === "mutation") writeFileSync(join(workspace!.worktreePath, "message"), "hello\n\n");
+        return { scores, summary: "Locale issue", findings: [minor] };
+      },
+      "review-1-2-member-2": failure.startsWith("member") ? failed : { scores, summary: "OK", findings: [] },
+      "review-1-2-synthesis": failure === "synthesis" ? failed : synthesis,
+      "review-decide-1-2": { choice: "retry" },
+      "review-1-3-member-1": { scores, summary: "Rechecked locale", findings: [minor] },
+      "review-1-3-member-2": { scores, summary: "Checked scope", findings: confirmed ? [
+        { dimension: "scope", severity: "major", file: "banner", claim: "Extra banner", evidence: "Only message requested" },
+      ] : [] },
+      "review-1-3-synthesis": confirmed ? {
+        ...synthesis, dispositions: [discard, { id: "m2-1", decision: "include", classification: "scoped-defect",
+          requirement: "Greeting", reason: "Banner outside scope" }],
+      } : { ...synthesis, dispositions: [{ ...discard, followUp: null, reason: "Not reproduced" }] },
+      "worker-1-3": () => {
+        rmSync(join(worktree, "banner"));
+        return { status: "complete", work: "Removed banner", remaining: [], commitMessage: "Greet readers" };
+      },
+      ...council("review-1-4"),
+    });
+    await run.run();
+    const event = (name: string) => run.trace.find((entry) => entry.name === name);
+    assert.equal(event("review-1-2-check").result.mutated, failure === "mutation");
+    assert.equal(event("review-decide-1-2").askKind, "review-incomplete");
+    assert.equal(event("regate-1-2").result.gates[0].status, "pass");
+    for (const role of ["member-1", "member-2", "synthesis"]) {
+      const brief = event(`review-1-3-${role}`).brief;
+      assert.doesNotMatch(brief, /Already recorded for later|Earlier rounds already reviewed/);
+      const history = brief.split("## Earlier rounds")[1].split("## ")[0];
+      assert.match(history, /Admitted, to be fixed:\n- .*Two lines/);
+      assert.match(history, /Discarded:\n- .*Use uppercase/);
+      assert.match(history, /Keep valid discards unless new evidence/);
+      const hints = history.split("Round 2: incomplete.")[1];
+      assert.match(hints, /Provisional hints.*raise these again.*minor findings/);
+      assert.match(hints, /minor: Missing fallback \(Empty locale\)/);
+      assert.doesNotMatch(hints, /Admitted, to be fixed|Discarded:/);
+      assert.equal(hints.includes(followUp), failure !== "synthesis");
+      assert.match(history, /Review the full change. Assume no coverage for this attempt/);
+      assert.match(history, /"nit" only if .*unchanged since a valid round covered it in the same scope/);
+      assert.match(history, /Major and blocker findings remain admissible anywhere in the change/);
+    }
+    if (confirmed) {
+      assert.match(event("worker-1-3").brief, /Extra banner/);
+      assert.match(event("review-1-4-member-1").brief, /Already recorded for later[\s\S]*Handle empty locale/);
+    }
+    assert.deepEqual(event(confirmed ? "commit-1-3" : "commit-1-2").result.followUps ?? [], confirmed ? [followUp] : []);
+  });
+}

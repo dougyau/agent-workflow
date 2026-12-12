@@ -140,8 +140,12 @@ Each cycle:
    - `conflict` (the task cannot be done as defined, for example its goal
      needs something the spec excludes): no repair; the task goes back to the
      dispatcher with the reason.
-   - `incomplete` (a reviewer failed or changed the checkout): asks a person
-     whether to retry the round, commit anyway, discard the attempt or stop.
+   - `incomplete` (a member or synthesis failed, or a reviewer changed the
+     checkout): asks a person whether to retry the round, commit anyway,
+     discard the attempt or stop. In v3 a retry reviews the full change.
+     The incomplete round provides hints only. Reviewers can raise them
+     again, and only a valid round can record a follow-up. Earlier valid
+     decisions still apply unless new evidence or a change warrants reopening them.
 
    A finding the synthesis discards because it is real but outside the change
    (already on the base, or other work) becomes a follow-up in the backlog. The

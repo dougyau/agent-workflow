@@ -203,9 +203,16 @@ export const repairText = (round: RoundSummary) =>
     .join("\n");
 
 /** Earlier rounds and the repair since, for the next round's members. */
-export const priorText = (rounds: ReadonlyArray<RoundSummary>, changes: string) =>
+export const priorText = (rounds: ReadonlyArray<RoundSummary>, changes: string, provisionalIncomplete = false) =>
   [
     ...rounds.map((round, index) => {
+      if (provisionalIncomplete && round.verdict === "incomplete") {
+        return [
+          `Round ${index + 1}: incomplete. Provisional hints only. You may raise these again, including minor findings.`,
+          ...round.findings.map((finding) => `- [${finding.id}] ${finding.severity}${where(finding)}: ${finding.claim} (${finding.evidence})`),
+          ...followUps(round).map((text) => `- Possible follow-up: ${text}`),
+        ].join("\n");
+      }
       const lines = (decision: Disposition["decision"]) =>
         withDecision(round, decision).map(({ finding, disposition }) => `- [${finding.id}] ${finding.claim} (${disposition.reason})`);
       const admitted = lines("include");
@@ -247,12 +254,32 @@ const section = (heading: string, body: string | undefined) =>
 const targetSection = (target: Target, material: string) =>
   `${section(`Target: ${target.kind}`, `${target.reference}${target.base ? ` (against ${target.base})` : ""}`)}${section("Material", material)}`;
 
+export type Prior = string | { readonly taskHistory: string };
+
+export const taskPrior = (rounds: ReadonlyArray<RoundSummary>, claim: string): Prior => ({
+  taskHistory: [
+    priorText(rounds, "", true),
+    claim,
+    rounds.at(-1)?.verdict === "incomplete"
+      ? "Review the full change. Assume no coverage for this attempt. Incomplete rounds establish no decisions, coverage or recorded follow-ups."
+      : "Review the repair and check the full change.",
+    `Only valid rounds bind. Verify admitted fixes and drop resolved findings.
+Keep valid discards unless new evidence or a later change makes the claim valid. Explain any reversal.
+Limit a new finding to "nit" only if the part is demonstrably unchanged since a valid round covered it in the same scope. Major and blocker findings remain admissible anywhere in the change.`,
+  ].join("\n\n"),
+});
+
+const earlierRounds = (prior: Prior | undefined, instructions: string) => {
+  if (!prior) return "";
+  return section("Earlier rounds", typeof prior === "string" ? `${prior}\n\n${instructions}` : prior.taskHistory);
+};
+
 export const memberBrief = (input: {
   readonly members: number;
   readonly target: Target;
   readonly material: string;
   readonly brief: string;
-  readonly prior?: string;
+  readonly prior?: Prior;
 }) => `\
 You are one of ${input.members} members of a review council. Each member uses a model from a
 different provider and reviews the same target independently; you will not see the others' reports.
@@ -307,7 +334,7 @@ Return { scores, summary, findings }:
   - "nit": wording, style, or precision that changes no one's decision.
   The evidence says why the severity fits. An empty list is a valid answer.
 
-${section("Earlier rounds", input.prior ? `${input.prior}\n\nCheck that what was admitted is fixed, and review what the repair changed. Do not raise again what was discarded unless you have new evidence. Earlier rounds already reviewed what the repair did not touch: a new finding there is at most a "nit", unless it is a blocker or a major.` : undefined)}\
+${earlierRounds(input.prior, `Check that what was admitted is fixed, and review what the repair changed. Do not raise again what was discarded unless you have new evidence. Earlier rounds already reviewed what the repair did not touch: a new finding there is at most a "nit", unless it is a blocker or a major.`)}\
 ${section("Brief", input.brief)}\
 ${targetSection(input.target, input.material)}`;
 
@@ -317,7 +344,7 @@ export const synthesisBrief = (input: {
   readonly brief: string;
   readonly reports: ReadonlyArray<{ readonly member: string; readonly report: MemberReport | null }>;
   readonly findings: ReadonlyArray<NumberedFinding>;
-  readonly prior?: string;
+  readonly prior?: Prior;
 }) => `\
 You are the synthesizer of a review council. ${input.reports.length} members from different providers
 reviewed the same target independently. You are read-only: do not edit files, commit, or delegate.
@@ -354,7 +381,7 @@ ${skills([
   ["verify-behavior", "mode review-diff: whether a finding's evidence holds"],
   ["scope-discipline", "whether a finding's demand traces to the brief"],
 ])}\
-${section("Earlier rounds", input.prior ? `${input.prior}\n\nKeep the decision an earlier round made on the same claim: what it discarded stays discarded, unless a member brings evidence that round did not have or the changes since made the claim true; say which in reason. What it admitted and the changes fixed is no longer a finding.` : undefined)}\
+${earlierRounds(input.prior, `Keep the decision an earlier round made on the same claim: what it discarded stays discarded, unless a member brings evidence that round did not have or the changes since made the claim true; say which in reason. What it admitted and the changes fixed is no longer a finding.`)}\
 ${section("Findings", JSON.stringify(input.findings, null, 2))}\
 ${section(
   "Member summaries",

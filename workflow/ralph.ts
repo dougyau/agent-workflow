@@ -633,11 +633,13 @@ const ralph = (version: 2 | 3) => workflow(
             synthesizer: models.review.synthesizer ?? undefined,
             threshold: models.review.threshold,
             prior: index === 1 ? undefined : version === 3
-              ? `${Core.priorText(rounds, "")}\n\n${claim}`
+              ? Core.taskPrior(rounds, claim)
               : Core.priorText(rounds, previous.work),
           }));
           rounds.push(round);
-          backlog = B.addFollowUps(backlog, Core.followUps(round));
+          if (version === 2 || round.verdict !== "incomplete") {
+            backlog = B.addFollowUps(backlog, Core.followUps(round));
+          }
           queued.push(
             noteOf(`progress-${cycle}-review-${index}`, cycle, {
               kind: "review",

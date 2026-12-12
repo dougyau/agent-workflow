@@ -146,7 +146,9 @@ The run stops and asks a person, under **Needs you**, when:
 - a review round could not finish (`review-decide-<cycle>-<round>`): `retry`,
   `admit` (commit anyway, reason required), `discard` or `stop`. If a reviewer
   changed the checkout, `retry` and `admit` first run the task's gates again,
-  and the attempt is discarded if they fail;
+  and the attempt is discarded if they fail. In v3, `retry` reviews the full
+  change. Findings and follow-ups from the incomplete round are provisional.
+  Reviewers can raise them again. Only a valid round records follow-ups;
 - the final phase's review or compliance check could not finish
   (`final-decide-<cycle>`): `retry` (run the final phase again), `accept`
   (finish as complete, reason required) or `stop`.
