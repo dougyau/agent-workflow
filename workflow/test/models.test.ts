@@ -1,6 +1,6 @@
 // Run: node --test workflow/test/
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -24,9 +24,11 @@ test("payload beats models.json beats the defaults", () => {
   assert.equal(reviewSettings({}, { threshold: 7 }).threshold, 7);
 });
 
-test("a missing file means defaults; invalid JSON fails loudly", async () => {
-  assert.deepEqual(await readModelsFile(join(tmpdir(), "no-such-models.json")), {});
-  const broken = join(tmpdir(), `models-${process.pid}.json`);
+test("a missing file means defaults; invalid JSON fails loudly", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ralph-models-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const broken = join(dir, "models.json");
+  assert.deepEqual(await readModelsFile(broken), {});
   await writeFile(broken, "{ nope");
   await assert.rejects(readModelsFile(broken), /not valid JSON/);
 });
