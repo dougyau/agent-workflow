@@ -74,3 +74,15 @@ test("follow-ups reach the dispatcher, and the reviews are told not to raise the
   }
   assert.doesNotMatch(Brief.review(context, backlog, task), /Already recorded for later/);
 });
+
+test("only v3 task reviews reconsider recorded defects brought into scope by the task", () => {
+  const kept = { ...backlog, followUps: ["Race already on base in poll.ts."] };
+  const v3 = { ...context, version: 3 as const };
+  const brief = Brief.review(v3, kept, task);
+  assert.match(brief, /## Already recorded for later\n\n.*Do not raise them again .*unless a change in this task makes one of them part of the change\..*normal severity\.\n\n- Race already on base/);
+  assert.equal(brief.match(/unless a change in this task/g)?.length, 1);
+  for (const review of [Brief.review({ ...context, version: 2 }, kept, task), Brief.finalReview(v3, kept)]) {
+    assert.match(review, /Do not raise them again as findings of this change\.\n\n- Race already on base/);
+    assert.doesNotMatch(review, /unless a change in this task/);
+  }
+});

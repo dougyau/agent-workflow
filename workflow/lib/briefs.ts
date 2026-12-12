@@ -278,12 +278,12 @@ ${diagnosis || "(no failure detail)"}
 
 Continue the task. Return the same shape as before.`;
 
-/** Defects a review already kept for later work, so the council does not raise them again. */
-const recordedFor = (backlog: Backlog) =>
+/** Defects a review already kept for later work. */
+const recordedFor = (backlog: Backlog, exception = "") =>
   section(
     "Already recorded for later",
     (backlog.followUps ?? []).length > 0
-      ? `Earlier reviews found these defects outside the change they reviewed and kept them for later work. Do not raise them again as findings of this change.\n\n${list(backlog.followUps ?? [])}`
+      ? `Earlier reviews found these defects outside the change they reviewed and kept them for later work. Do not raise them again as findings of this change${exception}.\n\n${list(backlog.followUps ?? [])}`
       : "",
   );
 
@@ -314,7 +314,9 @@ ${task.gates.map((gate) => `- ${gate.id}: ${gate.command}`).join("\n")}
 ${section("Task", fenced({ id: task.id, title: task.title, goal: task.goal, expectedResult: task.expectedResult, specRefs: task.specRefs }))}\
 ${section("Guide the dispatcher gave every task", backlog.guide ?? "")}\
 ${section("Other tasks", list(others))}\
-${recordedFor(backlog)}\
+${recordedFor(backlog, context.version === 3
+  ? " unless a change in this task makes one of them part of the change. In that case, review it at its normal severity"
+  : "")}\
 ${spec(context)}`;
 };
 
