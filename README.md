@@ -288,6 +288,29 @@ reviews. Compare the following distributions by version.
 `null` marks unavailable or inapplicable measurements. Check coverage before
 comparing runs. No new runs or savings threshold are required.
 
+#### Compare synthetic repairs
+
+From the repository root, run the paired v2 and v3 examples alongside the
+incomplete-journal checks. These use temporary repositories and scripted agents.
+
+```sh
+node --test workflow/test/measure.test.ts workflow/test/measure-synthetic.test.ts
+```
+
+Match JSON diagnostics by `control`. The negative balance is a major defect
+outside the repair delta. A wrong total in an ignored report and a changed
+binary attachment each force full review in v3. Each pair repeats one included
+finding and deliberately discards the missing currency. `missed` counts seeded
+defects absent from the included findings of the repair review.
+
+Compare `sentBytes` with `accumulatedBytes` from replaying the same preparation
+without a prior capture. `messageBytes` lists UTF-8 sizes for member 1, member 2
+and synthesis, in order. `prepareMs` times harness resumption through the repair
+prepare step. `bytesWritten` counts new Git object bytes retained during that
+step, excluding temporary writes. `journalBytes` measures the serialized harness
+journal through the repair check. These controls test delivery and counting.
+They cannot estimate real reviewer accuracy or predict time savings.
+
 ### `review`: council review
 
 The council skill (below) as a workflow, for automated use: members from at
