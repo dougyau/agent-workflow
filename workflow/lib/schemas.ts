@@ -132,11 +132,16 @@ export const ReviewSettings = Schema.Struct({
 });
 
 /** What the `models` step of ralph resolves, including the council it reviews each task with. */
-export const RalphModels = Schema.Struct({
+const modelFields = {
   dispatcher: Model,
   worker: Model,
   compliance: Model,
   review: ReviewSettings,
+};
+export const RalphModels = Schema.Struct(modelFields);
+export const RalphModelsV3 = Schema.Struct({
+  ...modelFields,
+  repairEfforts: Schema.optional(Schema.Array(Schema.Literals(["medium", "high"]))),
 });
 
 /** What the compliance agent returns: every obligation of the spec, and whether it is met. */

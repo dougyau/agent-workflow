@@ -36,6 +36,7 @@ export interface ModelsFile {
   readonly ralph?: {
     readonly dispatcher?: ModelChoice;
     readonly worker?: ModelChoice;
+    readonly adaptiveWorker?: boolean;
     /** Checks the finished branch against every obligation of the spec. */
     readonly compliance?: ModelChoice;
   };
@@ -67,13 +68,23 @@ export const readModelsFile = async (path = MODELS_FILE): Promise<ModelsFile> =>
 /** ralph's agents, and the council (from models.json's `review`) it reviews each task with. */
 export const ralphModels = (
   file: ModelsFile,
-  payload: { readonly dispatcher?: ModelChoice; readonly worker?: ModelChoice; readonly compliance?: ModelChoice },
-) => ({
-  dispatcher: payload.dispatcher ?? file.ralph?.dispatcher ?? DEFAULTS.ralph.dispatcher,
-  worker: payload.worker ?? file.ralph?.worker ?? DEFAULTS.ralph.worker,
-  compliance: payload.compliance ?? file.ralph?.compliance ?? DEFAULTS.ralph.compliance,
-  review: reviewSettings(file, {}),
-});
+  payload: { readonly dispatcher?: ModelChoice; readonly worker?: ModelChoice; readonly review?: boolean; readonly compliance?: ModelChoice },
+  version: 2 | 3 = 2,
+) => {
+  const worker = payload.worker ?? file.ralph?.worker ?? DEFAULTS.ralph.worker;
+  // Explicit selections stay fixed. Old journals never gain a new step on replay.
+  const adaptive = version === 3 && !payload.worker && payload.review !== false &&
+    (file.ralph?.adaptiveWorker ?? !file.ralph?.worker) &&
+    worker.instanceId === "codex" && worker.model === ASTRA.model &&
+    worker.options?.length === 1 && worker.options[0].id === "reasoningEffort" && worker.options[0].value === "medium";
+  return {
+    dispatcher: payload.dispatcher ?? file.ralph?.dispatcher ?? DEFAULTS.ralph.dispatcher,
+    worker: adaptive ? { ...worker, options: [{ id: "reasoningEffort", value: "low" }] } : worker,
+    ...(adaptive ? { repairEfforts: ["medium", "high"] } : {}),
+    compliance: payload.compliance ?? file.ralph?.compliance ?? DEFAULTS.ralph.compliance,
+    review: reviewSettings(file, {}),
+  };
+};
 
 export const reviewSettings = (
   file: ModelsFile,

@@ -86,3 +86,20 @@ test("only v3 task reviews reconsider recorded defects brought into scope by the
     assert.doesNotMatch(review, /unless a change in this task/);
   }
 });
+
+test("v3 keeps pending work and dependencies inline while pointing to older tasks", () => {
+  const done = Array.from({ length: 160 }, (_, i) => ({
+    ...task, id: "previous-" + i, title: "Prior independent task " + i, status: "done" as const,
+  }));
+  const current = { ...task, dependsOn: ["previous-7"] };
+  const tasks = [...done, current, { ...task, id: "upcoming", title: "Upcoming work" }];
+  const before = Brief.review(context, { ...backlog, tasks }, current);
+  const after = Brief.review({ ...context, version: 3 }, { ...backlog, tasks }, current);
+  assert.ok(after.length < before.length / 2);
+  assert.match(after, /previous-7 \(done\)/);
+  assert.match(after, /Upcoming work/);
+  assert.doesNotMatch(after, /previous-8 \(done\)/);
+  assert.match(after, /\.ralph\/s\.backlog\.json/);
+  assert.match(after, /most likely counterexample/);
+  assert.ok(after.includes(context.specText));
+});

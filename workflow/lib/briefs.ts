@@ -289,9 +289,14 @@ const recordedFor = (backlog: Backlog, exception = "") =>
 
 /** The council's brief for one task's change: the task is the scope, the gates are the proof. */
 export const review = (context: Context, backlog: Backlog, task: Task, claim = "") => {
-  const others = backlog.tasks
-    .filter((other) => other.id !== task.id && other.status !== "obsolete")
-    .map((other) => `${other.id} (${other.status}): ${other.title}`);
+  const others = backlog.tasks.filter(other => other.id !== task.id && other.status !== "obsolete");
+  const titles = (tasks: Task[]) => list(tasks.map(other => `${other.id} (${other.status}): ${other.title}`));
+  let scope = titles(others);
+  if (context.version === 3) {
+    const related = others.filter(other => other.status !== "done" || task.dependsOn.includes(other.id));
+    const compact = `${titles(related)}\nFor earlier work outside these dependencies, look up the relevant task in .ralph/${context.specId}.backlog.json before attributing a defect to this change.`;
+    if (compact.length < scope.length) scope = compact;
+  }
   return `\
 This change implements ONE task of spec "${context.specId}", in a loop that commits one task at a time.
 - completeness: the task's goal and expected result, read with the spec below, are the requirements.
@@ -304,7 +309,11 @@ This change implements ONE task of spec "${context.specId}", in a loop that comm
 
 ${context.version === 3 ? section("Criteria", criteria + `
 Members independently verify the author's claim against the checkout. In synthesis, contrast
-both members' findings with the evidence. The claim cannot substitute for T3's gate results.`) : ""}\
+both members' findings with the evidence. The claim cannot substitute for T3's gate results.
+Trace each criterion to the changed code and its evidence. Check the most likely counterexample
+and affected callers. Use focused reads and checks. Repeat a passing gate only to resolve a
+specific doubt. For a defect, identify the trigger, observed result and violated requirement.
+Group symptoms with one cause and omit cosmetic suggestions.`) : ""}\
 ${context.version === 3 ? section("Human notes", list(backlog.human)) : ""}\
 ${section("Author evidence", claim)}\
 ${context.version === 3 ? "## T3 gate results\n\n" : ""}\
@@ -313,7 +322,7 @@ ${task.gates.map((gate) => `- ${gate.id}: ${gate.command}`).join("\n")}
 
 ${section("Task", fenced({ id: task.id, title: task.title, goal: task.goal, expectedResult: task.expectedResult, specRefs: task.specRefs }))}\
 ${section("Guide the dispatcher gave every task", backlog.guide ?? "")}\
-${section("Other tasks", list(others))}\
+${section("Other tasks", scope)}\
 ${recordedFor(backlog, context.version === 3
   ? " unless a change in this task makes one of them part of the change. In that case, review it at its normal severity"
   : "")}\

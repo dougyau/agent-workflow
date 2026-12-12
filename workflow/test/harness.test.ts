@@ -1,3 +1,4 @@
+import { installFakeCli } from "./fake-cli.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -18,6 +19,7 @@ function checkout(t: TestContext) {
   const env = process.env;
   process.env = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("GIT_")));
   t.after(() => { process.env = env; });
+  installFakeCli(root);
   Object.assign(process.env, {
     GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
     GIT_AUTHOR_NAME: "Tester", GIT_AUTHOR_EMAIL: "test@example.org",
@@ -269,6 +271,8 @@ test("v3 carries sourced criteria and current author evidence through repair and
   };
   const worker = event("worker-1-1");
   criteria(worker.brief);
+  assert.equal(worker.model.options[0].value, "low");
+  assert.equal(readFileSync(join(root, "t3.calls"), "utf8"), "reasoningEffort=medium\n");
   assert.match(worker.brief, /Maybe require a 5 MB limit/);
   for (const call of [worker, event("worker-1-2"), event("worker-1-3"), event("worker-1-4")]) {
     assert.deepEqual(call.result.thread, worker.result.thread);
@@ -930,13 +934,13 @@ test("a conflict, new run, discard and reselection keep the first and closing re
 test("v3 budgets composed repair messages and preserves recorded delivery on replay", async (t) => {
   const prefix = "review-1-2";
   let member = "", synthesis = "", material = "";
-  for (const scenario of ["baseline", "member limit", "member excess", "synthesis limit", "synthesis excess", "incomplete"]) {
+  for (const scenario of ["baseline", "member limit", "member excess", "synthesis limit", "synthesis excess", "referenced"]) {
     await t.test(scenario, async (t) => {
       const run = await taskReview(t);
       const pad = (before: string, size: number) => "🐈" + "x".repeat(size - before.length - 2);
       const work = scenario.startsWith("member") ? pad(member, scenario === "member limit" ? 120_000 : 120_001) : "";
       const summary = scenario.startsWith("synthesis") ? pad(synthesis, scenario === "synthesis limit" ? 120_000 : 120_001)
-        : scenario === "incomplete" ? "x".repeat(120_000) : "";
+        : scenario === "referenced" ? "x".repeat(120_000) : "";
       Object.assign(run.script, revise("review-1-1"), council(prefix), {
         "worker-1-2": () => {
           writeFileSync(join(run.worktree, " new.txt"), "abc\n" + "delta".repeat(1000) + "\n");
@@ -955,7 +959,7 @@ test("v3 budgets composed repair messages and preserves recorded delivery on rep
       }
       await run.run();
       const calls = run.trace.filter(e => e.kind === "agent" && e.name.startsWith(prefix));
-      assert.equal(calls.length, scenario === "incomplete" ? 2 : 3);
+      assert.equal(calls.length, 3);
       const [first, second, judge] = calls.map(e => e.brief.replaceAll(run.root, "_".repeat(run.root.length)));
       assert.equal(first, second);
       assert.ok(first.includes(saved.material) && first.length <= 120_000);
@@ -972,12 +976,11 @@ test("v3 budgets composed repair messages and preserves recorded delivery on rep
       } else if (scenario === "member limit") {
         assert.equal(first.length, 120_000);
         assert.equal(first.replace(work, ""), member);
-      } else if (scenario === "incomplete") {
+      } else if (scenario === "referenced") {
         assert.deepEqual(run.journal.get(prefix + "-check"), { mutated: false });
-        const ask = run.trace.find(e => e.kind === "ask");
-        assert.equal(ask.askKind, "review-incomplete");
-        assert.match(ask.data.reason, /synthesis/i);
-        assert.ok(run.trace.indexOf(ask) > run.trace.findIndex(e => e.name === prefix + "-check"));
+        assert.ok(judge.length < 120_000);
+        assert.ok(referencedText(calls[2].brief).includes("Greeting verified" + summary));
+        assert.ok(run.journal.has("commit-1-2"));
       } else {
         assert.equal(first, member);
         assert.equal(saved.material, material);
@@ -1019,7 +1022,14 @@ PATH="\${PATH#*:}" exec git "$@"
   assert.doesNotMatch(material, /patchpatch/);
 });
 
-test("v3 replaces only an oversized full diff and fails prepare if the rest cannot fit", async (t) => {
+function referencedText(message: string) {
+  const path = JSON.parse(message.match(/local file (".*")\./)![1]);
+  const text = readFileSync(path, "utf8");
+  assert.ok(message.includes(B.digest(text)));
+  return text;
+}
+
+test("v3 replaces an oversized diff and sends the remaining brief by reference when needed", async (t) => {
   const run = await taskReview(t);
   Object.assign(run.script, revise("review-1-1"), {
     "worker-1-2": () => {
@@ -1029,15 +1039,21 @@ test("v3 replaces only an oversized full diff and fails prepare if the rest cann
     ...revise("review-1-2", "Still missing"),
     "worker-1-3": { ...repaired, work: "claim".repeat(25000) },
   });
-  await assert.rejects(run.run(), /member message exceeds/);
+  Object.assign(run.script, council("review-1-3"));
+  await run.run({ after: "review-1-3-brief" });
+  await run.run();
   const saved = run.trace.find(e => e.name === "review-1-2-prepare").result;
   assert.equal(saved.mode, "full");
   assert.match(saved.material, /Diff summary.*1 file changed/);
   assert.doesNotMatch(saved.material, /patchpatch|Begin patch/);
   for (const part of ['" new.txt"', '" report.csv"', '["cache"]', `git diff ${saved.reference.head} --`])
     assert.ok(saved.material.includes(part));
-  assert.equal(run.journal.has("review-1-3-prepare"), false);
-  assert.equal(run.journal.has("review-1-3-member-1"), false);
+  const members = run.trace.filter(e => e.name?.startsWith("review-1-3-member-"));
+  assert.equal(members.length, 2);
+  assert.equal(members[0].brief, members[1].brief);
+  assert.ok(members[0].brief.length < 120_000);
+  assert.ok(referencedText(members[0].brief).includes("claim".repeat(25000)));
+  assert.ok(run.journal.has("commit-1-3"));
 });
 
 test("v3 checks the whole member message even when both comparison artifacts fit exactly", async (t) => {
@@ -1074,4 +1090,87 @@ test("v3 checks the whole member message even when both comparison artifacts fit
   assert.equal(saved.mode, "full");
   assert.match(saved.reason, /member message exceeds/);
   assert.doesNotMatch(saved.material, /Begin patch/);
+});
+
+test("worker escalates twice on the original thread and replays each change once", async t => {
+  const run = await taskReview(t);
+  Object.assign(run.script, revise("review-1-1"), revise("review-1-2"), revise("review-1-3"),
+    { "worker-1-2": repaired, "worker-1-3": repaired, "worker-1-4": repaired }, council("review-1-4"));
+  await run.run({ after: "effort-1-1" });
+  assert.equal(run.journal.get("effort-1-1"), "medium");
+  assert.ok(!run.journal.has("worker-1-2"));
+  await run.run({ after: "effort-1-2" });
+  assert.equal(run.journal.get("effort-1-2"), "high");
+  await run.run();
+  assert.ok(run.journal.has("commit-1-4"));
+  assert.equal(readFileSync(join(run.root, "t3.calls"), "utf8"), "reasoningEffort=medium\nreasoningEffort=high\n");
+  for (const call of run.trace.filter(e => e.name?.startsWith("worker-"))) {
+    assert.equal(call.result.thread.threadId, "worker-1-1");
+  }
+});
+
+test("an unconfirmed T3 change pauses before dispatching the repair", async t => {
+  const run = await taskReview(t);
+  Object.assign(run.script, revise("review-1-1"), { "worker-1-2": repaired }, council("review-1-2"));
+  writeFileSync(join(run.root, "t3"), "#!/bin/sh\necho '{}'\n");
+  await assert.rejects(run.run(), /did not confirm/);
+  assert.ok(!run.journal.has("worker-1-2"));
+  installFakeCli(run.root);
+  await run.run();
+  assert.ok(run.journal.has("commit-1-2"));
+});
+
+test("architecture delivers a large prior memo to both authors and the judge across a pause", async t => {
+  const { repo, git } = checkout(t);
+  const memo = "Prior context\n".repeat(9500) + "End of memo";
+  writeFileSync(join(repo, "memo.md"), memo);
+  writeFileSync(join(repo, "decision.md"), "Decide how to deliver the greeting.");
+  git("add", ".");
+  git("commit", "-qm", "Inputs");
+  const author = ({ name }: { name: string }) => {
+    const label = name === "plan-1" ? "claude-opus-5-5" : "gpt-6-3-astra";
+    writeFileSync(join(repo, ".architecture/decision", name + "-" + label + ".md"), "Plan");
+    return { summary: "Plan", questions: [] };
+  };
+  const run = harness(await loadWorkflow("../architecture.ts"), { repo, decision: "decision.md", previous: "memo.md" }, {
+    "plan-1": author, "plan-2": author, "cross-1": { findings: [], summary: "OK" },
+    "cross-2": { findings: [], summary: "OK" },
+  });
+  await run.run({ after: "plan-1-brief" });
+  await run.run({ before: "judge" });
+  for (const name of ["plan-1", "plan-2", "judge"]) {
+    const message = run.journal.get(name + "-brief") as string;
+    assert.ok(message.length < 120_000);
+    const original = referencedText(message);
+    assert.ok(original.includes(memo));
+    assert.ok(original.includes("Decide how to deliver the greeting."));
+  }
+  assert.equal(git("status", "--porcelain"), "");
+});
+
+test("a v2 council gets the same intact file when the composed first review exceeds T3's limit", async t => {
+  const { repo } = checkout(t);
+  const spec = "Write hello.\n" + "A".repeat(75000);
+  writeFileSync(join(repo, "hello.md"), spec);
+  const run = harness(await loadWorkflow("../ralph.ts", 2), { repo, spec: "hello.md", maxCycles: 1 }, {
+    "dispatcher-1": ({ workspace }) => {
+      writeFileSync(join(workspace!.worktreePath, ".ralph/hello.dispatch.json"), JSON.stringify({
+        changes: [{ kind: "add", task, reason: "Greeting" }],
+        select: task.id, reason: "Greeting", acceptance: null, guide: null,
+      }));
+      return { summary: "Greeting" };
+    },
+    "worker-1-1": ({ workspace }) => {
+      writeFileSync(join(workspace!.worktreePath, "message"), "hello\n" + "b".repeat(48000) + "\n");
+      return repaired;
+    },
+    ...council("review-1-1"),
+  });
+  await run.run();
+  const message = run.trace.find(e => e.name === "review-1-1-member-1").brief;
+  assert.equal(run.trace.find(e => e.name === "review-1-1-member-2").brief, message);
+  assert.ok(message.length < 120_000);
+  const full = referencedText(message);
+  assert.ok(full.includes(spec) && full.includes("b".repeat(48000)));
+  assert.ok(run.journal.has("commit-1-1"));
 });

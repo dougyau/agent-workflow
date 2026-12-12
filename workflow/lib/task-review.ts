@@ -2,6 +2,7 @@
 import { digest, type Backlog, type NewTask } from "./backlog.ts";
 import { captureTree, fields, readGit, treeDelta, untrackedHash } from "./capture.ts";
 import { consult, diffMaterial, memberMessage, type RoundInput } from "./council.ts";
+import { messageLimit } from "./delivery.ts";
 import { fingerprint, headSha, onBranch } from "./git.ts";
 import { display as displayPath, ignoredDigest, ignoredHints } from "./ignored.ts";
 import { io } from "./io.ts";
@@ -100,7 +101,6 @@ const comparison = async (checkout: string, head: string, index: number, from: s
   }
 };
 
-const messageLimit = 120_000;
 const access = (head: string, exclusions: readonly string[]) =>
   `Run git diff ${head} -- and git ls-files --others --exclude-standard. Use -z for ambiguous paths.\n\n` +
   `Ignored cache exclusions from the digest: ${JSON.stringify(exclusions)}`;
@@ -190,7 +190,6 @@ const prepare = async (prefix: string, input: RoundInput, review: TaskReview) =>
     : compared?.reason ?? fallback ?? "Comparison unavailable";
   const mode: "incremental" | "full" = reference && incremental ? "incremental" : "full";
   if (mutated) material = "";
-  else if (!fits(material)) throw new Error("Task review member message exceeds 120,000 characters");
   return { before, previous, untrackedHash: hash, material, exclusions, mode, reason, reference, mutated };
 };
 

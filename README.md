@@ -9,7 +9,7 @@ The repo has two parts. What decides where something goes is who drives it.
 These steps are written for an agent to follow; a person can run them too.
 Everything is installed as symlinks into this checkout, so pulling updates it.
 
-1. **Check the requirements.** `t3 --version` must work (T3 Code 0.1.14 or
+1. **Check the requirements.** `t3 --version` must work (T3 Code 0.1.16 or
    later). `t3 workflow list` must not say "Workflows are off"; if it does, ask
    the user to turn on **Settings → Labs → Workflows** in T3 Code. Do not edit
    T3's settings yourself. T3 needs the `claudeAgent` and `codex` providers
@@ -68,6 +68,17 @@ repository.
 T3 reloads a workflow file when it or a helper it imports changes. If a change
 to `workflow/lib/` does not seem to apply, restart the T3 server.
 
+### Long messages
+
+Ralph and architecture check each composed agent message against T3's
+120,000-character limit. When the message still exceeds the limit after the
+usual review fallbacks, the workflow saves the full instructions under
+`.ralph/briefs/` or `.architecture/<id>/briefs/` in the checkout. The agent
+gets the local path and SHA-256 and must verify and read the whole file.
+These files can contain the spec, review evidence or previous decisions.
+Keep them private and in place until the run finishes. Sending a path avoids
+the transport limit. Reading the file still costs tokens.
+
 ### Models
 
 Each agent role takes its model from, in order: the run's input, then
@@ -79,7 +90,7 @@ Each agent role takes its model from, in order: the run's input, then
 | Workflow | Role | Default |
 | --- | --- | --- |
 | `ralph` | `dispatcher` (writes only its answer file) | Claude Opus 5.5, high |
-| `ralph` | `worker` (full access) | GPT-6.3 Astra, medium |
+| `ralph` | `worker` (full access) | GPT-6.3 Astra, low → medium → high for reviewed v3 tasks |
 | `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.5, high |
 | `review` (and ralph's reviews) | `members` (two providers or more) | Claude Opus 5.5, high, and GPT-6.3 Astra, high |
 | `review` | `synthesizer` | `null`: the first member |
@@ -224,6 +235,16 @@ t3 workflow start ralph --key <spec-id> \
   turn of the thread's agent, which shows the user what matters; T3 has no way
   to post into a thread without one. A message goes out while the next agent
   works; one that waits more than 10 minutes behind another turn is dropped.
+- Reviewed v3 runs with the default Astra worker start each selected task at
+  low effort. The first council repair switches the same thread to medium,
+  the second to high. Further repairs stay high. Retries after a gate failure
+  keep the current setting. T3 journals each switch and checks the returned
+  model and effort before dispatch. If configuration fails, correct the CLI
+  installation and resume the paused step. The server uses `T3CODE_CLI_PATH`
+  or `~/.t3/bin/t3`. A switch may lose a cache hit on the first request.
+  To use fixed effort, pass an explicit worker or set `ralph.adaptiveWorker`
+  to false in models.json. V2, unreviewed runs and older model snapshots
+  retain their fixed selections.
 - New runs default to Ralph v3. Pending v2 runs keep their original inputs.
   Only the person launching a v3 run may supply `reviewCachePaths`, an optional
   array of checkout-relative strings naming ignored build or test caches outside
@@ -239,10 +260,10 @@ t3 workflow start ralph --key <spec-id> \
   Ralph can replace the full diff with a labelled summary and checkout commands.
   If Git cannot list untracked files or summarize the diff, reviewers get a
   notice to inspect the checkout directly.
-  If the rest still exceeds the limit, preparation fails. An oversized synthesis
-  message keeps the reports and replaces only the material with checkout
-  instructions. If it still exceeds the limit, Ralph checks the checkout and
-  reports an incomplete review without repeating the members.
+  An oversized synthesis keeps the reports and replaces the patch with
+  checkout instructions. Either message can then travel by file reference.
+  Task reviews keep pending tasks and direct dependencies in the brief.
+  When shorter, they point to the backlog for unrelated completed work.
 - Optional: `maxCycles` (a fixed limit; default 2 per task plus 3), `maxAttempts`
   (3), `review` (true; false skips the council, not acceptance or compliance),
   `maxRepairs` (5), and `dispatcher` / `worker` / `compliance` as

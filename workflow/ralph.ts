@@ -32,12 +32,14 @@ import {
   uncommitTo,
   useWorktree,
 } from "./lib/git.ts";
+import { localAgent } from "./lib/delivery.ts";
+import { configureEffort } from "./lib/worker-effort.ts";
 import { io } from "./lib/io.ts";
 import { ralphModels, readModelsFile } from "./lib/models.ts";
 import { checkoutState, differs, taskRound, type CheckoutState, type Repair } from "./lib/task-review.ts";
 import * as Progress from "./lib/progress.ts";
 import { restoreRecords, saveRecords } from "./lib/records.ts";
-import { Compliance, DispatchDone, Json, Payload, PayloadV3, RalphModels, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
+import { Compliance, DispatchDone, Json, Payload, PayloadV3, RalphModels, RalphModelsV3, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
 
 const { workflow, step, agent, ask, stop, title, tags } = T3;
 
@@ -127,8 +129,8 @@ const ralph = (version: 2 | 3) => workflow(
     );
     const models = yield* step(
       "models",
-      { returns: RalphModels },
-      io(async () => plain(ralphModels(await readModelsFile(), payload))),
+      { returns: version === 3 ? RalphModelsV3 : RalphModels },
+      io(async () => plain(ralphModels(await readModelsFile(), payload, version))),
     );
     const councilProblem = reviewOn ? Core.membersProblem(models.review.members) : undefined;
     if (councilProblem) return yield* stop(`${councilProblem} (set "review": false to run without review)`);
@@ -180,6 +182,7 @@ const ralph = (version: 2 | 3) => workflow(
     // The dispatcher writes its answer to a file the workflow names, inside the run's worktree and
     // out of git: a large backlog is built in several edits, and a stopped run leaves its draft.
     const ralphDir = join(setup.worktree, ".ralph");
+    const callAgent = localAgent(ralphDir);
     const answerFile = join(ralphDir, `${setup.specId}.dispatch.json`);
     const draftFile = join(ralphDir, `${setup.specId}.dispatch.draft.json`);
     const archiveOf = (cycle: number) => join(ralphDir, `${setup.specId}.dispatch-${cycle}.json`);
@@ -206,7 +209,7 @@ const ralph = (version: 2 | 3) => workflow(
     const send = (note: Note | undefined) =>
       starter === undefined || note === undefined
         ? Effect.void
-        : agent.try(note.name, { thread: starter, brief: note.brief, timeout: "10 minutes" }).pipe(Effect.map(() => undefined));
+        : callAgent(note.name, { thread: starter, brief: note.brief, timeout: "10 minutes" }).pipe(Effect.map(() => undefined));
     // Notes wait here and go out alongside the next agent call, so the run never waits on the thread.
     let queued: Note[] = [];
     const flush = () => {
@@ -295,7 +298,7 @@ const ralph = (version: 2 | 3) => workflow(
       let dispatchThread: Parameters<typeof agent>[1]["thread"];
       let answered = false;
       for (const suffix of ["", "-retry"]) {
-        const call = agent.try(
+        const call = callAgent(
           `dispatcher-${cycle}${suffix}`,
           dispatchThread && rejection
             ? { thread: dispatchThread, brief: Brief.dispatcherRetry(answerFile, rejection), returns: DispatchDone, timeout: "2 hours" }
@@ -413,6 +416,7 @@ const ralph = (version: 2 | 3) => workflow(
           ? yield* Council.round(`final-${cycle}-review`, {
               project: setup.repo,
               checkout: setup.worktree,
+              briefDir: ralphDir,
               target: { kind: "diff", reference: `branch ${setup.branch}`, base: accepted.base },
               brief: Brief.finalReview(context, backlog),
               members: models.review.members,
@@ -429,7 +433,7 @@ const ralph = (version: 2 | 3) => workflow(
           lastFinal = cycle;
           backlog = B.addFollowUps(backlog, Core.followUps(round));
         }
-        const compliance = yield* agent.try(`final-${cycle}-compliance`, {
+        const compliance = yield* callAgent(`final-${cycle}-compliance`, {
           project: setup.repo,
           workspace,
           interactionMode: "plan",
@@ -534,7 +538,17 @@ const ralph = (version: 2 | 3) => workflow(
       for (let attempt = 1; attempt <= maxAttempts + repairs; attempt++) {
         attempts = attempt;
         const name = `worker-${cycle}-${attempt}`;
-        const worker = yield* alongside(agent.try(
+        // Only a council repair changes effort. Gate retries and technical reviews keep it.
+        const effort = "repairEfforts" in models && repairFindings ? models.repairEfforts?.[repairs - 1] : undefined;
+        if (thread && effort) {
+          const { threadId } = thread;
+          yield* step(
+            `effort-${cycle}-${repairs}`,
+            { returns: Schema.String },
+            io(() => configureEffort(setup.repo, threadId, models.worker, effort)),
+          );
+        }
+        const worker = yield* alongside(callAgent(
           name,
           thread && previous
             ? {
@@ -681,6 +695,7 @@ const ralph = (version: 2 | 3) => workflow(
           const input: Council.RoundInput = {
             project: setup.repo,
             checkout: setup.worktree,
+            briefDir: ralphDir,
             target: {
               kind: "diff",
               reference: `task ${id} (${task.title}) on ${setup.branch}`,
