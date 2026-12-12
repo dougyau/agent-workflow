@@ -1,10 +1,10 @@
 // Run: node --test workflow/test/
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { runShell } from "../lib/exec.ts";
 import {
   commitAll,
@@ -21,9 +21,12 @@ import {
   useWorktree,
 } from "../lib/git.ts";
 
+// Keep repositories and their sibling worktrees under one real path, including on macOS.
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ralph-git-test-")));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
 const repo = () => {
-  // git reports real paths, and on macOS tmpdir() sits behind the /var -> /private/var link.
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ralph-git-")));
+  const dir = mkdtempSync(join(scratch, "repo-"));
   execFileSync("git", ["init", "--quiet", dir]);
   writeFileSync(join(dir, ".gitignore"), ".investigations/\ntarget/\n.ralph/\n*.log\n");
   return dir;
@@ -171,8 +174,8 @@ test("a timed-out command also ends what it started in the background", async ()
 });
 
 test("a timed-out command leaves nothing behind that ignores SIGTERM and writes later", async () => {
-  const marker = join(mkdtempSync(join(tmpdir(), "ralph-exec-")), "late");
-  await runShell(`(trap '' TERM; sleep 0.5; touch ${marker}) >/dev/null 2>&1 & wait`, { cwd: tmpdir(), timeoutMs: 200 });
+  const marker = join(scratch, "late");
+  await runShell(`(trap '' TERM; sleep 0.5; touch late) >/dev/null 2>&1 & wait`, { cwd: scratch, timeoutMs: 200 });
   await new Promise((done) => setTimeout(done, 900));
   assert.equal(existsSync(marker), false);
 });
@@ -190,7 +193,7 @@ test("ralphBase finds where ralph's commits for a spec began, past commits that 
   }
   assert.equal(await ralphBase(dir, "s"), base);
 
-  const sha256 = mkdtempSync(join(tmpdir(), "ralph-git-"));
+  const sha256 = mkdtempSync(join(scratch, "sha256-"));
   execFileSync("git", ["init", "--quiet", "--object-format=sha256", sha256]);
   write(sha256, "a");
   gitIn(sha256, "add", "a");
