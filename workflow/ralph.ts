@@ -459,7 +459,7 @@ const ralph = (version: 2 | 3) => workflow(
           const failures = (defects.length || accepted.mutated ? defects : failed).map((gate) => `Acceptance ${gate.id}: ${gate.status} (exit ${gate.exit})\n${gate.tail}`);
           if (accepted.mutated) failures.unshift("Acceptance: the commands changed files; they must not write");
           if (version === 3 && !accepted.mutated && !defects.length) {
-            canReplan = failed.some(gate => gate.status === "timeout");
+            canReplan = failed.some(gate => gate.status === "timeout" || gate.exit === 126 || gate.exit === 127);
             acceptanceProblem = failures.join("\n");
           } else {
             backlog = yield* saved(`final-${cycle}-gaps`, (current) => B.recordFinalGaps(current, failures));
@@ -526,6 +526,7 @@ const ralph = (version: 2 | 3) => workflow(
               ? { invalid: `the checkout changed during the final phase:\n${dirty}` }
               : complianceGaps(compliance.value as ComplianceReport);
         const problems = [
+          ...(version === 3 && dirty && compliance?.outcome === "failed" ? [dirty] : []),
           ...(round?.verdict === "incomplete" ? [`review: ${round.reason}`] : []),
           ...("invalid" in checked ? [checked.invalid] : []),
         ];
@@ -541,8 +542,10 @@ const ralph = (version: 2 | 3) => workflow(
           const title = `ralph ${setup.specId}: the final check could not finish`;
           const choices = [
             { value: "retry", description: "Run the final phase again in the next cycle" },
-            ...(canReplan ? [{ value: "replan", description: "Investigate an acceptance timeout as a possible defect", requireReason: true }] : []),
-            ...(stale ? [] : [{ value: "accept", description: "Finish the run as complete anyway", requireReason: true }]),
+            ...(canReplan ? [{ value: "replan", description: "Investigate a timeout or unavailable command as a possible defect", requireReason: true }] : []),
+            ...(stale ? [] : [{ value: "accept", description: version === 3
+              ? "Finish anyway, including any changes to ignored outputs while waiting. Inspect them first."
+              : "Finish the run as complete anyway", requireReason: true }]),
             { value: "stop", description: "End the run here" },
           ];
           yield* waiting(name, cycle, `${title}: ${problems.join("; ")}`, choices);
@@ -551,16 +554,13 @@ const ralph = (version: 2 | 3) => workflow(
           if (choice === "stop") return yield* halt(cycle, `final check incomplete: ${problems.join("; ")}`.slice(0, 500), version === 3);
           if (version === 3) {
             const safe = yield* step(`final-${cycle}-resume`, { returns: Schema.Boolean },
-              io(async () => {
-                if (choice === "accept" && reuse && dirty !== ignoredChange && await ignoredState() !== accepted?.digest) return false;
-                return cleanHead();
-              }));
+              io(cleanHead));
             if (!safe || (stale && choice === "accept")) {
               return yield* halt(cycle, "Checkout changed. Preserved the work for inspection.", true);
             }
           }
           if (choice === "replan" && canReplan && Option.isSome(answer)) {
-            const gaps = [`Investigate acceptance timeout: ${answer.value.reason}\n${acceptanceProblem}`];
+            const gaps = [`Investigate acceptance failure: ${answer.value.reason}\n${acceptanceProblem}`];
             backlog = yield* saved(`final-${cycle}-gaps`, current => B.recordFinalGaps(current, gaps));
             queued.push(noteOf(`progress-${cycle}`, cycle, { kind: "final-gaps", source: "acceptance commands", gaps }));
             continue;
