@@ -43,7 +43,13 @@ test("the repository's models.json names every role", async () => {
 test("standalone and Ralph reviews use high reasoning effort with or without models.json", async () => {
   for (const file of [{}, await readModelsFile()]) {
     const ralph = ralphModels(file, {});
-    assert.deepEqual(ralph.review.members, reviewSettings(file, {}).members);
+    const current = ralphModels(file, {}, 3);
+    assert.equal(current.review.members.length, 2);
+    assert.deepEqual(ralph.review.members, current.review.members);
+    assert.deepEqual(current.finalMembers, [...current.review.members, {
+      instanceId: "antigravity", model: "gemini-4-neon", options: [{ id: "thought_level", value: "high" }],
+    }]);
+    assert.deepEqual(reviewSettings(file, {}).members, current.finalMembers);
     assert.deepEqual(ralph.review.members[1].options, [{ id: "reasoningEffort", value: "high" }]);
     assert.deepEqual(ralph.worker.options, [{ id: "reasoningEffort", value: "medium" }]);
   }

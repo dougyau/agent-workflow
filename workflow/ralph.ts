@@ -133,7 +133,11 @@ const ralph = (version: 2 | 3) => workflow(
       { returns: version === 3 ? RalphModelsV3 : RalphModels },
       io(async () => plain(ralphModels(await readModelsFile(), payload, version))),
     );
-    const councilProblem = reviewOn ? Core.membersProblem(models.review.members) : undefined;
+    // Older journals have one council for both phases.
+    const finalMembers = ("finalMembers" in models ? models.finalMembers : undefined) ?? models.review.members;
+    const councilProblem = reviewOn
+      ? Core.membersProblem(models.review.members) ?? Core.membersProblem(finalMembers)
+      : undefined;
     if (councilProblem) return yield* stop(`${councilProblem} (set "review": false to run without review)`);
     yield* title(`ralph ${setup.specId}`);
     yield* tags(["ralph"]);
@@ -429,7 +433,7 @@ const ralph = (version: 2 | 3) => workflow(
                 reportDeadline: version === 3,
                 target: { kind: "diff", reference: `branch ${setup.branch}`, base: accepted.base },
                 brief: Brief.finalReview(context, backlog),
-                members: models.review.members,
+                members: finalMembers,
                 synthesizer: models.review.synthesizer ?? undefined,
                 threshold: models.review.threshold,
                 prior:

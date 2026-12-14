@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { ralphModels } from "../lib/models.ts";
 import * as B from "../lib/backlog.ts";
 import { treeDelta } from "../lib/capture.ts";
 import { harness, loadWorkflow, T3 } from "./harness.ts";
@@ -43,6 +44,7 @@ function council(prefix: string) {
       findings: [{ dimension: "scope", severity: "nit", claim: "Use uppercase", evidence: "Lowercase greeting" }],
     },
     [`${prefix}-member-2`]: { scores, summary: "Greeting verified", findings: [] },
+    ...(prefix.startsWith("final-") ? { [`${prefix}-member-3`]: { scores, summary: "Verified", findings: [] } } : {}),
     [`${prefix}-synthesis`]: {
       dispositions: [{
         id: "m1-1", decision: "discard", classification: "out-of-scope",
@@ -181,10 +183,11 @@ test("v2 and implicit v3 setup preserve v1 history, progress and stall eligibili
   }
 });
 
-test("standalone review matches the original council trace", async (t) => {
+test("standalone review with explicit members matches the original council trace", async (t) => {
   const { root, repo } = checkout(t);
   writeFileSync(join(repo, "message"), "hello\n");
   const run = harness(await loadWorkflow("../review.ts"), {
+    members: ralphModels({}, {}).review.members,
     project: repo, target: { kind: "diff", reference: "Greeting" }, brief: "Write hello to message.",
   }, council("review"));
   assert.equal((await run.run()).verdict, "admit");
@@ -980,6 +983,7 @@ test("a conflict, new run, discard and reselection keep the first and closing re
   assert.equal(next.trace.filter(e => e.kind === "ask").length, 1);
   assert.ok(next.journal.has("end-1"));
   assert.match(JSON.stringify(next.journal.get("commit-2-1")), /threshold 10/);
+  assert.equal(event("final-3-review-member-3").model.model, "gemini-4-neon");
   const final = event("final-3-review-prepare").result;
   assert.deepEqual(Object.keys(final).sort(), ["before", "material"]);
   assert.match(final.material, /-old\n\+hello/);
