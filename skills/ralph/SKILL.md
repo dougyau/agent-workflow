@@ -189,7 +189,10 @@ The run stops and asks a person, under **Needs you**, when:
 - the final phase's review or compliance check could not finish, or v3
   acceptance failed solely because of a timeout or execution error
   (`final-decide-<cycle>`): `retry` (run the final phase again), `accept`
-  (finish as complete, reason required) or `stop`.
+  (finish as complete, reason required) or `stop`. V3 omits `accept` when
+  checkout changes invalidated the evidence. Preserve any external edits and
+  restore the expected checkout before retrying. For an acceptance timeout,
+  `replan` with a reason can send a suspected hang to the dispatcher.
 
 The user can answer on the Workflows page. If they answer in this thread
 instead, send their answer for them:

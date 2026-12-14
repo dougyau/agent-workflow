@@ -197,10 +197,17 @@ final phase, on the committed branch:
    12,000 characters of acceptance results including exact commands, working
    directories, exit codes, durations and bounded output tails. Compliance
    should cite matching checks and report inconclusive verification as blocked.
+   When the ignored-file snapshot is unavailable, compliance must verify
+   independently. Ralph checks the snapshot before and after compliance.
+   Changes invalidate the result and prevent acceptance of stale work.
 
 V3 retries a final council deadline once with fresh acceptance checks and
 a full branch review when the checkout still matches. A technical acceptance
 failure alone (timeout or execution error) goes to the human decision below.
+A person can also send a suspected hang to the dispatcher with `replan`.
+When another command fails an assertion, only actual failures become gaps.
+A retry checks the ignored files before running gates and uses a fresh snapshot
+afterward so gates can regenerate ignored reports.
 Reviewers and compliance receive instructions to check space before heavy
 builds, avoid temporary volumes and provider scratchpads for builds, and clean
 their own private build directories with shell traps. A forced kill or power

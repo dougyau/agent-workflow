@@ -244,11 +244,11 @@ const ralph = (version: 2 | 3) => workflow(
       });
     // The last commit the workflow trusts: the cycle's start, or the task it committed since.
     let trusted: string | undefined;
-    const halt = (cycle: number, reason: string) =>
+    const halt = (cycle: number, reason: string, preserve = false) =>
       Effect.gen(function* () {
         const at = trusted;
         // Keep the run's work for a person to look at, but never as a commit nobody reviewed.
-        if (at !== undefined) yield* step(`halt-${cycle}`, { returns: Schema.Null }, io(async () => (await uncommitTo(setup.worktree, setup.branch, at), null)));
+        if (!preserve && at !== undefined) yield* step(`halt-${cycle}`, { returns: Schema.Null }, io(async () => (await uncommitTo(setup.worktree, setup.branch, at), null)));
         yield* flush();
         yield* send(noteOf("progress-end", cycle, { kind: "ended", outcome: "stopped", reason }));
         return yield* stop(reason);
@@ -397,19 +397,21 @@ const ralph = (version: 2 | 3) => workflow(
         const ignoredState = async () => (await ignoredDigest(setup.worktree, {
           records: backlog.records ?? [], reviewCachePaths: payload.reviewCachePaths ?? [],
         }))?.digest ?? null;
+        const cleanHead = async () => {
+          await onBranch(setup.worktree, setup.branch);
+          return await headSha(setup.worktree) === head && await status(setup.worktree) === "";
+        };
         const verifyBranch = (prefix: string, retryDigest?: string) => Effect.gen(function* () {
           const acceptance = yield* step(
             `${prefix}-acceptance`,
             { returns: Json },
             io(async () => {
-              if (version === 3) {
-                await onBranch(setup.worktree, setup.branch);
-                if (await headSha(setup.worktree) !== head || await status(setup.worktree) !== "") return null;
-              }
+              if (version === 3 && !await cleanHead()) return null;
               if (retryDigest && (await ignoredState()) !== retryDigest) return null;
               const report = await runAcceptance(setup.worktree, backlog.acceptance ?? []);
-              const digest = version === 3 && reviewOn && report.passed ? await ignoredState() : null;
-              if (retryDigest && report.passed && digest !== retryDigest) return null;
+              // Checks can regenerate ignored reports. Bind the fresh result to the
+              // post-check snapshot, not to the previous report's timestamp.
+              const digest = version === 3 && report.passed ? await ignoredState() : null;
               return plain({
                 ...report,
                 ...(digest ? { digest } : {}),
@@ -439,16 +441,22 @@ const ralph = (version: 2 | 3) => workflow(
         });
         let { accepted, round } = yield* verifyBranch(`final-${cycle}`);
         if (version === 3 && round?.retryableTimeout && accepted?.digest) {
-          ({ accepted, round } = yield* verifyBranch(`final-${cycle}-retry`, accepted.digest));
+          const retry = yield* verifyBranch(`final-${cycle}-retry`, accepted.digest);
+          accepted = retry.accepted;
+          round = retry.round ?? round;
         }
         let acceptanceProblem: string | undefined;
+        let canReplan = false;
+        let stale = !accepted;
         if (!accepted) {
           acceptanceProblem = "could not verify an unchanged checkout for acceptance";
         } else if (!accepted.passed) {
           const failed = accepted.gates.filter((gate) => gate.status !== "pass");
-          const failures = failed.map((gate) => `Acceptance ${gate.id}: ${gate.status} (exit ${gate.exit})\n${gate.tail}`);
+          const defects = version === 3 ? failed.filter(g => g.status === "fail") : failed;
+          const failures = (defects.length || accepted.mutated ? defects : failed).map((gate) => `Acceptance ${gate.id}: ${gate.status} (exit ${gate.exit})\n${gate.tail}`);
           if (accepted.mutated) failures.unshift("Acceptance: the commands changed files; they must not write");
-          if (version === 3 && !accepted.mutated && failed.every(gate => gate.status === "timeout" || gate.status === "error")) {
+          if (version === 3 && !accepted.mutated && !defects.length) {
+            canReplan = failed.some(gate => gate.status === "timeout");
             acceptanceProblem = failures.join("\n");
           } else {
             backlog = yield* saved(`final-${cycle}-gaps`, (current) => B.recordFinalGaps(current, failures));
@@ -461,18 +469,18 @@ const ralph = (version: 2 | 3) => workflow(
           lastFinal = cycle;
           backlog = B.addFollowUps(backlog, Core.followUps(round));
         }
-        // A pause or a reviewer can invalidate the acceptance evidence. Do not
-        // send stale results to compliance or reset edits that predate its call.
+        // Only reuse checks when the snapshot is available. The post-call
+        // check is authoritative even on replay of a journaled preflight.
+        const currentEvidence = async () =>
+          (!accepted?.digest || await ignoredState() === accepted.digest) && await cleanHead();
         if (version === 3 && !acceptanceProblem) {
           const current = yield* step(
-            `final-${cycle}-evidence`,
-            { returns: Schema.Boolean },
-            io(async () => {
-              await onBranch(setup.worktree, setup.branch);
-              return await headSha(setup.worktree) === head && await status(setup.worktree) === "";
-            }),
+            `final-${cycle}-evidence`, { returns: Schema.Boolean }, io(currentEvidence),
           );
-          if (!current) acceptanceProblem = "checkout changed after acceptance";
+          if (!current) {
+            stale = true;
+            acceptanceProblem = "checkout changed after acceptance";
+          }
         }
         const compliance = acceptanceProblem ? undefined : yield* callAgent(`final-${cycle}-compliance`, {
           project: setup.repo,
@@ -480,7 +488,7 @@ const ralph = (version: 2 | 3) => workflow(
           interactionMode: "plan",
           model: models.compliance,
           title: `ralph ${setup.specId}: compliance ${cycle}`,
-          brief: Brief.compliance(version === 3 && accepted
+          brief: Brief.compliance(version === 3 && accepted?.digest
             ? { ...context, acceptance: { head, gates: accepted.gates } }
             : context, backlog),
           returns: Compliance,
@@ -490,7 +498,7 @@ const ralph = (version: 2 | 3) => workflow(
           `final-${cycle}-check`,
           { returns: Schema.String },
           io(async () => {
-            if (version === 3) await onBranch(setup.worktree, setup.branch);
+            if (version === 3) return await currentEvidence() ? "" : "checkout changed after acceptance";
             const moved = (await headSha(setup.worktree)) === head ? "" : `HEAD moved from ${head}\n`;
             const changed = moved + (await status(setup.worktree));
             if (changed !== "") await resetToHead(setup.worktree, setup.branch, head);
@@ -498,6 +506,7 @@ const ralph = (version: 2 | 3) => workflow(
           }),
         );
 
+        if (version === 3 && dirty) stale = true;
         const checked =
           !compliance ? { invalid: acceptanceProblem! }
           : compliance.outcome === "failed"
@@ -521,13 +530,27 @@ const ralph = (version: 2 | 3) => workflow(
           const title = `ralph ${setup.specId}: the final check could not finish`;
           const choices = [
             { value: "retry", description: "Run the final phase again in the next cycle" },
-            { value: "accept", description: "Finish the run as complete anyway", requireReason: true },
+            ...(canReplan ? [{ value: "replan", description: "Investigate an acceptance timeout as a possible defect", requireReason: true }] : []),
+            ...(stale ? [] : [{ value: "accept", description: "Finish the run as complete anyway", requireReason: true }]),
             { value: "stop", description: "End the run here" },
           ];
           yield* waiting(name, cycle, `${title}: ${problems.join("; ")}`, choices);
           const answer = yield* ask(name, { title, kind: "final-incomplete", data: { problems, final }, choices, timeout: "7 days" });
           const choice = Option.isNone(answer) ? "stop" : answer.value.choice;
-          if (choice === "stop") return yield* halt(cycle, `final check incomplete: ${problems.join("; ")}`.slice(0, 500));
+          if (choice === "stop") return yield* halt(cycle, `final check incomplete: ${problems.join("; ")}`.slice(0, 500), version === 3);
+          if (version === 3) {
+            const safe = yield* step(`final-${cycle}-resume`, { returns: Schema.Boolean },
+              io(choice === "accept" ? currentEvidence : cleanHead));
+            if (!safe || (stale && choice === "accept")) {
+              return yield* halt(cycle, "Checkout changed. Preserved the work for inspection.", true);
+            }
+          }
+          if (choice === "replan" && canReplan && Option.isSome(answer)) {
+            const gaps = [`Investigate acceptance timeout: ${answer.value.reason}\n${acceptanceProblem}`];
+            backlog = yield* saved(`final-${cycle}-gaps`, current => B.recordFinalGaps(current, gaps));
+            queued.push(noteOf(`progress-${cycle}`, cycle, { kind: "final-gaps", source: "acceptance commands", gaps }));
+            continue;
+          }
           if (choice === "accept") {
             const reason = Option.isSome(answer) ? (answer.value.reason ?? "") : "";
             return yield* done("complete", cycle, { ...final, acceptedBy: `a person: ${reason}`, problems });
@@ -805,16 +828,21 @@ const ralph = (version: 2 | 3) => workflow(
                 ).catch(() => false);
                 if (!await intact()) return null;
                 const result = await runGates(setup.worktree, task, true);
-                return plain({ ...result, mutated: result.mutated || !await intact() });
+                const ignored = await ignoredDigest(setup.worktree, {
+                  records: backlog.records ?? [], reviewCachePaths: payload.reviewCachePaths ?? [],
+                });
+                const live = await checkoutState(setup.worktree);
+                return plain({ ...result, digest: ignored?.digest ?? null,
+                  mutated: result.mutated || !live.untrackedHash || differs(expected, live) });
               }),
-            ).pipe(Effect.map(value => value as unknown as B.GateReport | null));
+            ).pipe(Effect.map(value => value as unknown as (B.GateReport & { digest: string | null }) | null));
             if (again) lastGates = again.gates.map(({ id, status }) => ({ id, status }));
             const failed = again?.gates.filter(gate => gate.status !== "pass");
-            if (again && !again.mutated && !failed?.length) {
-              gated = expected;
+            if (again?.digest && !again.mutated && !failed?.length) {
+              gated = { ...expected, ignoredDigest: again.digest };
               continue review;
             }
-            const why = !again || again.mutated ? "could not verify an unchanged checkout"
+            const why = !again?.digest || again.mutated ? "could not verify an unchanged checkout"
               : `gates failed: ${failed?.map(gate => `${gate.id} ${gate.status}`).join(", ")}`;
             round = { ...round, reason: `${round.reason}. Automatic retry stopped: ${why}` };
           }
