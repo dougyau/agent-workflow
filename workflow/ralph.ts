@@ -35,8 +35,9 @@ import {
 import { localAgent } from "./lib/delivery.ts";
 import { configureEffort } from "./lib/worker-effort.ts";
 import { io } from "./lib/io.ts";
+import { ignoredDigest } from "./lib/ignored.ts";
 import { ralphModels, readModelsFile } from "./lib/models.ts";
-import { checkoutState, differs, taskRound, type CheckoutState, type Repair } from "./lib/task-review.ts";
+import { canRetryReview, checkoutState, differs, taskRound, type CheckoutState, type Repair } from "./lib/task-review.ts";
 import * as Progress from "./lib/progress.ts";
 import { restoreRecords, saveRecords } from "./lib/records.ts";
 import { Compliance, DispatchDone, Json, Payload, PayloadV3, RalphModels, RalphModelsV3, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
@@ -391,62 +392,105 @@ const ralph = (version: 2 | 3) => workflow(
 
       // -- final phase: nothing is pending ---------------------------------------------------------
       if (selected === null) {
-        const acceptance = yield* step(
-          `final-${cycle}-acceptance`,
-          { returns: Json },
-          io(async () =>
-            plain({
-              ...(await runAcceptance(setup.worktree, backlog.acceptance ?? [])),
-              base: await mergeBase(setup.worktree, setup.baseSha),
+        // Retry only a timed-out council. Journal both passes independently so
+        // resuming never grants another automatic retry for the same final phase.
+        const ignoredState = async () => (await ignoredDigest(setup.worktree, {
+          records: backlog.records ?? [], reviewCachePaths: payload.reviewCachePaths ?? [],
+        }))?.digest ?? null;
+        const verifyBranch = (prefix: string, retryDigest?: string) => Effect.gen(function* () {
+          const acceptance = yield* step(
+            `${prefix}-acceptance`,
+            { returns: Json },
+            io(async () => {
+              if (version === 3) {
+                await onBranch(setup.worktree, setup.branch);
+                if (await headSha(setup.worktree) !== head || await status(setup.worktree) !== "") return null;
+              }
+              if (retryDigest && (await ignoredState()) !== retryDigest) return null;
+              const report = await runAcceptance(setup.worktree, backlog.acceptance ?? []);
+              const digest = version === 3 && reviewOn && report.passed ? await ignoredState() : null;
+              if (retryDigest && report.passed && digest !== retryDigest) return null;
+              return plain({
+                ...report,
+                ...(digest ? { digest } : {}),
+                base: await mergeBase(setup.worktree, setup.baseSha),
+              });
             }),
-          ),
-        );
-        const accepted = acceptance as unknown as Awaited<ReturnType<typeof runAcceptance>> & { base: string };
-        if (!accepted.passed) {
-          const failures = accepted.gates
-            .filter((gate) => gate.status !== "pass")
-            .map((gate) => `Acceptance ${gate.id}: ${gate.status} (exit ${gate.exit})\n${gate.tail}`);
-          if (accepted.mutated) failures.unshift("Acceptance: the commands changed files; they must not write");
-          backlog = yield* saved(`final-${cycle}-gaps`, (current) => B.recordFinalGaps(current, failures));
-          queued.push(noteOf(`progress-${cycle}`, cycle, { kind: "final-gaps", source: "acceptance commands", gaps: failures }));
-          continue;
+          );
+          const accepted = acceptance as unknown as (Awaited<ReturnType<typeof runAcceptance>> & { base: string; digest?: string }) | null;
+          if (!accepted?.passed) return { accepted, round: undefined };
+          const round = reviewOn
+            ? yield* Council.round(`${prefix}-review`, {
+                project: setup.repo,
+                checkout: setup.worktree,
+                briefDir: ralphDir,
+                target: { kind: "diff", reference: `branch ${setup.branch}`, base: accepted.base },
+                brief: Brief.finalReview(context, backlog),
+                members: models.review.members,
+                synthesizer: models.review.synthesizer ?? undefined,
+                threshold: models.review.threshold,
+                prior:
+                  finalRounds.length > 0
+                    ? Core.priorText(finalRounds, B.doneSince(backlog, lastFinal).map((task) => `- committed ${task}`).join("\n"))
+                    : undefined,
+              })
+            : undefined;
+          return { accepted, round };
+        });
+        let { accepted, round } = yield* verifyBranch(`final-${cycle}`);
+        if (version === 3 && round?.retryableTimeout && accepted?.digest) {
+          ({ accepted, round } = yield* verifyBranch(`final-${cycle}-retry`, accepted.digest));
         }
-
-        const round = reviewOn
-          ? yield* Council.round(`final-${cycle}-review`, {
-              project: setup.repo,
-              checkout: setup.worktree,
-              briefDir: ralphDir,
-              target: { kind: "diff", reference: `branch ${setup.branch}`, base: accepted.base },
-              brief: Brief.finalReview(context, backlog),
-              members: models.review.members,
-              synthesizer: models.review.synthesizer ?? undefined,
-              threshold: models.review.threshold,
-              prior:
-                finalRounds.length > 0
-                  ? Core.priorText(finalRounds, B.doneSince(backlog, lastFinal).map((task) => `- committed ${task}`).join("\n"))
-                  : undefined,
-            })
-          : undefined;
+        let acceptanceProblem: string | undefined;
+        if (!accepted) {
+          acceptanceProblem = "could not verify an unchanged checkout for acceptance";
+        } else if (!accepted.passed) {
+          const failed = accepted.gates.filter((gate) => gate.status !== "pass");
+          const failures = failed.map((gate) => `Acceptance ${gate.id}: ${gate.status} (exit ${gate.exit})\n${gate.tail}`);
+          if (accepted.mutated) failures.unshift("Acceptance: the commands changed files; they must not write");
+          if (version === 3 && !accepted.mutated && failed.every(gate => gate.status === "timeout" || gate.status === "error")) {
+            acceptanceProblem = failures.join("\n");
+          } else {
+            backlog = yield* saved(`final-${cycle}-gaps`, (current) => B.recordFinalGaps(current, failures));
+            queued.push(noteOf(`progress-${cycle}`, cycle, { kind: "final-gaps", source: "acceptance commands", gaps: failures }));
+            continue;
+          }
+        }
         if (round && round.verdict !== "incomplete") {
           finalRounds.push(round);
           lastFinal = cycle;
           backlog = B.addFollowUps(backlog, Core.followUps(round));
         }
-        const compliance = yield* callAgent(`final-${cycle}-compliance`, {
+        // A pause or a reviewer can invalidate the acceptance evidence. Do not
+        // send stale results to compliance or reset edits that predate its call.
+        if (version === 3 && !acceptanceProblem) {
+          const current = yield* step(
+            `final-${cycle}-evidence`,
+            { returns: Schema.Boolean },
+            io(async () => {
+              await onBranch(setup.worktree, setup.branch);
+              return await headSha(setup.worktree) === head && await status(setup.worktree) === "";
+            }),
+          );
+          if (!current) acceptanceProblem = "checkout changed after acceptance";
+        }
+        const compliance = acceptanceProblem ? undefined : yield* callAgent(`final-${cycle}-compliance`, {
           project: setup.repo,
           workspace,
           interactionMode: "plan",
           model: models.compliance,
           title: `ralph ${setup.specId}: compliance ${cycle}`,
-          brief: Brief.compliance(context, backlog),
+          brief: Brief.compliance(version === 3 && accepted
+            ? { ...context, acceptance: { head, gates: accepted.gates } }
+            : context, backlog),
           returns: Compliance,
           timeout: "1 hour",
         });
-        const dirty = yield* step(
+        const dirty = !compliance ? "" : yield* step(
           `final-${cycle}-check`,
           { returns: Schema.String },
           io(async () => {
+            if (version === 3) await onBranch(setup.worktree, setup.branch);
             const moved = (await headSha(setup.worktree)) === head ? "" : `HEAD moved from ${head}\n`;
             const changed = moved + (await status(setup.worktree));
             if (changed !== "") await resetToHead(setup.worktree, setup.branch, head);
@@ -455,7 +499,8 @@ const ralph = (version: 2 | 3) => workflow(
         );
 
         const checked =
-          compliance.outcome === "failed"
+          !compliance ? { invalid: acceptanceProblem! }
+          : compliance.outcome === "failed"
             ? { invalid: `compliance failed: ${compliance.reason}` }
             : dirty !== ""
               ? { invalid: `the checkout changed during the final phase:\n${dirty}` }
@@ -467,7 +512,7 @@ const ralph = (version: 2 | 3) => workflow(
         const final = {
           cycle,
           review: round ? { verdict: round.verdict, reason: round.reason, table: Core.councilTable([round.scores]) } : null,
-          compliance: compliance.outcome === "done" ? (compliance.value as ComplianceReport) : null,
+          compliance: compliance?.outcome === "done" ? (compliance.value as ComplianceReport) : null,
           followUps: backlog.followUps ?? [],
         };
 
@@ -526,6 +571,7 @@ const ralph = (version: 2 | 3) => workflow(
       let repairs = 0;
       let attempts = 0;
       let lastGates: Progress.Gate[] = [];
+      let timeoutRetried = false;
       let regateFailure: string | undefined;
       const rounds: Council.RoundResult[] = [];
       // The files out of git this task may write, saved so a discarded cycle puts them back too.
@@ -745,6 +791,33 @@ const ralph = (version: 2 | 3) => workflow(
             }),
           );
           if (committed || round.verdict !== "incomplete") break;
+          if (version === 3 && round.retryableTimeout && reviewed && !timeoutRetried) {
+            timeoutRetried = true;
+            const expected = reviewed;
+            // Never uncommit or adopt an edit on an automatic retry. Recheck inside
+            // the regate step itself so a pause before it cannot stale the guard.
+            const again = yield* step(
+              `regate-${cycle}-${index}-auto`,
+              { returns: Json },
+              io(async () => {
+                const intact = () => canRetryReview(
+                  setup.worktree, setup.branch, expected, backlog.records ?? [], payload.reviewCachePaths ?? [],
+                ).catch(() => false);
+                if (!await intact()) return null;
+                const result = await runGates(setup.worktree, task, true);
+                return plain({ ...result, mutated: result.mutated || !await intact() });
+              }),
+            ).pipe(Effect.map(value => value as unknown as B.GateReport | null));
+            if (again) lastGates = again.gates.map(({ id, status }) => ({ id, status }));
+            const failed = again?.gates.filter(gate => gate.status !== "pass");
+            if (again && !again.mutated && !failed?.length) {
+              gated = expected;
+              continue review;
+            }
+            const why = !again || again.mutated ? "could not verify an unchanged checkout"
+              : `gates failed: ${failed?.map(gate => `${gate.id} ${gate.status}`).join(", ")}`;
+            round = { ...round, reason: `${round.reason}. Automatic retry stopped: ${why}` };
+          }
           // A pause after a human admission can invalidate the regate too.
           for (let decision = 1; ; decision++) {
             const suffix = decision === 1 ? "" : `-${decision}`;

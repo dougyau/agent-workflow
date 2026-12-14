@@ -75,6 +75,15 @@ test("follow-ups reach the dispatcher, and the reviews are told not to raise the
   assert.doesNotMatch(Brief.review(context, backlog, task), /Already recorded for later/);
 });
 
+test("only v3 gives task and branch reviewers the private build directory policy", () => {
+  const reviews = (ctx: Brief.Context) => [Brief.review(ctx, backlog, task), Brief.finalReview(ctx, backlog)];
+  for (const brief of reviews({ ...context, version: 3 })) {
+    assert.match(brief, /check free space[\s\S]*Never build in \/tmp or provider scratchpads/);
+    assert.match(brief, /mktemp -d[\s\S]*clean only that directory[\s\S]*Never purge shared caches/);
+  }
+  for (const brief of reviews({ ...context, version: 2 })) assert.doesNotMatch(brief, /## Review resources/);
+});
+
 test("only v3 task reviews reconsider recorded defects brought into scope by the task", () => {
   const kept = { ...backlog, followUps: ["Race already on base in poll.ts."] };
   const v3 = { ...context, version: 3 as const };

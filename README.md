@@ -156,7 +156,12 @@ Each cycle:
      needs something the spec excludes): no repair; the task goes back to the
      dispatcher with the reason.
    - `incomplete` (a member or synthesis failed, or the checkout
-     changed): asks a person whether to retry the round, commit anyway,
+     changed): v3 can recover once per task cycle when the only failures
+     were council members or synthesis hitting the T3 one-hour deadline.
+     Ralph checks the checkout, including ignored files outside declared caches,
+     reruns gates and starts a full review without a worker call, repair or
+     effort change. If it cannot verify the checkout, checks fail or the
+     review remains incomplete, a person chooses whether to retry, commit anyway,
      discard the attempt or stop. In v3 a retry reviews the full change.
      V3 checks tracked changes and untracked file names, types, executable
      bits and contents from passing gates through preparation, review and
@@ -188,7 +193,18 @@ final phase, on the committed branch:
    tasks committed since, so a claim one discarded stays discarded unless new
    evidence comes.
 3. A compliance agent derives every obligation of the spec and gives each one
-   evidence, or marks it as a gap.
+   evidence, or marks it as a gap. V3 supplies the checked HEAD and up to
+   12,000 characters of acceptance results including exact commands, working
+   directories, exit codes, durations and bounded output tails. Compliance
+   should cite matching checks and report inconclusive verification as blocked.
+
+V3 retries a final council deadline once with fresh acceptance checks and
+a full branch review when the checkout still matches. A technical acceptance
+failure alone (timeout or execution error) goes to the human decision below.
+Reviewers and compliance receive instructions to check space before heavy
+builds, avoid temporary volumes and provider scratchpads for builds, and clean
+their own private build directories with shell traps. A forced kill or power
+loss can leave files behind. Ralph never sweeps shared temporary directories.
 
 If all three pass, the run ends `complete`. Failed acceptance commands, the
 review's admitted findings and compliance gaps go back to the dispatcher, which

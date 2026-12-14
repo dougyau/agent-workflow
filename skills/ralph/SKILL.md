@@ -160,6 +160,11 @@ t3 workflow questions           # questions waiting on a person
 
 ## Questions the run asks
 
+V3 automatically retries one T3 council deadline per task cycle or final
+phase when the checkout is verifiably unchanged. It repeats the gates and
+full review without spending a repair or changing effort. A progress report
+about an incomplete round alone does not mean the run needs a decision.
+
 The run stops and asks a person, under **Needs you**, when:
 
 - the dispatcher could not run at all, twice in one cycle (`dispatch-decide-<cycle>`):
@@ -181,7 +186,8 @@ The run stops and asks a person, under **Needs you**, when:
   outputs and records directly even when the diff or ignored list is empty.
   Findings and follow-ups from the incomplete round are provisional.
   Reviewers can raise them again. Only a valid round records follow-ups;
-- the final phase's review or compliance check could not finish
+- the final phase's review or compliance check could not finish, or v3
+  acceptance failed solely because of a timeout or execution error
   (`final-decide-<cycle>`): `retry` (run the final phase again), `accept`
   (finish as complete, reason required) or `stop`.
 

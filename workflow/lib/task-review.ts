@@ -9,7 +9,7 @@ import { io } from "./io.ts";
 
 const { step } = T3;
 
-export type CheckoutState = { before: string; untrackedHash: string | null; tree?: string | null };
+export type CheckoutState = { before: string; untrackedHash: string | null; tree?: string | null; ignoredDigest?: string };
 
 export const checkoutState = async (checkout: string): Promise<CheckoutState> => ({
   before: await fingerprint(checkout),
@@ -19,6 +19,19 @@ export const checkoutState = async (checkout: string): Promise<CheckoutState> =>
 export const differs = (expected: CheckoutState, live: CheckoutState) =>
   expected.before !== live.before || (expected.untrackedHash !== null && live.untrackedHash !== null
     && expected.untrackedHash !== live.untrackedHash);
+
+/** A timeout alone never authorizes adopting edits or resetting a new commit. */
+export const canRetryReview = async (
+  checkout: string, branch: string, reviewed: CheckoutState,
+  records: readonly string[], reviewCachePaths: readonly string[],
+) => {
+  if (!reviewed.ignoredDigest || !reviewed.untrackedHash) return false;
+  const ignored = await ignoredDigest(checkout, { records, reviewCachePaths });
+  if (ignored?.digest !== reviewed.ignoredDigest) return false;
+  await onBranch(checkout, branch);
+  const current = await checkoutState(checkout);
+  return current.untrackedHash !== null && !differs(reviewed, current);
+};
 
 type TaskReview = {
   gated: CheckoutState;
@@ -119,15 +132,16 @@ const prepare = async (prefix: string, input: RoundInput, review: TaskReview) =>
   const before = await fingerprint(checkout);
   const signal = AbortSignal.timeout(60_000);
   const first = await untrackedHash(checkout, signal).catch(() => null);
-  if (differs(review.gated, { before, untrackedHash: first })) {
-    return { before, previous, untrackedHash: first, material: "", exclusions: [], mode: "full" as const,
-      reason: "Checkout changed after gates", reference: null, mutated: true };
-  }
+  const changedAfterGates = () => ({ before, previous, untrackedHash: first, material: "", exclusions: [],
+    mode: "full" as const, reason: "Checkout changed after gates", reference: null, mutated: true });
+  if (differs(review.gated, { before, untrackedHash: first })) return changedAfterGates();
   const paths = await readGit(checkout, ["ls-files", "--others", "--exclude-standard", "-z"], { maxBytes: 120_000 }).catch(() => null);
   const untracked = !paths ? "List omitted because it could not be read. Inspect the checkout."
     : paths.overflow ? "List omitted for size. Inspect the checkout." : fields(paths.bytes).map(displayPath).join("\n");
   const hints = await ignoredHints(checkout, target.ignoredSince, records);
   const ignored = await ignoredDigest(checkout, { records, reviewCachePaths, signal });
+  // A replay can pause after the automatic regate and before this prepare step.
+  if (review.gated.ignoredDigest && (!first || ignored?.digest !== review.gated.ignoredDigest)) return changedAfterGates();
   const scope = ignored && scopeOf(task, backlog, ignored.declaration);
   let fallback = !repair ? "Full task review"
     : !prior ? "Previous capture unavailable"
@@ -208,6 +222,7 @@ export const taskRound = (prefix: string, input: RoundInput, task: TaskReview) =
       before: prepared.before,
       untrackedHash: prepared.untrackedHash ?? task.gated.untrackedHash,
       tree: task.gated.tree ?? reference?.tree,
+      ignoredDigest: reference?.ignoredDigest,
     };
     const changed = async () => {
       const live = await checkoutState(input.checkout);
