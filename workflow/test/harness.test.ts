@@ -64,6 +64,50 @@ const task = {
   specRefs: ["Greeting"], dependsOn: [], gates: [{ id: "text", command: "grep -x hello message" }], metric: null,
 };
 
+const deadline = { outcome: "failed", reason: "the agent's turn was stopped: it was not done after 1h" };
+
+test("v3 rechecks gates and repeats a timed-out review in full without another worker or effort change", async (t) => {
+  const run = await taskReview(t, undefined, true, undefined, " && echo check >> runs.csv");
+  Object.assign(run.script, { "review-1-1-member-2": deadline }, council("review-1-2"));
+  await run.run({ after: "regate-1-1-auto" });
+  assert.equal(run.trace.at(-1).result.gates[0].status, "pass");
+  assert.equal(readFileSync(join(run.worktree, "runs.csv"), "utf8"), "check\ncheck\n");
+  await run.run();
+  assert.equal(run.trace.find(e => e.name === "review-1-2-prepare").result.mode, "full");
+  assert.match(run.trace.find(e => e.name === "review-1-2-member-2").brief, /technical retry of the same attempt/);
+  assert.deepEqual(run.trace.filter(e => /^(worker|effort|regate)-/.test(e.name) || e.kind === "ask")
+    .map(e => e.name), ["worker-1-1", "regate-1-1-auto"]);
+  assert.equal(run.git("show", "greeting: new.txt"), "abc");
+});
+
+test("v3 asks on the second timeout even across a resume", async (t) => {
+  const run = await taskReview(t);
+  Object.assign(run.script, council("review-1-2"), {
+    "review-1-1-synthesis": deadline,
+    "review-1-2-member-2": deadline,
+    "review-decide-1-2": { choice: "stop" },
+  });
+  await run.run({ after: "review-1-2-check" });
+  await run.run();
+  assert.deepEqual(run.trace.filter(e => e.kind === "ask").map(e => e.name), ["review-decide-1-2"]);
+  assert.equal(run.trace.filter(e => e.name?.startsWith("regate-")).length, 1);
+});
+
+for (const after of ["review-1-1-check", "regate-1-1-auto", "review-1-2-synthesis", "review-1-2-check"]) {
+  test(`v3 refuses changed ignored output when resuming a timeout after ${after}`, async (t) => {
+    const run = await taskReview(t);
+    Object.assign(run.script, council("review-1-2"));
+    run.script["review-1-1-member-2"] = deadline;
+    run.script["review-decide-1-2"] = { choice: "stop" };
+    await run.run({ after });
+    writeFileSync(join(run.worktree, " report.csv"), "different output");
+    await run.run();
+    const regate = run.trace.find(e => e.name === "regate-1-1-auto");
+    assert.equal(regate.result === null, after === "review-1-1-check");
+    assert.equal(run.trace.find(e => e.kind === "ask").askKind, "review-incomplete");
+  });
+}
+
 for (const until of [undefined, { before: "setup" }, { after: "review-1-1-member-1" }]) {
   test(`Ralph v2 matches the same cycle trace ${until ? JSON.stringify(until) : "without pauses"}`, async (t) => {
     const { root, repo, git } = checkout(t);
@@ -420,7 +464,7 @@ for (const failure of ["member", "synthesis", "mutation", "member then confirmed
 }
 
 async function taskReview(t: TestContext, duringReview?: (worktree: string) => void, review = true,
-  options: { reviewCachePaths?: string[] } = { reviewCachePaths: ["./cache/", "cache"] }) {
+  options: { reviewCachePaths?: string[] } = { reviewCachePaths: ["./cache/", "cache"] }, gateSuffix = "") {
   const { repo, root, git } = checkout(t);
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
@@ -431,7 +475,7 @@ async function taskReview(t: TestContext, duringReview?: (worktree: string) => v
     "dispatcher-1": () => {
       const file = join(worktree, ".ralph/hello.dispatch.json");
       writeFileSync(file, JSON.stringify({
-        changes: [{ kind: "add", task: { ...task, gates: [{ id: "text", command: "grep -x abc ' new.txt'" }], goal: "Generate report", expectedResult: "abc" }, reason: "Report" }],
+        changes: [{ kind: "add", task: { ...task, gates: [{ id: "text", command: "grep -x abc ' new.txt'" + gateSuffix }], goal: "Generate report", expectedResult: "abc" }, reason: "Report" }],
         select: task.id, reason: "Report", acceptance: null, guide: null,
       }));
       utimesSync(file, 1577836800, 1577836800);
@@ -1184,3 +1228,179 @@ test("a v2 council gets the same intact file when the composed first review exce
   assert.ok(full.includes(spec) && full.includes("b".repeat(48000)));
   assert.ok(run.journal.has("commit-1-1"));
 });
+
+for (const retry of ["success", "timeout", "changed"]) {
+  test(`v3 final council deadline retries acceptance and full review once: ${retry}`, async t => {
+    const run = await finalPhase(t, { acceptance: [{ id: "text", command: "echo check >> runs.csv" }] });
+    run.script["final-1-review-synthesis"] = deadline;
+    Object.assign(run.script, council("final-1-retry-review"));
+    if (retry === "timeout") run.script["final-1-retry-review-synthesis"] = deadline;
+    run.script["final-decide-1"] = { choice: "stop" };
+    await run.run({ after: "final-1-review-check" });
+    if (retry === "changed") writeFileSync(join(run.worktree, "message"), "different");
+    const result = await run.run();
+    assert.equal(run.journal.has("final-1-retry-review-member-1"), retry !== "changed");
+    assert.equal(run.journal.has("final-decide-1"), retry !== "success");
+    assert.equal(run.journal.has("final-1-gaps"), false);
+    if (retry === "timeout") assert.match(result.stopped, /synthesis: .*after 1h/);
+    if (retry === "success") {
+      assert.equal(result.outcome, "complete");
+      assert.equal(readFileSync(join(run.worktree, "runs.csv"), "utf8"), "check\ncheck\n");
+    }
+  });
+}
+
+async function finalPhase(
+  t: TestContext,
+  { acceptance = [{ id: "text", command: "grep -x old message" }], review = true, version = 3 }:
+    { acceptance?: B.Gate[], review?: boolean, version?: number } = {},
+) {
+  const { root, repo, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, ".git/info/exclude"), "*.csv\n");
+  writeFileSync(join(repo, "hello.md"), "Keep the old message and verify it with grep.");
+  const script: Parameters<typeof harness>[2] = {
+    "dispatcher-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.dispatch.json"), JSON.stringify({
+        changes: [], select: null, reason: "Done", acceptance, guide: null,
+      }));
+      return { summary: "Done" };
+    },
+    ...council("final-1-review"),
+    "final-1-compliance": { verdict: "fulfilled", summary: "OK", obligations: [
+      { requirement: "Keep the old message", source: "hello.md", status: "fulfilled", evidence: "text" },
+    ] },
+  };
+  const run = harness(await loadWorkflow("../ralph.ts", version), { repo, worktree, spec: "hello.md", review, maxCycles: 1 }, script);
+  return { ...run, script, worktree, git };
+}
+
+test("v3 compliance gets the verified command, directory, revision and bounded result without review", async (t) => {
+  const run = await finalPhase(t, { review: false, acceptance: [
+    { id: "text", cwd: ".ralph", command: "grep -x old ../message && printf '%0800d summary' 1" },
+  ] });
+  assert.equal((await run.run()).outcome, "complete");
+  const brief = run.trace.find(e => e.name === "final-1-compliance").brief;
+  assert.ok(brief.includes(run.git("rev-parse", "greeting")));
+  const record = JSON.parse(brief.split("\n").find((row: string) => row.startsWith('{"id":"text"')));
+  assert.deepEqual(record, {
+    id: "text", command: "grep -x old ../message && printf '%0800d summary' 1",
+    cwd: ".ralph", exit: 0, status: "pass", ms: 0, tail: "0".repeat(591) + "1 summary",
+  });
+  assert.match(brief, /instead of rerunning/);
+  assert.match(brief, /inconclusive[\s\S]+verdict "blocked"/);
+});
+
+test("v3 withholds stale acceptance evidence and preserves edits made after a pause", async (t) => {
+  const run = await finalPhase(t, { review: false });
+  await run.run({ after: "final-1-acceptance" });
+  writeFileSync(join(run.worktree, "message"), "changed\n");
+  run.script["final-decide-1"] = { choice: "stop" };
+  assert.match((await run.run()).stopped, /checkout changed after acceptance/);
+  assert.equal(readFileSync(join(run.worktree, "message"), "utf8"), "changed\n");
+  assert.ok(!run.journal.has("final-1-compliance"));
+  assert.ok(!run.journal.has("final-1-gaps"));
+});
+
+test("v3 an acceptance timeout needs a decision, a failed assertion goes to the dispatcher", async (t) => {
+  for (const timeout of [true, false]) await t.test(timeout ? "timeout" : "failure", async (t) => {
+    const run = await finalPhase(t, { acceptance: [
+      timeout ? { id: "text", command: "sleep 2", timeoutMs: 50 } : { id: "text", command: "exit 1" },
+    ] });
+    run.script["final-decide-1"] = { choice: "stop" };
+    await run.run();
+    assert.equal(run.journal.has("final-decide-1"), timeout);
+    assert.equal(run.journal.has("final-1-gaps"), !timeout);
+    assert.ok(!run.journal.has("final-1-compliance"));
+  });
+});
+
+test("v3 passing acceptance neither masks a compliance gap nor turns a blocked check into one", async (t) => {
+  for (const verdict of ["blocked", "gaps"]) await t.test(verdict, async (t) => {
+    const run = await finalPhase(t, { review: false });
+    const evidence = verdict === "blocked" ? "Independent check inconclusive" : "Missing required documentation";
+    run.script["final-1-compliance"] = {
+      verdict, summary: evidence, obligations: [{ requirement: "Docs", source: "hello.md", status: "gap", evidence }],
+    };
+    run.script["final-decide-1"] = { choice: "stop" };
+    await run.run();
+    assert.equal(run.journal.has("final-decide-1"), verdict === "blocked");
+    assert.equal(run.journal.has("final-1-gaps"), verdict === "gaps");
+  });
+});
+
+test("v3 verifies independently when final reviewers regenerate ignored files", async t => {
+  const run = await finalPhase(t);
+  await run.run({ after: "final-1-review-check" });
+  writeFileSync(join(run.worktree, "report.csv"), "changed");
+  assert.equal((await run.run()).outcome, "complete");
+  assert.doesNotMatch(run.trace.find(e => e.name === "final-1-compliance").brief, /instead of rerunning/);
+});
+
+test("v3 asks about an unavailable acceptance executable", async t => {
+  const run = await finalPhase(t, { acceptance: [{ id: "missing", command: "./missing-check" }] });
+  run.script["final-decide-1"] = { choice: "stop" };
+  assert.match((await run.run()).stopped, /exit 127/);
+  assert.ok(!run.journal.has("final-1-gaps"));
+});
+
+for (const boundary of ["evidence", "compliance"]) {
+  test(`v3 rejects stale ignored output after final ${boundary} without erasing edits`, async t => {
+    const run = await finalPhase(t, { review: false });
+    await run.run({ after: `final-1-${boundary}` });
+    writeFileSync(join(run.worktree, "report.csv"), "changed");
+    if (boundary === "evidence") writeFileSync(join(run.worktree, "message"), "edited");
+    run.script["final-decide-1"] = { choice: "stop" };
+    assert.match((await run.run()).stopped, /changed after acceptance/);
+    if (boundary === "evidence") assert.equal(readFileSync(join(run.worktree, "message"), "utf8"), "edited");
+    assert.equal(run.trace.find(e => e.kind === "ask").choices.some(c => c.value === "accept"), boundary === "compliance");
+  });
+}
+
+test("v3 sends only demonstrated failures to the dispatcher when another check timed out", async t => {
+  const run = await finalPhase(t, { acceptance: [
+    { id: "slow", command: "sleep 2", timeoutMs: 50 }, { id: "broken", command: "exit 1" },
+  ] });
+  await run.run();
+  const gaps = JSON.stringify(run.journal.get("final-1-gaps"));
+  assert.match(gaps, /Acceptance broken: fail/);
+  assert.doesNotMatch(gaps, /Acceptance slow/);
+});
+
+test("v3 lets a person route an acceptance hang to the dispatcher", async t => {
+  const run = await finalPhase(t, { acceptance: [{ id: "slow", command: "sleep 2", timeoutMs: 50 }] });
+  run.script["final-decide-1"] = { choice: "replan", reason: "Investigate a deadlock" };
+  await run.run();
+  assert.match(JSON.stringify(run.journal.get("final-1-gaps")), /Investigate a deadlock/);
+});
+
+for (const [cwd, command, failure] of [
+  [".", "./message", "fail (exit 126)"],
+  ["removed-package", "true", "error (exit null)"],
+]) {
+  test(`v3 offers replan for an acceptance execution failure in ${cwd}`, async t => {
+    const run = await finalPhase(t, { acceptance: [{ id: "cli", cwd, command }] });
+    run.script["final-decide-1"] = { choice: "replan", reason: "Check branch changes" };
+    await run.run();
+    const gaps = JSON.stringify(run.journal.get("final-1-gaps"));
+    assert.match(gaps, /Check branch changes/);
+    assert.ok(gaps.includes(failure));
+  });
+}
+
+for (const after of ["final-1-compliance", "final-1-check"]) {
+  test(`v3 records compliance failure and honors explicit override for ignored changes after ${after}`, async t => {
+    const run = await finalPhase(t);
+    run.script["final-1-compliance"] = deadline;
+    run.script["final-decide-1"] = { choice: "accept", reason: "Reviewed outputs" };
+    await run.run({ after });
+    writeFileSync(join(run.worktree, "report.csv"), "new output");
+    const result = await run.run();
+    assert.equal(result.outcome, "complete");
+    const { problems } = run.trace.find(e => e.kind === "ask").data;
+    assert.deepEqual(result.final.problems, problems);
+    assert.ok(problems.some(p => p.includes(deadline.reason)));
+    assert.equal(problems.some(p => p.includes("ignored files changed")), after === "final-1-compliance");
+  });
+}

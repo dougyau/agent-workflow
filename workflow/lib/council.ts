@@ -88,6 +88,7 @@ export const diffMaterial = async (checkout: string, base: string, ignoredSince?
 };
 
 export interface RoundInput {
+  readonly reportDeadline?: boolean;
   /** Registered T3 project (id or folder) the agents run in. */
   readonly project: string;
   /** The folder reviewed: the project root, or one of its worktrees. */
@@ -104,6 +105,8 @@ export interface RoundInput {
 
 export interface RoundResult {
   readonly verdict: Core.Verdict;
+  /** All missing answers hit T3's turn deadline, with no other fault or checkout mutation. */
+  readonly retryableTimeout?: true;
   readonly reason: string;
   readonly scores: ReadonlyArray<Core.MemberScore>;
   readonly findings: ReadonlyArray<Core.NumberedFinding>;
@@ -177,6 +180,10 @@ export const consult = (
       if (answer.thread) threads[labels[index]] = answer.thread.threadId;
     });
     const findings = Core.numberFindings(reports);
+    // agent.try exposes a reason string, not a failure code. Match the T3 deadline
+    // exactly: cancellations, provider errors and mentions of timeouts are not retries.
+    const deadline = "the agent's turn was stopped: it was not done after 1h";
+    const failures = scores.filter(score => score.scores === null).map(score => score.failed);
 
     let dispositions: ReadonlyArray<Core.Disposition> | null = [];
     let conflict: string | null = null;
@@ -204,6 +211,7 @@ export const consult = (
         summary = value.summary;
         threads.synthesis = synthesis.thread.threadId;
       } else {
+        failures.push(synthesis?.reason);
         dispositions = null;
       }
     }
@@ -222,6 +230,12 @@ export const consult = (
       threshold: input.threshold,
       mutated: checked.mutated,
     });
-    const result: RoundResult = { ...decision, scores, findings, summary, threads };
+    const timeout = decision.verdict === "incomplete" && !checked.mutated && failures.length > 0
+      && failures.every(reason => reason === deadline);
+    const result: RoundResult = {
+      ...decision, scores, findings, summary, threads,
+      ...(input.reportDeadline && timeout && dispositions === null ? { reason: `synthesis: ${deadline}` } : {}),
+      ...(timeout ? { retryableTimeout: true as const } : {}),
+    };
     return result;
   });
