@@ -10,29 +10,29 @@ relevant checks. Give council the updated implementation; do not defer known
 fixes until reviews return. If the user wants to discard the implementation
 and explore new ideas, skip fixes to code being replaced.
 
-Bring in two delegates to help with the user's request, usually for review
-or feedback. Use one strong model from each of two different providers, at
-high reasoning effort. If the user's instructions name council members, use
-those. Otherwise pick the latest flagship model from each provider, for
-example Claude Opus and GPT Astra.
+Unless the user specifies the members, bring in three independent reviewers
+at high effort. Use Claude Opus 5.5, GPT-6.3 Astra and Gemini 4 Neon. In T3,
+select Neon through `antigravity` with model `gemini-4-neon` and option
+`thought_level` set to `high`. Honor an explicit roster instead of adding
+extra reviewers.
 
 In T3 Code, use `orchestrator_capabilities` to resolve the models, then
 `delegate_task` to start one delegate per model in parallel. Elsewhere, use
-the harness's subagent tools. If you cannot reach two providers, or a named
-member is unavailable, report it instead of substituting.
+the harness's subagent tools. Report any unavailable reviewer. Do not
+substitute another model or present a partial round as unanimous.
 
 Give each delegate the request and relevant context. For review or feedback,
 keep their work read-only. Collect their responses and summarize the useful
 findings, disagreements, and recommended next steps.
 
 Do not wait idle. When a result arrives, check its findings against the code
-at once and decide what to fix while the other delegate runs. Do not edit
+at once and decide what to fix while the other delegates run. Do not edit
 files while a delegate still reviews the same checkout. If the user's
 instructions mark a delegate as non-blocking, do not wait for it; treat a
 late result as feedback and do not record its score.
 
-With only two members, agreement between them is not proof and a split is not
-a tie to break by preference. Decide each finding on the evidence in the code.
+Decide each finding on the evidence in the code. A majority vote cannot
+establish a defect or dismiss one raised by a single reviewer.
 
 For a code review, ask each delegate for a score out of 10.
 Tell code-review delegates not to deduct points for missing permanent tests on
@@ -64,6 +64,7 @@ Rounds: 2
 | --- | --- | --- |
 | Claude Opus | 7/10 | 9/10 |
 | GPT Astra | 8/10 | 10/10 |
+| Gemini Neon | 9/10 | 10/10 |
 ```
 
 If a delegate gives no score, write `no score`. Do not invent one.

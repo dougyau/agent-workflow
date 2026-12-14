@@ -1,6 +1,6 @@
 # agent-workflow
 
-Pitako's workflows and skills, moved to plain T3 Code with Claude and Codex (no Pi).
+Pitako's workflows and skills, moved to plain T3 Code with Claude, Codex and Antigravity.
 
 The repo has two parts. What decides where something goes is who drives it.
 
@@ -12,8 +12,8 @@ Everything is installed as symlinks into this checkout, so pulling updates it.
 1. **Check the requirements.** `t3 --version` must work (T3 Code 0.1.16 or
    later). `t3 workflow list` must not say "Workflows are off"; if it does, ask
    the user to turn on **Settings → Labs → Workflows** in T3 Code. Do not edit
-   T3's settings yourself. T3 needs the `claudeAgent` and `codex` providers
-   enabled, because the default models use both (see [Models](#models)).
+   T3's settings yourself. Enable `claudeAgent`, `codex` and `antigravity` in T3 for
+   the default council (see [Models](#models)).
    Recommended: the [Ponytail](https://github.com/DietrichGebert/ponytail)
    plugin in both, installed as its README says. In Codex, also open `codex`,
    trust its hooks under `/hooks`, and start a new thread; until then Codex
@@ -85,18 +85,23 @@ Each agent role takes its model from, in order: the run's input, then
 [`workflow/models.json`](workflow/models.json), then the defaults in
 `workflow/lib/models.ts`. A model is
 `{ "instanceId", "model", "options": [{ "id", "value" }] }`; the effort option is
-`effort` for `claudeAgent` and `reasoningEffort` for `codex`.
+`effort` for `claudeAgent`, `reasoningEffort` for `codex` and `thought_level` for `antigravity`.
 
 | Workflow | Role | Default |
 | --- | --- | --- |
 | `ralph` | `dispatcher` (writes only its answer file) | Claude Opus 5.5, high |
 | `ralph` | `worker` (full access) | GPT-6.3 Astra, low → medium → high for reviewed v3 tasks |
 | `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.5, high |
-| `review` (and ralph's reviews) | `members` (two providers or more) | Claude Opus 5.5, high, and GPT-6.3 Astra, high |
+| `ralph` tasks and v2 final review | `ralph.taskMembers` | Claude Opus 5.5 and GPT-6.3 Astra, both high |
+| Standalone `review` and v3 final review | `review.members` | Opus and Astra plus Gemini 4 Neon via Antigravity, all high |
 | `review` | `synthesizer` | `null`: the first member |
 | `review` | `threshold` (every question) | 10 |
 | `architecture` | `authors` (exactly two) | Claude Opus 5.5, high, and GPT-6.3 Astra, medium |
 | `architecture` | `judge` | GPT-6.3 Astra, medium |
+
+An explicit `members` input replaces the standalone roster. Older files with
+only `review.members` use that list for every review. Without either list,
+the defaults above apply. Each council needs at least two providers.
 
 Each run reads `models.json` once, in its `models` step, so edits apply to the
 next run without a restart and a resumed run keeps the models it started with.
@@ -441,7 +446,7 @@ Four skills drive the workflows from a thread:
   does not give agents in threads its workflow tool), reports the run, relays
   answers to the run's questions and summarizes the result.
 - `council` is the review on its own: say "council" in a thread and that
-  thread orchestrates two delegates from different providers, checks their
+  thread orchestrates three delegates by default from different providers, checks their
   findings and fixes in rounds. The `review` workflow does the same with code
   in charge of the rounds; `ralph` uses it for every task.
 - `architecture` anchors the problem, scouts the facts with read-only
@@ -456,6 +461,11 @@ Four skills drive the workflows from a thread:
 `verify-behavior`), runs the project's gates (`GATES.md`, which `gates`
 writes), gets a `council` review of the final diff, and reports
 `READY_TO_PUSH`, `READY_WITH_CAVEAT` or `BLOCKED`. It never commits or pushes.
+
+For direct coding, `lean-implementation` favors the simplest complete change,
+temporary checks for equivalent variations and permanent tests for distinct
+risks or explicit requirements. Ralph v3 includes this guidance in its worker
+and review prompts even when the skill is unavailable.
 
 The rest are skills an agent loads on its own: investigation (`how`, `why`,
 `blast-radius`, `investigate-first`), design (`architecture-design`), the 20

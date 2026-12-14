@@ -257,10 +257,13 @@ Return { work, status, remaining, findings?, handoff?, commitMessage? }:
   (attempts, gates, reviews), and add no trailers.
 
 ${context.version === 3 ? section("Criteria", criteria + `
-Before reporting completion, identify what must stay true across valid inputs and state changes.
+Use the simplest change that meets the task. Add abstractions, options or fallbacks only for
+a current need. Preserve required tests and gates. Reuse existing coverage and check variants
+temporarily. Add a permanent test only for an explicit requirement or a distinct uncovered
+risk worth protecting, including credible rare failures with serious consequences.
 Use focused checks to verify each observable outcome. Try the most likely counterexample,
-including interacting boundary conditions where relevant. Check affected callers and behavior
-the task must preserve. Reuse existing evidence where it suffices.`) : ""}\
+including interacting boundary conditions where relevant. Check affected callers and preserved behavior.
+Stop once the requirements are demonstrated and material risks addressed.`) : ""}\
 ${section("Guide for every task", backlog.guide ?? "")}\
 ${notesFor(context, "worker")}\
 ${section("Task", fenced(task))}\
@@ -304,6 +307,13 @@ there (e.g. TMPDIR and CARGO_TARGET_DIR). Trap EXIT, HUP, INT and TERM to clean 
 success, failure or cancellation. Never purge shared caches. If unsafe, report the limitation.`)
   : "";
 
+const reviewProportionality = (context: Context) => context.version === 3
+  ? section("Implementation and tests", `Require a new test only when mandated or when existing evidence misses a distinct, credible
+regression with meaningful impact. Include rare high-impact risks. Do not penalize representative
+coverage for missing permutations. Flag added complexity or duplicate tests only when you can
+show concrete maintenance cost and a simpler way to preserve the guarantees.`)
+  : "";
+
 /** The council's brief for one task's change: the task is the scope, the gates are the proof. */
 export const review = (context: Context, backlog: Backlog, task: Task, claim = "") => {
   const others = backlog.tasks.filter(other => other.id !== task.id && other.status !== "obsolete");
@@ -337,6 +347,7 @@ improvements, speculative hardening and requests to implement another task. Stil
 this change added outside its scope.`) : ""}\
 ${reviewResources(context)}\
 ${context.version === 3 ? section("Human notes", list(backlog.human)) : ""}\
+${reviewProportionality(context)}\
 ${section("Author evidence", claim)}\
 ${context.version === 3 ? "## T3 gate results\n\n" : ""}\
 The workflow already ran the task's gates on this change and all of them passed:
@@ -359,8 +370,9 @@ ${findings}
 
 ${version === 3 ? `For each admitted finding, identify the violated rule and the underlying cause. Treat the example
 as a counterexample to that rule. Fix the cause for equivalent cases within this task's scope.
-Check the reported case, adjacent boundaries and interactions with previous repairs. Preserve
-working behavior. Avoid unrelated changes and speculative generalization.
+Check the reported case and plausible interactions with previous repairs. Prefer temporary
+checks for equivalent variants. Add permanent tests only for requirements or distinct uncovered risks.
+Preserve working behavior and avoid speculative generalization.
 ` : "Fix exactly these. "}A completeness finding is a requirement still missing; a scope finding is work to
 remove. Do not add tests, helpers or other changes beyond what the fixes need. The workflow runs the
 gates and the review again afterwards. When a finding comes from a rule that holds beyond this task,
@@ -380,6 +392,7 @@ commit; the loop now believes it is finished. Review the whole branch against th
 - scope: the spec's scope and exclusions. Work the spec does not ask for is outside the scope.
 
 ${reviewResources(context)}\
+${reviewProportionality(context)}\
 The workflow already ran the project's acceptance commands on this branch and all of them passed:
 ${(backlog.acceptance ?? []).map((gate) => `- ${gate.id}: ${gate.command}`).join("\n")}
 

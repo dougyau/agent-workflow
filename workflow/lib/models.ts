@@ -22,13 +22,20 @@ const ASTRA_REVIEW: ModelChoice = {
   options: [{ id: "reasoningEffort", value: "high" }],
 };
 
+const NEON: ModelChoice = {
+  instanceId: "antigravity",
+  model: "gemini-4-neon",
+  options: [{ id: "thought_level", value: "high" }],
+};
+const TASK_MEMBERS = [OPUS, ASTRA_REVIEW] as const;
+
 /**
  * Used when neither the payload nor models.json names a model. Always explicit: the project or
  * server default may be a provider without plan mode (Pi), or one that waits on approvals.
  */
 export const DEFAULTS = {
   ralph: { dispatcher: OPUS, worker: ASTRA, compliance: OPUS },
-  review: { members: [OPUS, ASTRA_REVIEW] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
+  review: { members: [...TASK_MEMBERS, NEON] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
   architecture: { authors: [OPUS, ASTRA] as ReadonlyArray<ModelChoice>, judge: ASTRA },
 } as const;
 
@@ -36,6 +43,7 @@ export interface ModelsFile {
   readonly ralph?: {
     readonly dispatcher?: ModelChoice;
     readonly worker?: ModelChoice;
+    readonly taskMembers?: ReadonlyArray<ModelChoice>;
     readonly adaptiveWorker?: boolean;
     /** Checks the finished branch against every obligation of the spec. */
     readonly compliance?: ModelChoice;
@@ -71,6 +79,8 @@ export const ralphModels = (
   payload: { readonly dispatcher?: ModelChoice; readonly worker?: ModelChoice; readonly review?: boolean; readonly compliance?: ModelChoice },
   version: 2 | 3 = 2,
 ) => {
+  const review = reviewSettings(file, {});
+  const taskMembers = file.ralph?.taskMembers ?? file.review?.members ?? TASK_MEMBERS;
   const worker = payload.worker ?? file.ralph?.worker ?? DEFAULTS.ralph.worker;
   // Explicit selections stay fixed. Old journals never gain a new step on replay.
   const adaptive = version === 3 && !payload.worker && payload.review !== false &&
@@ -82,7 +92,8 @@ export const ralphModels = (
     worker: adaptive ? { ...worker, options: [{ id: "reasoningEffort", value: "low" }] } : worker,
     ...(adaptive ? { repairEfforts: ["medium", "high"] } : {}),
     compliance: payload.compliance ?? file.ralph?.compliance ?? DEFAULTS.ralph.compliance,
-    review: reviewSettings(file, {}),
+    review: { ...review, members: taskMembers },
+    ...(version === 3 ? { finalMembers: review.members } : {}),
   };
 };
 

@@ -12,6 +12,8 @@ gates, a council of two providers reviews the change for completeness,
 correctness and scope, and the workflow commits it. When nothing is pending, a
 final phase runs the project's acceptance commands, reviews the whole branch and
 checks every obligation of the spec; what it finds missing becomes new tasks.
+By default v3 adds Gemini 4 Neon High via Antigravity to Opus and Astra only
+for the final branch review. Opus checks compliance separately.
 You start the run, report it, and help the user with it. Do not implement the
 spec yourself.
 

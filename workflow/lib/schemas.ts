@@ -141,6 +141,7 @@ const modelFields = {
 export const RalphModels = Schema.Struct(modelFields);
 export const RalphModelsV3 = Schema.Struct({
   ...modelFields,
+  finalMembers: Schema.optional(Schema.Array(Model)),
   repairEfforts: Schema.optional(Schema.Array(Schema.Literals(["medium", "high"]))),
 });
 
