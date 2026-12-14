@@ -93,9 +93,10 @@ test("v3 asks on the second timeout even across a resume", async (t) => {
   assert.equal(run.trace.filter(e => e.name?.startsWith("regate-")).length, 1);
 });
 
-for (const after of ["review-1-1-check", "regate-1-1-auto"]) {
+for (const after of ["review-1-1-check", "regate-1-1-auto", "review-1-2-synthesis", "review-1-2-check"]) {
   test(`v3 refuses changed ignored output when resuming a timeout after ${after}`, async (t) => {
     const run = await taskReview(t);
+    Object.assign(run.script, council("review-1-2"));
     run.script["review-1-1-member-2"] = deadline;
     run.script["review-decide-1-2"] = { choice: "stop" };
     await run.run({ after });
@@ -1241,6 +1242,7 @@ for (const retry of ["success", "timeout", "changed"]) {
     assert.equal(run.journal.has("final-1-retry-review-member-1"), retry !== "changed");
     assert.equal(run.journal.has("final-decide-1"), retry !== "success");
     assert.equal(run.journal.has("final-1-gaps"), false);
+    if (retry === "timeout") assert.match(result.stopped, /synthesis: .*after 1h/);
     if (retry === "success") {
       assert.equal(result.outcome, "complete");
       assert.equal(readFileSync(join(run.worktree, "runs.csv"), "utf8"), "check\ncheck\n");
@@ -1328,7 +1330,22 @@ test("v3 passing acceptance neither masks a compliance gap nor turns a blocked c
   });
 });
 
-for (const boundary of ["acceptance", "evidence", "compliance"]) {
+test("v3 verifies independently when final reviewers regenerate ignored files", async t => {
+  const run = await finalPhase(t);
+  await run.run({ after: "final-1-review-check" });
+  writeFileSync(join(run.worktree, "report.csv"), "changed");
+  assert.equal((await run.run()).outcome, "complete");
+  assert.doesNotMatch(run.trace.find(e => e.name === "final-1-compliance").brief, /instead of rerunning/);
+});
+
+test("v3 asks about an unavailable acceptance executable", async t => {
+  const run = await finalPhase(t, { acceptance: [{ id: "missing", command: "./missing-check" }] });
+  run.script["final-decide-1"] = { choice: "stop" };
+  assert.match((await run.run()).stopped, /exit 127/);
+  assert.ok(!run.journal.has("final-1-gaps"));
+});
+
+for (const boundary of ["evidence", "compliance"]) {
   test(`v3 rejects stale ignored output after final ${boundary} without erasing edits`, async t => {
     const run = await finalPhase(t, { review: false });
     await run.run({ after: `final-1-${boundary}` });
@@ -1336,9 +1353,8 @@ for (const boundary of ["acceptance", "evidence", "compliance"]) {
     if (boundary === "evidence") writeFileSync(join(run.worktree, "message"), "edited");
     run.script["final-decide-1"] = { choice: "stop" };
     assert.match((await run.run()).stopped, /changed after acceptance/);
-    if (boundary === "acceptance") assert.ok(!run.journal.has("final-1-compliance"));
     if (boundary === "evidence") assert.equal(readFileSync(join(run.worktree, "message"), "utf8"), "edited");
-    assert.ok(!run.trace.find(e => e.kind === "ask").choices.some(c => c.value === "accept"));
+    assert.equal(run.trace.find(e => e.kind === "ask").choices.some(c => c.value === "accept"), boundary === "compliance");
   });
 }
 

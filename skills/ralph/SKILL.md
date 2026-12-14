@@ -190,7 +190,8 @@ The run stops and asks a person, under **Needs you**, when:
   acceptance failed solely because of a timeout or execution error
   (`final-decide-<cycle>`): `retry` (run the final phase again), `accept`
   (finish as complete, reason required) or `stop`. V3 omits `accept` when
-  checkout changes invalidated the evidence. Preserve any external edits and
+  HEAD or Git-visible files changed. If only ignored files changed during
+  evidence reuse, inspect those outputs before accepting. Preserve any external edits and
   restore the expected checkout before retrying. For an acceptance timeout,
   `replan` with a reason can send a suspected hang to the dispatcher.
 

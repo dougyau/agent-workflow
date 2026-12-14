@@ -426,6 +426,7 @@ const ralph = (version: 2 | 3) => workflow(
                 project: setup.repo,
                 checkout: setup.worktree,
                 briefDir: ralphDir,
+                reportDeadline: version === 3,
                 target: { kind: "diff", reference: `branch ${setup.branch}`, base: accepted.base },
                 brief: Brief.finalReview(context, backlog),
                 members: models.review.members,
@@ -447,12 +448,14 @@ const ralph = (version: 2 | 3) => workflow(
         }
         let acceptanceProblem: string | undefined;
         let canReplan = false;
-        let stale = !accepted;
+        let stale = false;
         if (!accepted) {
-          acceptanceProblem = "could not verify an unchanged checkout for acceptance";
+          stale = !(yield* step(`final-${cycle}-retry-state`, { returns: Schema.Boolean }, io(cleanHead)));
+          acceptanceProblem = stale ? "HEAD or Git status changed before acceptance"
+            : "ignored files changed or could not be verified before the review retry";
         } else if (!accepted.passed) {
           const failed = accepted.gates.filter((gate) => gate.status !== "pass");
-          const defects = version === 3 ? failed.filter(g => g.status === "fail") : failed;
+          const defects = version === 3 ? failed.filter(g => g.status === "fail" && g.exit !== 126 && g.exit !== 127) : failed;
           const failures = (defects.length || accepted.mutated ? defects : failed).map((gate) => `Acceptance ${gate.id}: ${gate.status} (exit ${gate.exit})\n${gate.tail}`);
           if (accepted.mutated) failures.unshift("Acceptance: the commands changed files; they must not write");
           if (version === 3 && !accepted.mutated && !defects.length) {
@@ -471,15 +474,18 @@ const ralph = (version: 2 | 3) => workflow(
         }
         // Only reuse checks when the snapshot is available. The post-call
         // check is authoritative even on replay of a journaled preflight.
-        const currentEvidence = async () =>
-          (!accepted?.digest || await ignoredState() === accepted.digest) && await cleanHead();
+        let reuse = false;
         if (version === 3 && !acceptanceProblem) {
-          const current = yield* step(
-            `final-${cycle}-evidence`, { returns: Schema.Boolean }, io(currentEvidence),
+          const evidence = yield* step(
+            `final-${cycle}-evidence`, { returns: Schema.String }, io(async () => {
+              if (!await cleanHead()) return "dirty";
+              return accepted?.digest && await ignoredState() === accepted.digest ? "verified" : "independent";
+            }),
           );
-          if (!current) {
+          reuse = evidence === "verified";
+          if (evidence === "dirty") {
             stale = true;
-            acceptanceProblem = "checkout changed after acceptance";
+            acceptanceProblem = "checkout changed after acceptance (HEAD or Git status)";
           }
         }
         const compliance = acceptanceProblem ? undefined : yield* callAgent(`final-${cycle}-compliance`, {
@@ -488,17 +494,22 @@ const ralph = (version: 2 | 3) => workflow(
           interactionMode: "plan",
           model: models.compliance,
           title: `ralph ${setup.specId}: compliance ${cycle}`,
-          brief: Brief.compliance(version === 3 && accepted?.digest
+          brief: Brief.compliance(reuse && accepted
             ? { ...context, acceptance: { head, gates: accepted.gates } }
             : context, backlog),
           returns: Compliance,
           timeout: "1 hour",
         });
+        const ignoredChange = "ignored files changed after acceptance or could not be verified";
         const dirty = !compliance ? "" : yield* step(
           `final-${cycle}-check`,
           { returns: Schema.String },
           io(async () => {
-            if (version === 3) return await currentEvidence() ? "" : "checkout changed after acceptance";
+            if (version === 3) {
+              const changed = reuse && await ignoredState() !== accepted?.digest;
+              if (!await cleanHead()) return "checkout changed after acceptance (HEAD or Git status)";
+              return changed ? ignoredChange : "";
+            }
             const moved = (await headSha(setup.worktree)) === head ? "" : `HEAD moved from ${head}\n`;
             const changed = moved + (await status(setup.worktree));
             if (changed !== "") await resetToHead(setup.worktree, setup.branch, head);
@@ -506,7 +517,7 @@ const ralph = (version: 2 | 3) => workflow(
           }),
         );
 
-        if (version === 3 && dirty) stale = true;
+        if (version === 3 && dirty) stale = dirty !== ignoredChange;
         const checked =
           !compliance ? { invalid: acceptanceProblem! }
           : compliance.outcome === "failed"
@@ -540,7 +551,10 @@ const ralph = (version: 2 | 3) => workflow(
           if (choice === "stop") return yield* halt(cycle, `final check incomplete: ${problems.join("; ")}`.slice(0, 500), version === 3);
           if (version === 3) {
             const safe = yield* step(`final-${cycle}-resume`, { returns: Schema.Boolean },
-              io(choice === "accept" ? currentEvidence : cleanHead));
+              io(async () => {
+                if (choice === "accept" && reuse && dirty !== ignoredChange && await ignoredState() !== accepted?.digest) return false;
+                return cleanHead();
+              }));
             if (!safe || (stale && choice === "accept")) {
               return yield* halt(cycle, "Checkout changed. Preserved the work for inspection.", true);
             }
@@ -718,6 +732,9 @@ const ralph = (version: 2 | 3) => workflow(
                 if (!reviewed) throw new Error("Missing checkout state before commit");
                 const current = await headSha(setup.worktree);
                 if (current === head) {
+                  if (gated?.ignoredDigest && (await ignoredDigest(setup.worktree, {
+                    records: backlog.records ?? [], reviewCachePaths: payload.reviewCachePaths ?? [],
+                  }))?.digest !== gated.ignoredDigest) return null;
                   if (differs(reviewed, await checkoutState(setup.worktree))) {
                     // A crash after add can move reviewed files from the untracked list into the index.
                     if (!reviewed.tree || await commitTree(setup.worktree, true).catch(() => null) !== reviewed.tree) return null;
@@ -765,6 +782,7 @@ const ralph = (version: 2 | 3) => workflow(
             project: setup.repo,
             checkout: setup.worktree,
             briefDir: ralphDir,
+            reportDeadline: version === 3,
             target: {
               kind: "diff",
               reference: `task ${id} (${task.title}) on ${setup.branch}`,

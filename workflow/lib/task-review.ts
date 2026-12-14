@@ -226,7 +226,10 @@ export const taskRound = (prefix: string, input: RoundInput, task: TaskReview) =
     };
     const changed = async () => {
       const live = await checkoutState(input.checkout);
-      return prepared.mutated || differs(reviewed, live);
+      return prepared.mutated || differs(reviewed, live) || (!!task.gated.ignoredDigest &&
+        (await ignoredDigest(input.checkout, {
+          records: task.backlog.records ?? [], reviewCachePaths: task.reviewCachePaths,
+        }))?.digest !== task.gated.ignoredDigest);
     };
     const description = [
       `Material omitted for size. Delivered mode: ${prepared.mode}. Rounds: ${previous ? previous.round + " to " : ""}${prefix}.`,

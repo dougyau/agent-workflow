@@ -88,6 +88,7 @@ export const diffMaterial = async (checkout: string, base: string, ignoredSince?
 };
 
 export interface RoundInput {
+  readonly reportDeadline?: boolean;
   /** Registered T3 project (id or folder) the agents run in. */
   readonly project: string;
   /** The folder reviewed: the project root, or one of its worktrees. */
@@ -232,7 +233,9 @@ export const consult = (
     const timeout = decision.verdict === "incomplete" && !checked.mutated && failures.length > 0
       && failures.every(reason => reason === deadline);
     const result: RoundResult = {
-      ...decision, scores, findings, summary, threads, ...(timeout ? { retryableTimeout: true as const } : {}),
+      ...decision, scores, findings, summary, threads,
+      ...(input.reportDeadline && timeout && dispositions === null ? { reason: `synthesis: ${deadline}` } : {}),
+      ...(timeout ? { retryableTimeout: true as const } : {}),
     };
     return result;
   });
