@@ -192,9 +192,9 @@ The run stops and asks a person, under **Needs you**, when:
   (finish as complete, reason required) or `stop`. V3 omits `accept` when
   HEAD or Git-visible files changed. Inspect ignored outputs before accepting,
   since the override covers changes while waiting for your answer. Preserve any external edits and
-  restore the expected checkout before retrying. For a timeout or shell exit
-  126 or 127, use `replan` with a reason if the branch may have caused a
-  hang or a missing or non-executable command.
+  restore the expected checkout before retrying. Use `replan` with a reason if
+  the branch may have caused the timeout or execution error, including
+  a missing working directory or a command that exits 126 or 127.
 
 The user can answer on the Workflows page. If they answer in this thread
 instead, send their answer for them:

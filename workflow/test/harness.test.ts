@@ -1375,13 +1375,19 @@ test("v3 lets a person route an acceptance hang to the dispatcher", async t => {
   assert.match(JSON.stringify(run.journal.get("final-1-gaps")), /Investigate a deadlock/);
 });
 
-test("v3 offers replan for a script without the executable bit", async t => {
-  const run = await finalPhase(t, { acceptance: [{ id: "cli", command: "./message" }] });
-  run.script["final-decide-1"] = { choice: "replan", reason: "Check script permissions" };
-  await run.run();
-  assert.ok(run.trace.find(e => e.kind === "ask").choices.some(c => c.value === "replan"));
-  assert.match(JSON.stringify(run.journal.get("final-1-gaps")), /Check script permissions.*exit 126/);
-});
+for (const [cwd, command, failure] of [
+  [".", "./message", "fail (exit 126)"],
+  ["removed-package", "true", "error (exit null)"],
+]) {
+  test(`v3 offers replan for an acceptance execution failure in ${cwd}`, async t => {
+    const run = await finalPhase(t, { acceptance: [{ id: "cli", cwd, command }] });
+    run.script["final-decide-1"] = { choice: "replan", reason: "Check branch changes" };
+    await run.run();
+    const gaps = JSON.stringify(run.journal.get("final-1-gaps"));
+    assert.match(gaps, /Check branch changes/);
+    assert.ok(gaps.includes(failure));
+  });
+}
 
 for (const after of ["final-1-compliance", "final-1-check"]) {
   test(`v3 records compliance failure and honors explicit override for ignored changes after ${after}`, async t => {

@@ -205,8 +205,8 @@ final phase, on the committed branch:
 V3 retries a final council deadline once with fresh acceptance checks and
 a full branch review when the checkout still matches. A technical acceptance
 failure alone (timeout, execution error or shell exit 126/127) goes to the human decision below.
-A person can use `replan` to investigate a suspected hang or a missing or
-non-executable command (exit 126 or 127) caused by the branch.
+A person can use `replan` if the branch may have caused the timeout or
+execution error, for example by removing a required working directory.
 When another command fails an assertion, only actual failures become gaps.
 A retry checks the ignored files before running gates and uses a fresh snapshot
 afterward so gates can regenerate ignored reports.
