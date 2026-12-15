@@ -534,6 +534,16 @@ Four skills drive the workflows from a thread:
   balance, and writes exactly one spec for `ralph`. Declined scope goes to the
   spec's Exclusions, never to a second spec.
 
+For a standalone consultation, the judge suggests a route and explains why.
+You choose whether to proceed.
+
+- For bounded work, use `/execute` in Claude or `$execute` in Codex with the
+  memo or a clear request. The [execute skill](skills/execute/SKILL.md) coordinates
+  independent edits in this checkout, gives each worker the same implementation
+  and verification guidance, runs project gates and leaves an uncommitted diff.
+- For long, unattended work, `plan` can reuse the current memo to write the spec.
+  Start `ralph` when ready. It records progress across sessions.
+
 `pre-pr` comes after: it pins the branch's base, cleans the diff (Ponytail,
 `verify-behavior`), runs the project's gates (`GATES.md`, which `gates`
 writes), gets a `council` review of the final diff, and reports

@@ -223,6 +223,10 @@ ${PLAN_SECTIONS}
    Then add two sections: "Origin" (which parts come from which plan, and what you changed) and
    "Rejected" (the attacks and alternatives you rejected, each with its reason). Choose one plan or
    combine them; either way the result must be the baseline unless the decision asks for more.
+4. End the recommendation with a suggested implementation route and one reason specific
+   to this design. Prefer direct \`execute\` for bounded work in one session, or \`plan\` then
+   Ralph for long dependency chains or unattended work needing durable progress.
+   This is advice only. Keep it current when revising the plan. Leave the choice to the human.
 
 ${JUDGMENT}
 
@@ -295,6 +299,9 @@ The memo is ${report.memo}: the final plan first, then how it was reached.
 If this consultation was one step of your task (for example, writing a spec from it), read the memo
 and go on with that task now. Otherwise, read the memo and give the human its recommendation, the
 open questions and the disagreements, briefly, in the language they use here.
+Include the suggested route (direct execute or plan then Ralph) and why. If missing, suggest
+one based on whether the work needs durable progress across sessions. Never start either
+route merely because it was recommended.
 
 ${fenced(report)}`;
 

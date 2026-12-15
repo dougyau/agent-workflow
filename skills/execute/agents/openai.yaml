@@ -1,0 +1,6 @@
+interface:
+  display_name: "Execute"
+  short_description: "Implement a clear task or an architecture memo"
+  default_prompt: "Use $execute to implement the agreed change and verify its behavior."
+policy:
+  allow_implicit_invocation: false

@@ -1,6 +1,6 @@
 ---
 name: plan
-description: Turn a planning conversation into one complete spec that the ralph loop can execute. Runs the `architecture` skill (anchor, scout, grilling, the architecture workflow), confirms the shared understanding with the user, then writes exactly one spec. Use when the user says 'plan', asks for a spec, or wants work planned before ralph runs it. Never implements.
+description: Turn a planning conversation into one complete spec that the ralph loop can execute. Uses an existing architecture memo or runs the `architecture` skill, confirms the shared understanding with the user, then writes exactly one spec. Use when the user says 'plan', asks for a spec, or wants work planned before ralph runs it. Never implements.
 ---
 
 # Plan
@@ -10,16 +10,17 @@ files you write are the `architecture` decision file and the spec.
 
 ## 1. Decide the design
 
-Follow the [architecture skill](../architecture/SKILL.md) from its step 1: scope
-anchor, scouts, grilling, decision file, and the `architecture` workflow with
-`thread` set to this thread. Use the spec's id as the decision id.
+If the user chose plan after a consultation or supplied a memo, read it in
+full. Reuse it when the decision still matches the request and checkout.
 
-Skip the workflow only when the user says so, or when the grilling left nothing
-to design (one obvious shape, no open questions). Say which, and why.
+Otherwise follow the [architecture skill](../architecture/SKILL.md) from
+step 1 with `thread` set to this thread. Use the spec's id as the decision
+id. Skip the workflow only when the user says so or grilling leaves nothing
+to design (one obvious shape, no open questions). Say which and why.
 
-When the run's memo arrives, read it in full. Its final plan, the user's answers
-and the rejected attacks are the source for the spec. Open disagreements and
-deferred questions are not settled: put them to the user in the next step.
+When using an existing or new memo, read the final plan, the user's answers
+and the rejected attacks before confirmation. Bring open disagreements and
+deferred questions to the user in the next step.
 
 ## 2. Confirm with the user
 
