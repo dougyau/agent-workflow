@@ -278,8 +278,8 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
     ...council("batch-3-2"),
     "batch-3-2-member-3": { scores, summary: "ok", findings: [] },
     ...council("final-4-1"),
-    "final-4-1-member-2": { outcome: "failed", reason: "503 temporarily unavailable" },
-    "final-4-1-member-2-retry": { scores, summary: "ok", findings: [], compliance: verified },
+    "final-4-1-member-1": { outcome: "failed", reason: "503 temporarily unavailable" },
+    "final-4-1-member-1-retry": { scores, summary: "ok", findings: [], compliance: verified },
     "final-4-1-deviations": { choice: "accept", reason: "Help is sufficient" },
   });
   await run.run({ after: "batch-3-1-repair-commit" });
@@ -330,8 +330,7 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
     ...council("final-1-1"),
     "final-1-1-member-1": { scores, summary: "Suggestion", findings: [
       { severity: "minor", dimension: "scope", claim: "Use uppercase", evidence: "Lowercase greeting" },
-    ] },
-    "final-1-1-member-2": { scores, summary: "ok", findings: [], compliance: {
+    ], compliance: {
       verdict: "gaps", summary: "Missing help", obligations: [
         { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" }, help,
       ],
@@ -339,14 +338,14 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
     "planner-2": plan({ ...task, id: "help", gates: [{ id: "help", command: "test -f help" }] }),
     "task-2-worker-1": write("help"),
     ...council("final-2-1"),
-    "final-2-1-member-2": { scores, summary: "ok", findings: [], compliance: {
+    "final-2-1-member-1": { scores, summary: "ok", findings: [], compliance: {
       verdict: "fulfilled", summary: "ok", obligations: [
         { ...help, status: "fulfilled", evidence: "help exists" },
       ],
     } },
     "final-2-1-incomplete": { choice: "retry" },
     ...council("final-2-2"),
-    "final-2-2-member-2": { scores, summary: "ok", findings: [], compliance: {
+    "final-2-2-member-1": { scores, summary: "ok", findings: [], compliance: {
       verdict: "fulfilled", summary: "ok", obligations: [
         { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" },
         { ...help, status: "fulfilled", evidence: "help exists" },
@@ -359,10 +358,10 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
   assert.equal(saved.discardedFindings[0].head, git("rev-parse", "greeting"));
   assert.equal((await run.run()).outcome, "complete");
   assert.match(run.trace.find(e => e.name === "final-2-1-incomplete").data.reason, /Missing coverage/);
-  assert.equal(run.journal.has("final-2-1-compliance"), false);
-  assert.match(run.trace.find(e => e.name === "final-2-1-member-2").brief, /Greeting and help/);
+  assert.equal(run.trace.find(e => e.name === "final-1-1-synthesis").model.instanceId, "codex");
+  assert.match(run.trace.find(e => e.name === "final-2-1-member-1").brief, /Greeting and help/);
   assert.match(run.journal.get("final-1-1-prepare"), /b\/message/);
   assert.match(run.journal.get("final-2-1-prepare"), /b\/help/);
   assert.doesNotMatch(run.journal.get("final-2-1-prepare"), /b\/message/);
-  assert.match(run.trace.find(e => e.name === "final-2-1-member-1").brief, /Missing help file/);
+  assert.match(run.trace.find(e => e.name === "final-2-1-member-2").brief, /Missing help file/);
 });

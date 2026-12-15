@@ -19,9 +19,9 @@
       "options": [{ "id": "reasoningEffort", "value": "medium" }]
     },
     "compliance": {
-      "instanceId": "codex",
-      "model": "gpt-6.3-astra",
-      "options": [{ "id": "reasoningEffort", "value": "high" }]
+      "instanceId": "claudeAgent",
+      "model": "claude-opus-5-5",
+      "options": [{ "id": "effort", "value": "high" }]
     },
     "taskFallback": {
       "instanceId": "claudeAgent",

@@ -34,7 +34,7 @@ const NEON: ModelChoice = {
  * server default may be a provider without plan mode (Pi), or one that waits on approvals.
  */
 export const DEFAULTS = {
-  ralph: { dispatcher: OPUS, worker: ASTRA, compliance: ASTRA_REVIEW },
+  ralph: { dispatcher: OPUS, worker: ASTRA, compliance: OPUS },
   review: { members: [OPUS, ASTRA_REVIEW, NEON] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
   architecture: { authors: [OPUS, ASTRA] as ReadonlyArray<ModelChoice>, judge: ASTRA },
 } as const;
@@ -108,7 +108,7 @@ export const ralphModelsV4 = (file: ModelsFile, payload: RalphOverrides) => {
       synthesizer: members.length === 1 ? null : file.ralph?.taskSynthesizer ?? OPUS,
       threshold: review.threshold,
     },
-    final: { ...review, synthesizer: review.synthesizer ?? OPUS },
+    final: { ...review, synthesizer: review.synthesizer ?? ASTRA_REVIEW },
   };
 };
 

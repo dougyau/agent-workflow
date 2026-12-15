@@ -117,10 +117,10 @@ Each agent role takes its model from, in order: the run's input, then
 | --- | --- | --- |
 | `ralph` | `dispatcher` (writes only its answer file) | Claude Opus 5.5, high |
 | `ralph` | `worker` (full access) | GPT-6.3 Astra, medium → medium → high in v4 |
-| `ralph` | `compliance` (plan mode, final phase) | GPT-6.3 Astra, high |
+| `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.5, high |
 | `ralph` ordinary batches | `ralph.taskMembers` | Gemini 4 Neon high, with Opus high as `ralph.taskFallback` |
 | Standalone `review`, high-risk batches and final review | `review.members` | Opus and Astra plus Gemini 4 Neon via Antigravity, all high |
-| Ralph v4 | High-risk and final synthesis | Opus high |
+| Ralph v4 | High-risk and final synthesis | Astra high |
 | Standalone `review` | `synthesizer` | `null`: the first member |
 | Standalone `review` | `threshold` (every question) | 10 |
 | `architecture` | `authors` (exactly two) | Claude Opus 5.5, high, and GPT-6.3 Astra, medium |
@@ -189,7 +189,7 @@ t3 workflow start ralph --key <spec-id> \
    accepted findings together. Ralph reruns the affected gates and gives
    the reviewer the repair diff to check.
 4. At the end Ralph runs all acceptance commands, then reviews branch
-   integration. Astra also audits the entire original spec in its final
+   integration. Opus also audits the entire original spec in its final
    council turn. It derives obligations from the spec, including anything
    the planner missed, then maps evidence back to every planned obligation.
    An empty backlog only triggers verification. Missing coverage or evidence
