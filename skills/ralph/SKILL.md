@@ -117,15 +117,20 @@ final check passes.
 ## Pass notes to an active run
 
 When the user asks you to pass findings, advice or host facts to Ralph,
-confirm the run's worktree with `t3 workflow show <run> --json`. Read
+confirm the worktree from the run's startup report or
+`t3 workflow show <run> --json`. Read
 `.ralph/notes.md` there if present. Append only new information, creating
 the file if needed. Preserve other entries, label hypotheses and name the
 relevant task or gate. Verify the addition and report the file path.
 
 Ralph 4 instructs each worker and the planner to read this file when they
-start. An agent already running may miss the update. No restart or replan
-is needed. The file stays outside Git and can inform later runs in the same
-worktree. Leave the spec and backlog unchanged. For a pending question,
+start. An agent already running may miss the update. The council does
+not automatically receive notes. Pass notes without restarting Ralph.
+If a finding needs a new task, tell the user it must wait for the planner
+to run again. Adding a note does not trigger replanning.
+
+The file stays outside Git and can inform later runs in the same worktree.
+Leave the spec and backlog unchanged. For a pending question,
 use the signal procedure below to relay the user's decision.
 
 ## Progress in this thread
