@@ -1,0 +1,144 @@
+// Ralph 4 owns this worktree exclusively. Stage once after checks and commit that exact index.
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import * as B from "./backlog.ts";
+import { retry } from "./briefs.ts";
+import type { ModelChoice } from "./council-core.ts";
+import { localAgent } from "./delivery.ts";
+import { mustRun } from "./exec.ts";
+import { checkTask, dirtyState } from "./gates.ts";
+import { headSha, onBranch, status, uncommitTo } from "./git.ts";
+import { io } from "./io.ts";
+import { Json, WorkerResult } from "./schemas.ts";
+import { investigation, skills } from "./skills.ts";
+import { configureEffort } from "./worker-effort.ts";
+
+type Thread = { threadId: string };
+type Result = { backlog: B.Backlog; head: string; thread?: Thread; problem?: string; blocked?: boolean; stalled?: boolean };
+type Input = {
+  repo: string; worktree: string; branch: string; head: string; specPath: string; backlog: B.Backlog;
+  ids: readonly string[]; cycle: number; worker: ModelChoice; providerPrompts: boolean; maxAttempts: number;
+  repair?: { findings: readonly string[]; number: number }; thread?: Thread; adaptive: boolean;
+};
+
+function instructions(input: Input, tasks: B.Task[]) {
+  const { repair, backlog, worker, specPath, worktree } = input;
+  const provider = input.providerPrompts ? worker.instanceId : undefined;
+  const scope = tasks.map(({ id, goal, expectedResult, specRefs, gates, metric }) =>
+    ({ id, goal, expectedResult, specRefs, gates, metric, handoff: backlog.handoffs[id] }));
+  return `${repair ? `Fix only these findings in the committed batch. Address the underlying cause and preserve earlier fixes.\n${repair.findings.join("\n")}` : "Implement only the assigned task."}
+Read the relevant specRefs and exclusions from ${specPath} (SHA-256 ${backlog.specDigest}). Read ${B.notesOf(worktree)} if present.
+${JSON.stringify(scope)}
+${[backlog.guide, ...backlog.human, ...backlog.findings].filter(Boolean).join("\n")}
+Do not delegate, commit, push, change branches or edit workflow state. Use the simplest complete change. Reuse coverage.
+Keep permanent tests only for required behavior or a distinct material risk. Run focused checks. Ralph runs the gates.
+Report work with checkable evidence, remaining items and status (complete, continue, gaps if no progress possible, blocked for a human decision).
+Include a concise commitMessage on completion and any useful findings or handoff.
+${investigation("worker", provider)}${skills([["ponytail", "keep the change small"], ["verify-behavior", "verify the task"]], provider)}`;
+}
+
+export function execute(prefix: string, input: Input) {
+  return Effect.gen(function* () {
+    const { worktree, head, branch, worker, repair, ids, cycle } = input;
+    let { backlog, thread } = input;
+    const tasks = ids.map(id => B.find(backlog, id)!);
+    const git = (...args: string[]) => mustRun("git", args, { cwd: worktree, timeoutMs: 60_000 });
+    const checkBase = async () => {
+      await onBranch(worktree, branch);
+      if (await headSha(worktree) !== head) throw new Error(`Unexpected commit on ${branch}, expected ${head}`);
+      if (B.digest(await readFile(input.specPath, "utf8")) !== backlog.specDigest) throw new Error("Spec changed during execution");
+    };
+    const unchanged = async (tree: string) =>
+      await git("write-tree") === tree && !await git("diff", "--name-only", "--no-ext-diff", "-z") &&
+      !await git("ls-files", "--others", "--exclude-standard", "-z");
+    const high = input.adaptive && (repair?.number ?? 0) >= 2;
+    if (high && thread && repair?.number === 2) {
+      const { threadId } = thread;
+      yield* T3.step(`${prefix}-effort`, { returns: Schema.String }, io(() => configureEffort(input.repo, threadId, worker, "high")));
+    }
+    const call = localAgent(join(worktree, ".ralph"));
+    let brief = instructions(input, tasks);
+    let diagnosis = "Worker attempts exhausted";
+    const problem = (reason: string, end: B.CycleEnd = "failed"): Result => ({
+      backlog: repair ? input.backlog : B.endCycle(backlog, ids[0], cycle, end, reason),
+      head, thread, problem: reason || "Worker did not complete", blocked: end === "blocked", stalled: end === "stall",
+    });
+    for (let attempt = 1; attempt <= input.maxAttempts; attempt++) {
+      yield* T3.step(`${prefix}-base-${attempt}`, { returns: Schema.String }, io(async () => {
+        await checkBase();
+        return head;
+      }));
+      const answer = yield* call(`${prefix}-worker-${attempt}`, {
+        ...(thread ? { thread } : {
+          project: input.repo, workspace: { type: "existing_worktree" as const, worktreePath: worktree },
+          runtimeMode: "full-access" as const, title: `ralph ${backlog.specId}: ${ids.join(", ")}`,
+          model: high ? { ...worker, options: [{ id: "reasoningEffort", value: "high" }] } : worker,
+        }),
+        brief, returns: WorkerResult, timeout: "4 hours",
+      });
+      if (answer.outcome === "failed") return problem(answer.reason);
+      thread = answer.thread;
+      const result = answer.value as B.WorkerResult;
+      if (result.status === "blocked") return problem(result.remaining.join("\n") || result.work, "blocked");
+      const checked = (yield* T3.step(`${prefix}-gates-${attempt}`, { returns: Json }, io(async () => {
+        // Recover a worker's own commits without moving a divergent branch.
+        if (await headSha(worktree) !== head) {
+          await git("merge-base", "--is-ancestor", head, "HEAD");
+          await uncommitTo(worktree, branch, head);
+        }
+        await checkBase();
+        const before = await dirtyState(worktree);
+        const reports = [];
+        const shared = tasks.length > 1 ? new Map<string, B.GateRun>() : undefined;
+        for (const task of tasks) reports.push(await checkTask(worktree, task, result.status === "complete", shared));
+        await checkBase();
+        const mutated = before !== await dirtyState(worktree);
+        if (mutated || result.status !== "complete" || reports.some(r => r.gates.some(g => g.status !== "pass"))) {
+          return { tree: null, reports, mutated };
+        }
+        await git("add", "--all");
+        return { tree: await git("write-tree"), reports, mutated };
+      }))) as unknown as { tree: string | null; reports: Omit<B.GateReport, "mutated">[]; mutated: boolean };
+      const failures: string[] = [];
+      for (const [index, task] of tasks.entries()) {
+        const settled = B.recordAttempt(backlog, task.id, {
+          ...result, findings: index ? [] : result.findings,
+          handoff: [result.work, result.handoff, repair && input.backlog.handoffs[task.id]].filter(Boolean).join("\n"),
+        }, { ...checked.reports[index], mutated: checked.mutated });
+        backlog = settled.backlog;
+        if (settled.stalled) return problem(`Stalled on ${task.id}: ${settled.diagnosis}`, "stall");
+        if (!settled.ready) failures.push(`${task.id}: ${settled.diagnosis || result.remaining.join("\n") || result.work}`);
+      }
+      const tree = checked.tree;
+      if (!tree) {
+        diagnosis = failures.join("\n");
+        if (result.status === "gaps") return problem(result.remaining.join("\n") || diagnosis, "gaps");
+        brief = retry(attempt + 1, result, diagnosis);
+        continue;
+      }
+
+      const message = B.commitMessage(repair ? { title: `Repair ${ids.join(", ")}` } : tasks[0], result);
+      const saved = (sha: string) => repair ? backlog : B.markCommitted(backlog, ids[0], cycle, sha);
+      const committed = yield* T3.step(`${prefix}-commit`, { returns: Schema.String }, io(async () => {
+        await onBranch(worktree, branch);
+        let sha = await headSha(worktree);
+        if (sha === head) {
+          await checkBase();
+          if (!await unchanged(tree)) throw new Error("Checkout changed after gates");
+          if (await git("rev-parse", "HEAD^{tree}") !== tree) {
+            await git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--message", message);
+            sha = await headSha(worktree);
+          }
+        } else if (await status(worktree) || await git("show", "-s", "--format=%P%n%T%n%B", sha)
+          !== `${head}\n${tree}\n${message}`) {
+          // A crash can leave the commit ahead of the step journal.
+          throw new Error("Unexpected commit after gates");
+        }
+        await B.save(worktree, saved(sha));
+        return sha;
+      }));
+      return { backlog: saved(committed), head: committed, thread } as Result;
+    }
+    return problem(diagnosis);
+  });
+}

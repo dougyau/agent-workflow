@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { DEFAULTS, MODELS_FILE, ralphModels, readModelsFile, reviewSettings } from "../lib/models.ts";
+import { DEFAULTS, MODELS_FILE, ralphModels, ralphModelsV4, readModelsFile, reviewSettings } from "../lib/models.ts";
 
 const haiku = { instanceId: "claudeAgent", model: "claude-haiku-5-5" };
 const luna = { instanceId: "codex", model: "gpt-6-luna" };
@@ -52,7 +52,27 @@ test("standalone and Ralph reviews use high reasoning effort with or without mod
     assert.deepEqual(reviewSettings(file, {}).members, current.finalMembers);
     assert.deepEqual(ralph.review.members[1].options, [{ id: "reasoningEffort", value: "high" }]);
     assert.deepEqual(ralph.worker.options, [{ id: "reasoningEffort", value: "medium" }]);
+    const batch = ralphModelsV4(file, {});
+    assert.equal(batch.adaptive, true);
+    assert.deepEqual(batch.worker, ralph.worker);
+    assert.deepEqual(batch.review.members, current.review.members);
+    assert.deepEqual(batch.final.members, current.finalMembers);
+    assert.deepEqual(batch.review.synthesizer, DEFAULTS.ralph.dispatcher);
+    assert.deepEqual(batch.final.synthesizer, DEFAULTS.ralph.dispatcher);
   }
+});
+
+test("v4 batch models can change independently of final review and an explicit worker stays fixed", () => {
+  const [opus, astra, neon] = DEFAULTS.review.members;
+  const models = ralphModelsV4({
+    ralph: { taskMembers: [astra, neon], taskSynthesizer: neon, compliance: neon },
+  }, { worker: DEFAULTS.ralph.worker });
+  assert.equal(models.adaptive, false);
+  assert.deepEqual(models.review.members, [astra, neon]);
+  assert.equal(models.review.synthesizer, neon);
+  assert.equal(models.compliance, neon);
+  assert.equal(models.final.synthesizer, opus);
+  assert.deepEqual(models.final.members, DEFAULTS.review.members);
 });
 
 test("only default reviewed v3 workers use the repair schedule", async () => {

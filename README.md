@@ -79,6 +79,24 @@ These files can contain the spec, review evidence or previous decisions.
 Keep them private and in place until the run finishes. Sending a path avoids
 the transport limit. Reading the file still costs tokens.
 
+Standalone `review` checks every member message before starting the council.
+If a message exceeds the limit, reference paths in the checkout and retry.
+An oversized synthesis leaves the round incomplete and still checks the checkout.
+
+### Provider prompts
+
+Ralph v4 enables role-specific guidance for `codex`, `claudeAgent` and
+`antigravity` by default. Set `"providerPrompts": false` to disable it.
+Ralph v3 and standalone `review` opt in with `"providerPrompts": true`.
+Each agent gets its own skill names and reuses skills already active in the
+requested mode and level. Reviewers share the same material and criteria.
+The synthesizer uses its own provider, even when it defaults to the first
+member. Other providers keep generic prompts.
+
+Compare similar runs with the same models and effort. Check missed defects,
+unnecessary repairs and total tokens per role before changing defaults.
+Different workloads can explain a change in consumption.
+
 ### Models
 
 Each agent role takes its model from, in order: the run's input, then
@@ -90,18 +108,23 @@ Each agent role takes its model from, in order: the run's input, then
 | Workflow | Role | Default |
 | --- | --- | --- |
 | `ralph` | `dispatcher` (writes only its answer file) | Claude Opus 5.5, high |
-| `ralph` | `worker` (full access) | GPT-6.3 Astra, low → medium → high for reviewed v3 tasks |
+| `ralph` | `worker` (full access) | GPT-6.3 Astra, medium → medium → high in v4 |
 | `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.5, high |
-| `ralph` tasks and v2 final review | `ralph.taskMembers` | Claude Opus 5.5 and GPT-6.3 Astra, both high |
-| Standalone `review` and v3 final review | `review.members` | Opus and Astra plus Gemini 4 Neon via Antigravity, all high |
-| `review` | `synthesizer` | `null`: the first member |
-| `review` | `threshold` (every question) | 10 |
+| `ralph` ordinary batches | `ralph.taskMembers` | Claude Opus 5.5 and GPT-6.3 Astra, both high |
+| Standalone `review`, high-risk batches and final review | `review.members` | Opus and Astra plus Gemini 4 Neon via Antigravity, all high |
+| Ralph v4 | `ralph.taskSynthesizer` for ordinary batches, `review.synthesizer` for high risk and final review | Opus high when absent or null |
+| Standalone `review` | `synthesizer` | `null`: the first member |
+| Standalone `review` and Ralph v2/v3 | `threshold` (every question) | 10 |
 | `architecture` | `authors` (exactly two) | Claude Opus 5.5, high, and GPT-6.3 Astra, medium |
 | `architecture` | `judge` | GPT-6.3 Astra, medium |
 
-An explicit `members` input replaces the standalone roster. Older files with
-only `review.members` use that list for every review. Without either list,
-the defaults above apply. Each council needs at least two providers.
+An explicit `members` input replaces the standalone roster. Each council
+needs at least two providers. Ralph v4 configures ordinary batches separately.
+To shift more work to Gemini later, copy the Astra and Neon entries from
+`review.members` into `ralph.taskMembers` and copy that same Neon object into
+both `ralph.taskSynthesizer` and `ralph.compliance`. Keep `ralph.dispatcher`,
+`review.members` and `review.synthesizer` unchanged to retain Opus for planning,
+high-risk synthesis and final synthesis.
 
 Each run reads `models.json` once, in its `models` step, so edits apply to the
 next run without a restart and a resumed run keeps the models it started with.
@@ -110,9 +133,68 @@ plan mode, such as Pi.
 
 ### `ralph`: the ralph loop
 
-Port of Pitako's `/execute`: a dispatcher keeps the backlog, workers take one
-task at a time, a council reviews each task, and a final phase checks the whole
-branch against the spec.
+New runs use **Ralph v4**. Existing v2 and v3 journals continue on their
+original versions.
+
+```sh
+t3 workflow start ralph --key <spec-id> \
+  --input '{"repo":"/abs/path/repo","spec":".ralph/plans/<spec-id>.md"}'
+```
+
+- `repo` must be a registered T3 project. `spec` is any Markdown file, relative
+  to `repo` or absolute. Its filename without `.md` is the spec ID. Pass
+  host facts or rulings in `notes`, a list of strings added once to the backlog.
+- With `worktree` (an existing linked worktree of `repo`, such as the starting
+  thread's), work happens there, on the branch checked out there, from its HEAD.
+  It must be on a branch with nothing uncommitted. Without
+  `worktree`, work happens on branch `ralph/<spec-id>` in
+  `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`, from `base` (default HEAD).
+- The backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of
+  git. It survives between runs and can be edited by hand between them.
+- Keep the spec readable and unchanged for the run. Agents receive its path
+  and the references relevant to their work. Give the workflow exclusive use
+  of its checkout. Keep intermediate commits local until the final check passes.
+- To continue a cancelled run, inspect any uncommitted work first. Start a
+  **new key** with the same spec and clean linked worktree, keeping the original
+  backlog. Ralph checks that the base and completed commits belong to the
+  branch history. It replans the remaining work and keeps completed tasks.
+  For a paused run use `t3 workflow resume <run>` to continue its journal.
+
+#### How v4 works
+
+1. The planner maps spec obligations to tasks, dependencies, observable
+   results and gates. It identifies components, high-risk tasks and acceptance
+   commands that can run early. Ralph checks the map and selects ready tasks
+   in backlog order. A blocked task, exhausted repairs or a final gap
+   can bring the planner back.
+2. A worker implements one task. Ralph runs its gates and commits passing
+   work. It groups up to three tasks in one component, closing the batch at
+   about 500 changed lines. High-risk tasks get a separate review.
+3. At a batch boundary Ralph runs applicable acceptance commands and the
+   council reviews the committed range. Scores are diagnostic. Nits alone
+   require neither synthesis nor repair. One worker handles the batch's
+   accepted findings together. Ralph reruns the affected gates and gives
+   the council the repair diff to check.
+4. At the end Ralph runs all acceptance commands, then reviews branch
+   integration and checks spec compliance independently in parallel.
+   A single batch uses that final review once. For multi-batch work, the
+   planner routes integration findings to tasks with the relevant gates.
+   Confirmed gaps survive a failure of the other verification.
+   Include explicit checks for
+   ignored deliverables in the acceptance commands. Git diffs omit those
+   files and v4 takes no ignored-file snapshots.
+
+The default worker uses medium effort for implementation and the first
+council repair, then high for the second. Gate retries keep the current
+effort. An explicit worker or `ralph.adaptiveWorker: false` keeps effort
+fixed. Defaults are `maxAttempts: 3` per task, `maxRepairs: 2` per batch and
+a growing cycle budget of two per task plus three unless `maxCycles` is
+set. With `review: false`, acceptance and compliance still run.
+Pass `thread` to receive batch updates, questions and the final result.
+See the [Ralph skill](skills/ralph/SKILL.md) for inputs and decisions.
+
+<details>
+<summary>Ralph v2 and v3 runs</summary>
 
 In v3 the dispatcher ties each task to its source and describes what the user
 or caller should observe, including relevant limits, guarantees and checks.
@@ -233,23 +315,6 @@ tasks.
 Its result includes the council table of each reviewed task and the final
 phase's review and compliance, for the PR description.
 
-```sh
-t3 workflow start ralph --key <spec-id> \
-  --input '{"repo":"/abs/path/repo","spec":".ralph/plans/<spec-id>.md"}'
-```
-
-- `repo` must be a registered T3 project. `spec` is any Markdown file, relative
-  to `repo` or absolute; its name is the spec id. `notes` (a list of strings)
-  are added once to the backlog's human notes: host facts or rulings the agents
-  must follow.
-- With `worktree` (an existing linked worktree of `repo`, such as the starting
-  thread's), work happens there, on the branch checked out there, from its HEAD.
-  It must be on a branch, with nothing uncommitted; the run discards
-  uncommitted work in it, so nobody edits there while it runs. Without
-  `worktree`, work happens on branch `ralph/<spec-id>` in
-  `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`, from `base` (default HEAD).
-- The backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of
-  git. It survives between runs and can be edited by hand between them.
 - `.ralph/notes.md` in that worktree, also out of git, is what the agents
   learned about the repository: workers and the dispatcher read it, workers add
   rules, procedures and host facts (after a repair, the rule behind the
@@ -275,8 +340,7 @@ t3 workflow start ralph --key <spec-id> \
   To use fixed effort, pass an explicit worker or set `ralph.adaptiveWorker`
   to false in models.json. V2, unreviewed runs and older model snapshots
   retain their fixed selections.
-- New runs default to Ralph v3. Pending v2 runs keep their original inputs.
-  Only the person launching a v3 run may supply `reviewCachePaths`, an optional
+- Only the person launching a v3 run may supply `reviewCachePaths`, an optional
   array of checkout-relative strings naming ignored build or test caches outside
   the requested output. Ralph records the list for that run only. It never
   infers or inherits paths. Without a list (or with `[]`), changes to ignored
@@ -300,11 +364,13 @@ t3 workflow start ralph --key <spec-id> \
   `{ "instanceId": "...", "model": "...", "options": [{ "id": "reasoningEffort", "value": "high" }] }`.
   See [Models](#models).
 
+</details>
+
 #### Compare exported Ralph journals
 
 Use only authorized local exports. From the repository root, pass one JSON
 file per run, keeping the original entry order. Each file has numeric
-`version` (2 or 3), a unique string `runId` and an `entries` array of
+`version` (2, 3 or 4), a unique string `runId` and an `entries` array of
 `{ "kind": "step", "name": "...", "result": ... }` or agent entries in the
 same shape. Keep `options.brief` or the harness's top-level `brief` when
 available. Progress notes are optional. Keep exports outside the repository.
@@ -313,6 +379,17 @@ available. Progress notes are optional. Keep exports outside the repository.
 node scripts/measure.ts /path/to/v2.json /path/to/v3.json
 node --test workflow/test/measure.test.ts
 ```
+
+For token comparisons, optionally include `totalTokens` on each agent entry.
+Supply a final, non-overlapping total for that step across all attempts and
+descendants, counting cached and reasoning tokens once. Omit it if the exporter
+cannot establish that total. The report groups `usage` by role and shows
+`known` out of `steps`. A partial group has `tokens: null`. Message bytes
+cannot establish provider usage or subscription cost.
+
+V4 reports role usage and batch totals for committed tasks, review rounds
+and completed repairs. Its task-cycle metrics are empty because v4 reviews
+batches. Use the following task-level comparisons only for v2 and v3.
 
 The JSON report lists runs in argument order and numbers tasks within each
 run. It keeps the first occurrence of each step name and excludes branch
@@ -448,7 +525,7 @@ Four skills drive the workflows from a thread:
 - `council` is the review on its own: say "council" in a thread and that
   thread orchestrates three delegates by default from different providers, checks their
   findings and fixes in rounds. The `review` workflow does the same with code
-  in charge of the rounds; `ralph` uses it for every task.
+  in charge of the rounds. Ralph v4 reviews committed batches.
 - `architecture` anchors the problem, scouts the facts with read-only
   subagents, grills the user (`grilling`), writes the decision file and starts
   the `architecture` workflow with `thread` set, so the run's questions and its

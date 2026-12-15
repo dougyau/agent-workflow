@@ -1,6 +1,6 @@
 // Briefs for the ralph loop's agents. An agent sees only its brief and its checkout.
 import type { Backlog, GateRun, Task, WorkerResult } from "./backlog.ts";
-import { skills } from "./skills.ts";
+import { investigation, skills } from "./skills.ts";
 
 const section = (heading: string, body: string) => (body.trim() ? `## ${heading}\n\n${body.trim()}\n\n` : "");
 
@@ -114,7 +114,7 @@ const example = (v3: boolean) => ({
   reason: "Empty backlog: built from the spec; dates first because the other tasks depend on them.",
 });
 
-export const dispatcher = (context: Context, backlog: Backlog, answer: AnswerFile) => `\
+export const dispatcher = (context: Context, backlog: Backlog, answer: AnswerFile, provider?: string) => `\
 You are the dispatcher of a ralph loop for spec "${context.specId}". Each cycle you choose ONE task;
 a fresh worker implements it, the workflow runs its gates, a review council checks it for
 completeness, correctness and scope, and the workflow commits it.
@@ -207,12 +207,13 @@ ${section("Human notes", list(backlog.human))}\
 ${section("Findings", backlog.findings.length > 0 ? `Each in full under findings in ${answer.backlog}:\n\n${list(backlog.findings.map((finding) => clip(finding)))}` : "")}\
 ${section("Follow-ups", list(backlog.followUps ?? []))}\
 ${section("Backlog", `Every task in full (goal, expectedResult, gates, history) is in ${answer.backlog}; read it for the tasks you consider. Do not edit it. Index:\n\n${index(backlog.tasks) || "Empty."}`)}\
+${investigation("dispatcher", provider)}\
 ${skills([
   ["ponytail", "tasks that ask for the smallest change that does the whole job"],
   ["scope-discipline", context.version === 3
     ? "trace each task and change to the spec or a relevant human clarification"
     : "every task and change traces to the spec, a human note or a finding"],
-])}\
+], provider)}\
 ${spec(context)}\
 ${section("Answer schema", `\`\`\`json\n${answer.schema}\n\`\`\``)}\
 ${section("Example answer", fenced(example(context.version === 3)))}`;
@@ -227,7 +228,7 @@ Fix the file and return { summary } again. The same rules hold: write only that 
 
 export const updateEvidence = "Update work for each criterion with a checkable reference, the observed result and anything still pending.";
 
-export const worker = (context: Context, backlog: Backlog, task: Task) => {
+export const worker = (context: Context, backlog: Backlog, task: Task, provider?: string) => {
   const deps = task.dependsOn
     .map((id) => backlog.tasks.find((candidate) => candidate.id === id))
     .filter((dep): dep is Task => dep !== undefined)
@@ -271,11 +272,12 @@ ${section("Done dependencies", list(deps))}\
 ${section("Handoff from earlier attempts", backlog.handoffs[task.id] ?? "")}\
 ${section("Human notes", list(backlog.human))}\
 ${section("Findings", list(backlog.findings))}\
+${investigation("worker", provider)}\
 ${skills([
   ["ponytail", "the smallest change that does the whole task"],
   ["scope-discipline", "before you widen the work or its verification"],
   ["verify-behavior", "mode verify, before you report the task complete"],
-])}\
+], provider)}\
 ${spec(context)}`;
 };
 
@@ -431,7 +433,7 @@ task just to confirm a result.`);
 };
 
 /** One read-only agent that checks every obligation of the spec against the finished branch. */
-export const compliance = (context: Context, backlog: Backlog) => `\
+export const compliance = (context: Context, backlog: Backlog, provider?: string) => `\
 You check whether branch ${context.branch}, in this checkout, fulfills spec "${context.specId}".
 You are read-only: do not edit files, commit, or delegate. Read anything and run commands that write
 nothing.
@@ -454,5 +456,6 @@ ${acceptanceEvidence(context, backlog)}\
 ${reviewResources(context)}\
 ${section("Done tasks", list(doneTasks(backlog)))}\
 ${section("Human notes", list(backlog.human))}\
-${skills([["verify-behavior", "mode verify, to judge whether the evidence shows each obligation"]])}\
+${investigation("compliance", provider)}\
+${skills([["verify-behavior", "mode verify, to judge whether the evidence shows each obligation"]], provider)}\
 ${spec(context)}`;

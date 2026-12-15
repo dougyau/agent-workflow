@@ -20,6 +20,7 @@ const Payload = Schema.Struct({
   target: Target,
   /** Requirements with their sources, non-goals, and verification already done. */
   brief: Schema.String,
+  providerPrompts: Schema.optional(Schema.Boolean),
   members: Schema.optional(Schema.Array(Model)),
   synthesizer: Schema.optional(Model),
   /** Minimum score on each question for "admit". Default from models.json, else 10. */
@@ -47,6 +48,7 @@ export default workflow(
       checkout: payload.checkout ?? payload.project,
       target: payload.target,
       brief: payload.brief,
+      providerPrompts: payload.providerPrompts,
       members: settings.members,
       synthesizer: settings.synthesizer ?? undefined,
       threshold: settings.threshold,

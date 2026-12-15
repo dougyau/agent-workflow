@@ -154,3 +154,14 @@ test("a halt after an incomplete repair review closes the cycle without a task o
   assert.equal(cycle.withoutReview, 0);
   assert.equal(cycle.progressRepairs, null);
 });
+
+test("observed token totals require complete coverage per role and count a replay once", () => {
+  const worker = { ...agent("worker-1-1", {}), totalTokens: 30 };
+  const result = measure({ version: 3, runId: "run", entries: [
+    worker, worker, { ...agent("review-1-1-member-1", {}), totalTokens: 42 }, agent("review-1-1-member-2", {}),
+  ] });
+  assert.deepEqual(result.usage, [
+    { role: "worker", steps: 1, known: 1, tokens: 30 },
+    { role: "reviewer", steps: 2, known: 1, tokens: null },
+  ]);
+});

@@ -2,7 +2,7 @@
 // with plain `node --test`. Adapted from tstack's council skill (MIT, see THIRD_PARTY.md) for two
 // providers, with Pitako's three review questions (completeness, correctness, scope) and its
 // per-finding dispositions as the synthesis.
-import { skills } from "./skills.ts";
+import { investigation, skills } from "./skills.ts";
 
 /** The three questions every member answers, each scored out of 10. */
 export const DIMENSIONS = ["completeness", "correctness", "scope"] as const;
@@ -109,8 +109,10 @@ export const decide = (input: {
   readonly dispositions: ReadonlyArray<Disposition> | null;
   /** The synthesis's `conflict`, when it ran. */
   readonly conflict?: string | null;
-  readonly threshold: number;
+  /** null for Ralph batches: scores are diagnostic and minor fixes need an explicit requirement. */
+  readonly threshold: number | null;
   readonly mutated: boolean;
+  readonly synthesisError?: string;
 }): Decision => {
   // A member that gave no scores could not review: it does not count toward the minimum.
   const answered = input.scores.filter((score) => score.failed === undefined && score.scores !== null);
@@ -121,6 +123,10 @@ export const decide = (input: {
     const found = given.get(finding.id);
     if (!found) {
       return { id: finding.id, decision: "uncertain", classification: "uncertain", requirement: null, reason: "no disposition" };
+    }
+    if (input.threshold === null && finding.severity === "minor" && found.decision === "include"
+      && found.classification === "scoped-defect" && !found.requirement?.trim()) {
+      return { ...found, decision: "discard", followUp: found.followUp?.trim() || finding.claim + where(finding) };
     }
     // Only an in-scope defect that is not a nit can be included.
     const includable = found.classification === "scoped-defect" && finding.severity !== "nit";
@@ -141,7 +147,10 @@ export const decide = (input: {
     };
   }
   if (input.findings.length > 0 && input.dispositions === null) {
-    return { verdict: "incomplete", reason: "the synthesis did not finish", dispositions };
+    return { verdict: "incomplete", reason: input.synthesisError ?? "the synthesis did not finish", dispositions };
+  }
+  if (input.threshold === null && given.size !== known.size) {
+    return { verdict: "incomplete", reason: "the synthesis omitted a finding", dispositions };
   }
   if (input.conflict) {
     return { verdict: "conflict", reason: `the brief cannot be met as written: ${input.conflict}`, dispositions };
@@ -150,9 +159,11 @@ export const decide = (input: {
   if (included.length > 0) {
     return { verdict: "revise", reason: `${included.length} finding(s) to fix: ${included.map((d) => d.id).join(", ")}`, dispositions };
   }
+  const threshold = input.threshold;
+  if (threshold === null) return { verdict: "admit", reason: "no finding requires a repair", dispositions };
   const low = answered.filter((score) => {
     const min = lowest(score.scores);
-    return min === null || min < input.threshold;
+    return min === null || min < threshold;
   });
   if (low.length > 0) {
     return {
@@ -280,13 +291,14 @@ export const memberBrief = (input: {
   readonly material: string;
   readonly brief: string;
   readonly prior?: Prior;
-}) => `\
+}, provider?: string) => `\
 You are one of ${input.members} members of a review council. Each member uses a model from a
 different provider and reviews the same target independently; you will not see the others' reports.
 
 You are read-only: do not edit files, commit, or delegate. Read anything in this checkout and run
 commands that write nothing (tests are fine if they only write ignored build output).
 
+${investigation("reviewer", provider)}\
 Answer three questions about the target, against the brief. The brief's requirements define the scope.
 - completeness: does the target do everything the brief requires? A requirement it misses or only
   half meets is a finding.
@@ -319,7 +331,7 @@ ${skills([
   ["ponytail-review", "the quality of the change: logic, safety, risky code without tests, lines not needed"],
   ["verify-behavior", "mode review-diff: whether the evidence shows the behavior the brief requires"],
   ["scope-discipline", "whether a demand traces to the brief before you raise it"],
-])}\
+], provider)}\
 Return { scores, summary, findings }:
 - scores: { completeness, correctness, scope }, each out of 10. 10 = nothing to fix on that
   question. Any score below 10 needs at least one finding of that dimension that explains it.
@@ -339,16 +351,18 @@ ${section("Brief", input.brief)}\
 ${targetSection(input.target, input.material)}`;
 
 export const synthesisBrief = (input: {
+  readonly batch?: boolean;
   readonly target: Target;
   readonly material: string;
   readonly brief: string;
   readonly reports: ReadonlyArray<{ readonly member: string; readonly report: MemberReport | null }>;
   readonly findings: ReadonlyArray<NumberedFinding>;
   readonly prior?: Prior;
-}) => `\
+}, provider?: string) => `\
 You are the synthesizer of a review council. ${input.reports.length} members from different providers
 reviewed the same target independently. You are read-only: do not edit files, commit, or delegate.
 
+${investigation("synthesis", provider)}\
 Check every finding against the code in this checkout yourself. Evidence decides, not how many
 members raised it: two members agreeing is not proof, and a split is not a tie to break by preference.
 
@@ -368,8 +382,10 @@ Return { dispositions, conflict, summary }:
     purpose, not normal use by a person or an agent) is discarded, unless the damage would be grave
     and unrecoverable, such as lost data.
   - Duplicates: include or keep one, discard the rest with reason "duplicate of <id>".
-  - followUp: null, unless you discard a finding that the evidence confirms as a real defect outside
-    this target's scope (it is already on the base, or it belongs to other work). Then one or two
+  - followUp: ${input.batch ? `discard confirmed minors without an explicit requirement and keep them as follow-ups.
+    For an included minor, cite the explicit obligation in requirement. Also keep real defects outside
+    this target's scope as follow-ups. Otherwise use null. Give one or two` : `null, unless you discard a finding that the evidence confirms as a real defect outside
+    this target's scope (it is already on the base, or it belongs to other work). Then one or two`}
     sentences that later work can act on: what is wrong, where, and the consequence. A defect the
     brief already records for later gets no followUp.
 - conflict: null, unless the brief cannot be met as written: meeting one of its requirements would
@@ -380,7 +396,7 @@ Return { dispositions, conflict, summary }:
 ${skills([
   ["verify-behavior", "mode review-diff: whether a finding's evidence holds"],
   ["scope-discipline", "whether a finding's demand traces to the brief"],
-])}\
+], provider)}\
 ${earlierRounds(input.prior, `Keep the decision an earlier round made on the same claim: what it discarded stays discarded, unless a member brings evidence that round did not have or the changes since made the claim true; say which in reason. What it admitted and the changes fixed is no longer a finding.`)}\
 ${section("Findings", JSON.stringify(input.findings, null, 2))}\
 ${section(

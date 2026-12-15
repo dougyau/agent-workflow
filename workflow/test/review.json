@@ -45,6 +45,9 @@
         "brief": {
           "type": "string"
         },
+        "providerPrompts": {
+          "type": "boolean"
+        },
         "members": {
           "type": "array",
           "items": {

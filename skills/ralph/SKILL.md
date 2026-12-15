@@ -1,44 +1,44 @@
 ---
 name: ralph
-description: Start the ralph loop, a durable T3 Code workflow that implements a spec one task at a time (dispatcher, worker, gates, council review, commit) in the thread's worktree or on its own branch and worktree. Use when the user says 'ralph', or asks to execute, implement or run a spec through the loop. Also use to check on, answer or resume a ralph run.
+description: Start the ralph loop, a durable T3 Code workflow that implements a spec one task at a time (planner, worker, gates, commit, batch review) in the thread's worktree or on its own branch and worktree. Use when the user says 'ralph', or asks to execute, implement or run a spec through the loop. Also use to check on, answer or resume a ralph run.
 ---
 
 # Ralph
 
-The ralph loop runs as the T3 Code workflow `ralph`, not in this thread. The
-workflow's code orchestrates: each cycle a read-only dispatcher picks one task
-from the spec's backlog, a worker implements it, the workflow runs the task's
-gates, a council of two providers reviews the change for completeness,
-correctness and scope, and the workflow commits it. When nothing is pending, a
-final phase runs the project's acceptance commands, reviews the whole branch and
-checks every obligation of the spec; what it finds missing becomes new tasks.
-By default v3 adds Gemini 4 Neon High via Antigravity to Opus and Astra only
-for the final branch review. Opus checks compliance separately.
+Ralph runs as a durable T3 Code workflow. V4 plans the backlog once,
+selects ready tasks in dependency order and replans on exceptions. Ralph
+commits each worker's change after its gates pass. A council reviews up to
+three related commits at a time, closing the batch at about 500 changed
+lines. High-risk tasks get their own review. Opus and Astra review ordinary
+batches. Neon joins high-risk and final reviews. After full acceptance,
+the final branch review and independent compliance check run in parallel.
+A single batch needs only the final review.
+
 You start the run, report it, and help the user with it. Do not implement the
 spec yourself.
 
 ## Before starting
 
 1. The spec is a Markdown file, in the repository or anywhere else (pass an
-   absolute path). The run reads it once when it starts and gives its text to
-   every agent, so it does not have to be committed. Its file name, without
+   absolute path). Keep it readable and unchanged throughout the run. Agents
+   use its path. It can be outside Git. Its file name, without
    `.md`, is the spec id: letters, digits, `-` and `_`. If there is no spec yet, help
    the user write one first: objective, scope, exclusions, expected behavior,
-   acceptance criteria, and how to verify. The dispatcher builds the backlog from
+   acceptance criteria, and how to verify. The planner builds the backlog from
    it, the reviews judge scope by its scope and exclusions, and the final phase
    checks every obligation in it, so vague requirements become vague tasks and
    vague checks.
 2. The repository must be a T3 project. Run `t3 project add <repo>`. An
    "already exists" error means it is registered, which is fine.
-3. Commit the spec if the user agrees. The dispatcher reads the spec from the
+3. Commit the spec if the user agrees. The planner reads the spec from the
    path given, so an uncommitted spec still works but is easy to lose.
 4. Choose where the run works. If this thread runs in a linked worktree of the
    repository (`git rev-parse --show-toplevel` is not the main checkout that
    `git worktree list` prints first), pass that folder as `worktree`: the run
    commits on its branch, and the thread shows the work. It must be on a branch
-   with nothing uncommitted; if it is not, ask the user to commit or discard
-   first, or to run in a new worktree instead. Tell the user not to edit in it
-   while the run works: the run discards uncommitted work there. In the main
+   with nothing uncommitted. If dirty, preserve unfinished work and agree
+   on a clean starting point or use a new worktree. Tell the user to leave
+   the worktree exclusively to Ralph while the run is active. In the main
    checkout, leave `worktree` out: the run makes its own worktree on branch
    `ralph/<spec-id>`, starting from `base` (default: the repository's HEAD).
 5. Ask the user whether there are notes the agents need from the first cycle
@@ -56,7 +56,7 @@ t3 workflow start ralph --key <key> --input '<json>'
 - `--key` names the run. Starting again with the same key returns the same run,
   even after it ended. Use `<spec-id>-<n>` and a new `n` for a new run of the same
   spec. If the start command itself has to be repeated, reuse the key.
-- New runs default to v3. Pending v2 runs keep their original inputs.
+- New runs default to v4. Existing v2 and v3 runs keep their version.
 - Input (JSON):
 
   | Field | Required | Meaning |
@@ -67,11 +67,11 @@ t3 workflow start ralph --key <key> --input '<json>'
   | `base` | no | Where the new branch starts, without `worktree`. Default `HEAD`. |
   | `maxCycles` | no | A fixed limit of cycles for this run. Default: 2 per task in the backlog, plus 3, recounted each cycle. |
   | `maxAttempts` | no | Worker attempts per task per cycle. Default 3. |
-  | `review` | no | Council reviews of each task and of the final branch. Default `true`. Acceptance and compliance run either way. |
-  | `reviewCachePaths` | no | v3 only. Array of checkout-relative strings naming ignored build or test caches outside the requested output. Pass only paths the person explicitly declares at launch for this run. Never infer, extend or inherit the list. |
-  | `maxRepairs` | no | Repairs after the council asks for one, before the task is rejected. Default 5. |
+  | `review` | no | Council reviews of batches and of the final branch. Default `true`. Acceptance and compliance run either way. |
+  | `providerPrompts` | no | Role-specific prompts for Claude, Codex and Antigravity. Defaults to `true` in v4 and `false` in v3. |
+  | `maxRepairs` | no | Council repairs per batch before replanning. Default 2. |
   | `notes` | no | Notes for the dispatcher, workers and checks, ranked like a person's answers: host facts, rulings, what an earlier attempt learned. Added to the backlog once. |
-  | `thread` | no | This thread's id, from `$T3CODE_THREAD_ID`. The run sends it each cycle's result, each question and the end. |
+  | `thread` | no | This thread's id, from `$T3CODE_THREAD_ID`. Receives batch progress, questions and the final result. |
   | `dispatcher`, `worker`, `compliance` | no | Models for this run only, as `{ "instanceId", "model", "options": [{ "id", "value" }] }`. |
 
   Always pass `thread` when `$T3CODE_THREAD_ID` is set.
@@ -79,76 +79,42 @@ t3 workflow start ralph --key <key> --input '<json>'
   with the backlog. A run that runs out of cycles ends `partial`; a new run with
   a new key continues from the same backlog.
 - Models normally come from the workflow's `models.json`, next to the installed
-  file (`readlink -f ~/.t3/workflows/ralph.ts`). Change models there, not per
-  run, unless the user asks for this run only.
+  file (`readlink -f ~/.t3/workflows/ralph.ts`). Change models there unless
+  the user asks for this run only.
 
-Reviewed v3 tasks with the default worker start at low effort. The first and
-second council repairs use medium and high in the same thread. Gate retries
-keep the current effort. An explicit worker keeps its own settings. If an
-effort step pauses, check that the server can run T3 0.1.16 or later with
-`t3 thread configure` before resuming. Keep `.ralph/briefs/` available while
-the run is active. Oversized instructions are delivered there by reference.
+The default v4 worker uses medium effort through the first council repair,
+then high for the second. Gate retries keep the current effort. An explicit
+worker keeps its own settings. If an effort step pauses, check that the
+server has T3 0.1.16 or later with `t3 thread configure` before resuming.
 
-In v3, use `notes` for human clarifications. The worker and council apply only
-those relevant to the task alongside the spec and exclusions. The dispatcher
-names observable results and their sources. The worker updates evidence per
-criterion in `work`. The council checks these claims separately from T3's gates.
+Keep `.ralph/briefs/` available for oversized instructions. The backlog is
+`.ralph/<spec-id>.backlog.json` in the worktree. Keep it when continuing
+a spec. V4 reviews committed ranges. For ignored deliverables, require
+explicit acceptance commands in the spec. V4 has no `reviewCachePaths`.
 
-After a v3 repair, the council can receive verified differences since the
-round that requested it. With `reviewCachePaths` omitted or empty, changes to
-ignored content outside internal directories force full review. Only declared
-caches validated at both rounds can be left out of that comparison. Use exact
-paths without globs. Git-visible files and records stay covered. Reviewers and
-synthesis see the exclusions. The material includes ignored-file hints.
-Different exclusions or an unreliable comparison restore full review.
+## Continuing a cancelled or partial run
 
-V3 limits each task review message to 120,000 characters. If the incremental
-message exceeds the limit, both reviewers get full review. Ralph may summarize
-the full diff and point to the checkout. It never cuts a patch. If the message
-still cannot fit, preparation fails. For synthesis, Ralph keeps the reports
-intact and can replace the material with checkout instructions. A message that
-still exceeds the limit leads to an incomplete review after the checkout check.
-
-If Git cannot list untracked files or summarize the diff in a full v3 task
-review, Ralph flags the missing information. Inspect the checkout directly.
-
-The work happens in `worktree` on its branch, or else on branch
-`ralph/<spec-id>` in `<repo>/../worktrees/<repo-name>/ralph-<spec-id>`. The
-backlog is `.ralph/<spec-id>.backlog.json` in that worktree, kept out of git. The
-dispatcher writes each answer to `.ralph/<spec-id>.dispatch.json` there; applied
-answers are kept as `.ralph/<spec-id>.dispatch-<cycle>.json`. `.ralph/notes.md`
-there holds what the agents learned about the repository (rules, procedures,
-host facts, what reviews keep asking for): workers and the dispatcher read it,
-workers add to it, and the dispatcher keeps it short. It outlives the run, so
-the next run in that worktree starts with it; edit it by hand between runs.
-When a spec keeps task output out of git (records, drafts), the dispatcher names
-those files as patterns (`records`). The workflow saves them in
-`.ralph/<spec-id>.records/` before each task and puts them back when a cycle's
-work is discarded, as git does with the code.
+Inspect the worktree first. Preserve unfinished work and resolve any dirty
+files with the user before starting. Use a fresh key, the same spec and the
+same clean linked worktree. Ralph checks the original base and completed
+commits against branch history and plans the remaining tasks. This also
+works with a v1 backlog left by an older Ralph version. Use a paused run's
+existing journal instead when it can resume.
 
 ## After starting
 
 Report the run id, the branch and the worktree, then end your turn. A run takes
 minutes to hours. Do not poll it in a loop and do not edit, commit or check out
-anything in its worktree while it runs: the run discards uncommitted work and
-undoes any commit it did not make itself. Never start a second run in a worktree
-while one is running there.
+anything in its worktree while it runs. Never start a second run in the same
+worktree while one is active. Keep intermediate commits local until the
+final check passes.
 
 ## Progress in this thread
 
-With `thread`, the run sends this thread a message when it picks a task, after
-each attempt's gates, after each review round, after each cycle, before each
-question it asks, and when it ends. Each message holds the event as JSON: the
-selected task and its gates; an attempt's gate results and what comes next
-(review, retry, end); a review round's verdict and each member's scores; the
-task's result (commit, attempts, repairs, gates, review rounds) or why it did
-not finish; final-phase gaps; a question waiting for a person; or the end. Each
-also has the backlog (done, pending with titles, obsolete) and the cycle budget. Show the user what matters, briefly: a compact table for
-scores, the reason for a failure, how far the backlog is, what comes next. You
-may read files to explain; change nothing and start nothing. The run does not
-wait for you: a message goes out while the next agent (worker, reviewers or
-dispatcher) works, and a message that waits more than 10 minutes behind another
-turn here is dropped.
+With `thread`, v4 reports batches, questions and the end. Show the user
+what changed, how much remains, any failed checks and what comes next.
+Keep it brief. Distinguish committed tasks from reviewed batches. You may
+read files to explain. Change nothing and start nothing on a progress report.
 
 The user follows the run on the Workflows page (command palette: **Open
 workflows**), where each agent's thread can be opened. When the user asks, check
@@ -162,41 +128,19 @@ t3 workflow questions           # questions waiting on a person
 
 ## Questions the run asks
 
-V3 automatically retries one T3 council deadline per task cycle or final
-phase when the checkout is verifiably unchanged. It repeats the gates and
-full review without spending a repair or changing effort. A progress report
-about an incomplete round alone does not mean the run needs a decision.
+Show the decision under **Needs you** with the reason and available
+choices. Use the exact question name and choices shown by T3.
 
-The run stops and asks a person, under **Needs you**, when:
+- A blocked worker can receive a `replan` with a required note, or `stop`.
+- For an acceptance timeout or execution error, `retry` after correcting
+  a host issue, `replan` with a reason if the branch may have caused it,
+  or `stop`.
+- For an incomplete review or compliance check, offer `retry` or `stop`.
 
-- the dispatcher could not run at all, twice in one cycle (`dispatch-decide-<cycle>`):
-  `retry` (try again in the next cycle) or `stop`. The reason says why, such as
-  a brief too long to start the thread. On the last cycle the run stops instead
-  of asking;
-- a worker reports it is blocked, or a task stalls twice (`decide-<cycle>`):
-  `replan` (with a note for the dispatcher, required) or `stop`;
-- a review round could not finish (`review-decide-<cycle>-<round>`): `retry`,
-  `admit` (commit anyway, reason required), `discard` or `stop`. If a reviewer
-  changed the checkout, `retry` and `admit` first run the task's gates again,
-  and the attempt is discarded if they fail. In v3, `retry` reviews the full
-  change. V3 detects visible edits from passing gates through commit, including
-  untracked file mode, type and content changes across a pause. If preparation
-  detects an edit, Ralph withholds material and reports “Checkout changed
-  after gates” or “Checkout changed during preparation”. An edit after review or
-  after the gates pass again for `admit` prompts another decision. An unavailable
-  snapshot alone keeps the full review and requires no answer. Inspect spec
-  outputs and records directly even when the diff or ignored list is empty.
-  Findings and follow-ups from the incomplete round are provisional.
-  Reviewers can raise them again. Only a valid round records follow-ups;
-- the final phase's review or compliance check could not finish, or v3
-  acceptance failed solely because of a timeout or execution error
-  (`final-decide-<cycle>`): `retry` (run the final phase again), `accept`
-  (finish as complete, reason required) or `stop`. V3 omits `accept` when
-  HEAD or Git-visible files changed. Inspect ignored outputs before accepting,
-  since the override covers changes while waiting for your answer. Preserve any external edits and
-  restore the expected checkout before retrying. Use `replan` with a reason if
-  the branch may have caused the timeout or execution error, including
-  a missing working directory or a command that exits 126 or 127.
+Existing v2 and v3 journals can offer different choices, including `admit`,
+`discard` or `accept`. Describe what would be skipped before relaying an
+override. In v3, only pass `reviewCachePaths` explicitly declared by the
+person at launch. Never infer or inherit cache exclusions.
 
 The user can answer on the Workflows page. If they answer in this thread
 instead, send their answer for them:
@@ -222,16 +166,15 @@ Read the result with `t3 workflow show <run> --json` (`run.result`):
   compliance), or `partial` (cycles ran out). A run that a person stopped has
   status `stopped` instead.
 - `done`, `pending`, `obsolete`: task ids. Each done task is one commit on the
-  branch.
-- `reviews`: the council table of each reviewed task (scores for completeness,
-  correctness and scope).
-- `final`: the final phase's review (verdict and table), compliance report
+  branch. A batch repair can add a separate commit.
+- `final`: the final review and compliance report
   (each obligation with its evidence) and `followUps`: real defects the reviews
   found outside the branch's change, for a person to decide on.
 
 Summarize what was done and what is left. If the user wants a pull request from
 the branch, write its description for a reviewer who never saw the run: what
 the change does and why, taken from the spec and the diff, then how it was
-verified and what is still open, follow-ups included. Leave the run out: no cycles, attempts,
-repairs, task ids, per-task council tables or compliance obligations. Only the
-final review goes in, as one table under `## Council review` at the end.
+verified and what is still open, follow-ups included. Omit cycles, attempts,
+repairs, task ids, per-task council tables and compliance obligations. Put
+only the final review in one table under `## Council review` at the end
+when available.

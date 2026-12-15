@@ -1,4 +1,4 @@
-import { installFakeCli } from "./fake-cli.ts";
+import { setupTestEnv } from "./fake-cli.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -39,11 +39,7 @@ for (const control of [outside, ignored, binary]) {
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const repo = join(root, "repo");
     mkdirSync(repo);
-    const env = process.env;
-    process.env = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("GIT_")));
-    t.after(() => { process.env = env; });
-    installFakeCli(root);
-    Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+    setupTestEnv(t, root);
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
     git("init", "-q", "-b", "main");
     git("config", "user.name", "Tester");

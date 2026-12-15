@@ -166,8 +166,8 @@ const prepare = async (prefix: string, input: RoundInput, review: TaskReview) =>
     : null;
   const exclusions = ignored?.exclusions ?? [];
   const context = [access(head, exclusions), hints].filter(Boolean).join("\n\n");
-  // Both members receive the same composed message, including criteria and history.
-  const fits = (material: string) => memberMessage(input, material).length <= messageLimit;
+  const fits = (material: string) => input.members.every(member =>
+    memberMessage(input, material, member).length <= messageLimit);
   const candidate = compared?.mode === "incremental" ? `${compared.material}\n\n${context}` : "";
   const incremental = candidate && fits(candidate) ? candidate : "";
   const full = async () => {

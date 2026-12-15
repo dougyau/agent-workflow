@@ -1,10 +1,11 @@
-import { installFakeCli } from "./fake-cli.ts";
+import { installFakeCli, setupTestEnv } from "./fake-cli.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { measure } from "../lib/measure.ts";
 import { ralphModels } from "../lib/models.ts";
 import * as B from "../lib/backlog.ts";
 import { treeDelta } from "../lib/capture.ts";
@@ -17,12 +18,8 @@ function checkout(t: TestContext) {
   const repo = join(root, "repo");
   mkdirSync(repo);
   // Pin identities, commit dates and gate durations. Never inherit an outer Git index or hooks.
-  const env = process.env;
-  process.env = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("GIT_")));
-  t.after(() => { process.env = env; });
-  installFakeCli(root);
+  setupTestEnv(t, root);
   Object.assign(process.env, {
-    GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
     GIT_AUTHOR_NAME: "Tester", GIT_AUTHOR_EMAIL: "test@example.org",
     GIT_COMMITTER_NAME: "Tester", GIT_COMMITTER_EMAIL: "test@example.org",
     GIT_AUTHOR_DATE: "2020-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z",
@@ -144,22 +141,22 @@ for (const until of [undefined, { before: "setup" }, { after: "review-1-1-member
   });
 }
 
-test("implicit Ralph starts accept optional cache paths only in v3", async () => {
+test("Ralph v3 accepts optional cache paths", async () => {
   const v2 = await loadWorkflow("../ralph.ts", 2);
-  const current = await loadWorkflow("../ralph.ts");
+  const current = await loadWorkflow("../ralph.ts", 3);
   assert.equal(current.version, 3);
   const input = { repo: "/repo", spec: "hello.md" };
   assert.ok("properties" in v2.payload && typeof v2.payload.properties === "object");
   assert.deepEqual(current.payload, {
     ...v2.payload,
-    properties: { ...v2.payload.properties, reviewCachePaths: Schema.Array(Schema.String) },
+    properties: { ...v2.payload.properties, providerPrompts: Schema.Boolean, reviewCachePaths: Schema.Array(Schema.String) },
   });
   assert.throws(() => harness(current, { ...input, reviewCachePaths: [1] }, {}), /schema/);
   const run = harness(current, { ...input, reviewCachePaths: ["build/cache", "test cache"] }, {});
   assert.deepEqual(await run.run({ before: "setup" }), { paused: { before: "setup" } });
 });
 
-test("v2 and implicit v3 setup preserve v1 history, progress and stall eligibility", async (t) => {
+test("v2, v3 and implicit v4 setup preserve v1 history, progress and stall eligibility", async (t) => {
   const { root, repo, git } = checkout(t);
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
@@ -172,7 +169,7 @@ test("v2 and implicit v3 setup preserve v1 history, progress and stall eligibili
   assert.ok(added.ok);
   const stalled = B.endCycle(added.backlog, task.id, 1, "stall", "No progress");
   await B.save(worktree, stalled);
-  for (const version of [2, undefined]) {
+  for (const version of [2, 3, undefined]) {
     const run = harness(await loadWorkflow("../ralph.ts", version), { repo, worktree, spec: "hello.md" }, {});
     await run.run({ after: "setup" });
     const loaded = run.trace.at(-1).result.backlog;
@@ -192,6 +189,44 @@ test("standalone review with explicit members matches the original council trace
   }, council("review"));
   assert.equal((await run.run()).verdict, "admit");
   golden("review", root, run.trace);
+});
+
+test("standalone review tailors each member and the synthesizer without changing the material", async (t) => {
+  const { repo } = checkout(t);
+  const run = harness(await loadWorkflow("../review.ts"), {
+    project: repo, providerPrompts: true, target: { kind: "plan", reference: "Greeting", material: "Send a greeting" },
+    brief: "Verify the greeting.", synthesizer: { instanceId: "antigravity", model: "neon" },
+  }, { ...council("review"), "review-member-3": { scores, summary: "OK", findings: [] } });
+  assert.equal((await run.run()).verdict, "admit");
+  const [claude, codex, neon, synthesis] = run.trace.filter(e => e.kind === "agent").map(e => e.brief);
+  for (const message of [claude, codex, neon, synthesis]) assert.match(message, /Send a greeting/);
+  assert.match(claude, /`ponytail:ponytail-review`/);
+  assert.match(codex, /\$ponytail:ponytail-review/);
+  assert.doesNotMatch(neon, /ponytail:ponytail-review/);
+  assert.match(synthesis, /disputed claims/);
+});
+
+test("oversized standalone requests stop before launching any reviewer", async (t) => {
+  const { repo } = checkout(t);
+  const run = harness(await loadWorkflow("../review.ts"), {
+    project: repo, target: { kind: "plan", reference: "Greeting" }, brief: "x".repeat(120_000),
+  }, {});
+  assert.match((await run.run()).stopped, /120000.*checkout paths/);
+  assert.ok(!run.trace.some(e => e.kind === "agent"));
+});
+
+test("oversized standalone synthesis preserves the checkout check and explains the incomplete round", async (t) => {
+  const { repo } = checkout(t);
+  const answers = council("review");
+  answers["review-member-1"].summary = "x".repeat(120_000);
+  const run = harness(await loadWorkflow("../review.ts"), {
+    project: repo, target: { kind: "plan", reference: "Greeting" }, brief: "Verify the greeting.",
+  }, { ...answers, "review-member-3": { scores, summary: "OK", findings: [] } });
+  const result = await run.run();
+  assert.equal(result.verdict, "incomplete");
+  assert.match(result.reason, /synthesis exceeds 120000/);
+  assert.ok(run.trace.some(e => e.name === "review-check"));
+  assert.ok(!run.trace.some(e => e.name === "review-synthesis"));
 });
 
 test("implicit starts choose the highest version and a pre-setup pause keeps its exact version", async () => {
@@ -264,7 +299,7 @@ test("v3 carries sourced criteria and current author evidence through repair and
   const initial = "grep found hello, line count pending";
   const updated = "wc -l message returned 1";
   const complete = (work: string) => ({ status: "complete", work, remaining: [], commitMessage: "Greet readers" });
-  const run = harness(await loadWorkflow("../ralph.ts"), {
+  const run = harness(await loadWorkflow("../ralph.ts", 3), {
     repo, worktree, spec: "hello.md", maxCycles: 1,
     notes: ["Greeting uses lowercase", "Billing uses USD", "Example only: add emoji…"],
   }, {
@@ -389,7 +424,7 @@ for (const failure of ["member", "synthesis", "mutation", "member then confirmed
     const discard = { id: "m1-1", decision: "discard", classification: "out-of-scope",
       requirement: null, reason: "Already on base", followUp };
     const synthesis = { dispositions: [discard], conflict: null, summary: "Outside this task" };
-    const run = harness(await loadWorkflow("../ralph.ts"), { repo, spec: "hello.md", maxCycles: 1 }, {
+    const run = harness(await loadWorkflow("../ralph.ts", 3), { repo, spec: "hello.md", maxCycles: 1 }, {
       "dispatcher-1": ({ workspace }) => {
         worktree = workspace!.worktreePath;
         writeFileSync(join(worktree, ".ralph/hello.dispatch.json"), JSON.stringify({
@@ -467,7 +502,7 @@ for (const failure of ["member", "synthesis", "mutation", "member then confirmed
 }
 
 async function taskReview(t: TestContext, duringReview?: (worktree: string) => void, review = true,
-  options: { reviewCachePaths?: string[] } = { reviewCachePaths: ["./cache/", "cache"] }, gateSuffix = "") {
+  options: { reviewCachePaths?: string[]; providerPrompts?: boolean } = { reviewCachePaths: ["./cache/", "cache"] }, gateSuffix = "") {
   const { repo, root, git } = checkout(t);
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
@@ -498,7 +533,7 @@ async function taskReview(t: TestContext, duringReview?: (worktree: string) => v
     },
     "review-decide-1-1": { choice: "stop" },
   };
-  const run = harness(await loadWorkflow("../ralph.ts"), {
+  const run = harness(await loadWorkflow("../ralph.ts", 3), {
     repo, worktree, spec: "hello.md", maxCycles: 1, review, ...options,
   }, script);
   return { ...run, script, root, git, worktree, prepared: () => run.trace.find(e => e.name === "review-1-1-prepare").result };
@@ -508,7 +543,7 @@ test("v3 journals full material once and replays the same task across every revi
   let baseline: string;
   for (const replay of [false, true]) {
     await t.test(replay ? "resumed" : "uninterrupted", async (t) => {
-      const run = await taskReview(t);
+      const run = await taskReview(t, undefined, true, { reviewCachePaths: ["./cache/", "cache"], providerPrompts: true });
       if (replay) {
         for (const boundary of [{ after: "gates-1-1" }, { before: "review-1-1-prepare" },
           { after: "review-1-1-prepare" }, { after: "review-1-1-member-1" }, { after: "review-1-1-check" }]) {
@@ -533,6 +568,8 @@ test("v3 journals full material once and replays the same task across every revi
       const calls = run.trace.filter(e => e.kind === "agent" && e.name.startsWith("review-"));
       assert.equal(calls.length, 3);
       for (const call of calls) assert.ok(call.brief.includes(material));
+      assert.notEqual(calls[0].brief, calls[1].brief);
+      assert.match(run.trace.find(e => e.name === "worker-1-1").brief, /reuse existing coverage/);
       assert.equal(run.git("show", "greeting: new.txt"), "abc");
       const trace = JSON.stringify(run.trace).replaceAll(run.root, "<root>");
       if (replay) assert.equal(trace, baseline);
@@ -928,7 +965,7 @@ test("a conflict, new run, discard and reselection keep the first and closing re
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
   writeFileSync(join(repo, "hello.md"), "Write hello");
-  const workflow = await loadWorkflow("../ralph.ts");
+  const workflow = await loadWorkflow("../ralph.ts", 3);
   const input = { repo, worktree, spec: "hello.md" };
   const dispatch = (select: string | null, changes: object[] = []) => () => {
     writeFileSync(join(worktree, ".ralph/hello.dispatch.json"), JSON.stringify({
@@ -1116,25 +1153,22 @@ test("v3 replaces an oversized diff and sends the remaining brief by reference w
 
 test("v3 checks the whole member message even when both comparison artifacts fit exactly", async (t) => {
   const run = await taskReview(t);
-  const paths = Array.from({ length: 320 }, (_, i) => String(i).padStart(3, "0"));
+  // Deleting empty base files fills the inventory without a hash-object process per file.
+  const paths = Array.from({ length: 390 }, (_, i) => String(i).padStart(3, "0"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: run.worktree, encoding: "utf8" });
   const oid = run.git("rev-parse", "HEAD:message");
-  const entry = { oldMode: "100644", oldOid: oid, mode: "100755", oid };
+  const entry = { oldMode: "100644", oldOid: oid, mode: "000000", oid };
   const inventory = JSON.stringify([...paths, "message"].map(path => [path, entry]));
   for (let i = 0; i < 60_000 - inventory.length; i++) paths[i % paths.length] += "x";
-  const initial = run.script["worker-1-1"];
-  assert.ok(typeof initial === "function");
+  for (const path of paths) writeFileSync(join(run.worktree, path), "");
+  git("add", "--", ...paths);
+  git("commit", "-qm", "Seed empty files");
   Object.assign(run.script, revise("review-1-1"), {
-    "worker-1-1": () => {
-      for (const path of paths) writeFileSync(join(run.worktree, path), "old\n");
-      execFileSync("git", ["add", "--", ...paths], { cwd: run.worktree });
-      return initial({ name: "worker-1-1" });
-    },
     "worker-1-2": () => {
-      for (const path of paths) chmodSync(join(run.worktree, path), 0o755);
+      git("rm", "-q", "--", ...paths);
       const file = join(run.worktree, "message");
       writeFileSync(file, "new\n");
-      const patch = execFileSync("git", ["diff", "--full-index", run.prepared().reference.tree, "--", ...paths, "message"],
-        { cwd: run.worktree, encoding: "utf8" });
+      const patch = git("diff", "--full-index", run.prepared().reference.tree, "--", ...paths, "message");
       writeFileSync(file, "new" + "x".repeat(60_000 - patch.length) + "\n");
       return { ...repaired, work: "w".repeat(55000) };
     },
@@ -1408,3 +1442,74 @@ for (const after of ["final-1-compliance", "final-1-check"]) {
     assert.equal(problems.some(p => p.includes("ignored files changed")), after === "final-1-compliance");
   });
 }
+
+test("Ralph 4 plans once, commits in dependency order, reviews batches and replays a high-risk repair", async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const tasks = [
+    { ...task, id: "second", dependsOn: ["hello"], gates: [{ id: "file", command: "test -f second" }] },
+    task,
+    { ...task, id: "last", dependsOn: ["second"], gates: [{ id: "file", command: "test -f last" }] },
+  ];
+  const ids = tasks.map(t => t.id);
+  const worker = (file: string, text: string) => () => {
+    writeFileSync(join(worktree, file), text);
+    return { status: "complete", work: file, remaining: [] };
+  };
+  const verified = { verdict: "fulfilled", summary: "ok", obligations: [
+    { requirement: "Greeting", source: "Greeting", status: "fulfilled", evidence: "message" },
+  ] };
+  const current = await loadWorkflow("../ralph.ts");
+  assert.equal(current.version, 4);
+  const run = harness(current, { repo, worktree, spec: "hello.md" }, {
+    "planner-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+        changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
+        acceptance: [...task.gates, ...tasks[2].gates], guide: null, reason: "Greeting", select: "hello",
+        obligations: [{ requirement: "Greeting", source: "Greeting", tasks: ids }],
+        assignments: ids.map(id => ({ id, component: "cli", highRisk: id === "last" })),
+        checkpoints: [{ gate: "text", after: ["hello"] }],
+      }));
+      return { summary: "ready" };
+    },
+    "task-1-worker-1": worker("message", "hello\n"),
+    "task-2-worker-1": () => {
+      const result = worker("second", "ok")();
+      git("-C", worktree, "add", "second");
+      git("-C", worktree, "commit", "-qm", "premature worker commit");
+      return result;
+    },
+    ...council("batch-2-1"),
+    "task-3-worker-1": worker("last", "bad"),
+    ...council("batch-3-1"),
+    "batch-3-1-member-1": { scores, summary: "incorrect", findings: [
+      { severity: "major", dimension: "correctness", claim: "incorrect output", evidence: "last" },
+    ] },
+    "batch-3-1-synthesis": { summary: "fix", conflict: null, dispositions: [
+      { id: "m1-1", decision: "include", classification: "scoped-defect", requirement: "Greeting", reason: "wrong output" },
+    ] },
+    "batch-3-1-member-3": { scores, summary: "ok", findings: [] },
+    "batch-3-1-repair-worker-1": worker("last", "good"),
+    ...council("batch-3-2"),
+    "batch-3-2-member-3": { scores, summary: "ok", findings: [] },
+    ...council("final-4-1"),
+    "final-4-1-compliance": verified,
+  });
+  await run.run({ after: "batch-3-1-repair-commit" });
+  const result = await run.run();
+  assert.equal(result.outcome, "complete");
+  assert.match(result.final.review.table, /Round 1/);
+  assert.doesNotMatch(run.journal.get("batch-3-1-prepare"), /\+hello/);
+  assert.match(run.journal.get("final-4-1-prepare"), /\+hello/);
+  const metrics = measure({ version: 4, runId: "test", entries: run.trace });
+  assert.deepEqual(metrics.batches, { committedTasks: 3, reviewRounds: 4, completedRepairs: 1 });
+  assert.equal(metrics.usage.find(g => g.role === "worker")?.steps, 4);
+  assert.equal(run.journal.has("batch-2-1-synthesis"), false);
+  assert.deepEqual(run.journal.get("batch-2-1-acceptance").gates.map(g => g.id), ["text"]);
+  assert.equal(run.trace.find(e => e.name === "batch-3-1-repair-worker-1").thread.threadId, "task-3-worker-1");
+  assert.match(run.journal.get("batch-3-2-prepare"), /\+good/);
+  assert.doesNotMatch(run.journal.get("batch-3-2-prepare"), /\+hello/);
+  assert.equal(git("-C", worktree, "rev-list", "--count", "main..HEAD"), "4");
+});

@@ -30,9 +30,9 @@ const payloadFields = {
   dispatcher: Schema.optional(Model),
   worker: Schema.optional(Model),
   compliance: Schema.optional(Model),
-  /** Review each task with the council before committing it. Default true. */
+  /** Enable council review. Defaults to true. */
   review: Schema.optional(Schema.Boolean),
-  /** Repairs a task gets after the council asks for one, before it is rejected. Default 1. */
+  /** Council repair limit per batch (per task for v2 and v3). */
   maxRepairs: Schema.optional(Schema.Number),
   /** Notes for the dispatcher and workers, as if a person had answered them (host facts, rulings). */
   notes: Schema.optional(Schema.Array(Schema.String)),
@@ -47,8 +47,13 @@ const payloadFields = {
 export const Payload = Schema.Struct(payloadFields);
 export const PayloadV3 = Schema.Struct({
   ...payloadFields,
+  providerPrompts: Schema.optional(Schema.Boolean),
   /** Only the person launching this run may declare ignored build or test cache paths. Never inherited. */
   reviewCachePaths: Schema.optional(Schema.Array(Schema.String)),
+});
+export const PayloadV4 = Schema.Struct({
+  ...payloadFields,
+  providerPrompts: Schema.optional(Schema.Boolean),
 });
 
 export const Gate = Schema.Struct({
@@ -143,6 +148,11 @@ export const RalphModelsV3 = Schema.Struct({
   ...modelFields,
   finalMembers: Schema.optional(Schema.Array(Model)),
   repairEfforts: Schema.optional(Schema.Array(Schema.Literals(["medium", "high"]))),
+});
+export const RalphModelsV4 = Schema.Struct({
+  ...modelFields,
+  adaptive: Schema.Boolean,
+  final: ReviewSettings,
 });
 
 /** What the compliance agent returns: every obligation of the spec, and whether it is met. */

@@ -70,6 +70,7 @@ export interface ReviewScore {
 }
 
 export interface Backlog {
+  readonly plan?: import("./planner.ts").Plan;
   readonly version: 1;
   readonly specId: string;
   readonly specDigest: string;
