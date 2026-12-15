@@ -115,6 +115,8 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
     let reason = "Plan all remaining work, keeping completed tasks.";
     let ids: string[] = [];
     let base = head;
+    // Rebuilt on journal replay. A fresh run always reviews the whole branch first.
+    let lastFinal: { head: string; repairs: string } | undefined;
     let thread: { threadId: string } | undefined;
     const records = join(dir, `${specId}.before`);
     const work = (prefix: string, tasks: string[], repair?: { findings: string[]; number: number }) =>
@@ -218,8 +220,9 @@ solely because its requirement is explicit. For new evidence, increased impact, 
 mixed or uncertain matches, omit unchangedMinor and explain what changed. Never waive a requirement.` : "";
         const [roundResult, report] = yield* Effect.all([
           review ? batchReview(key, {
-            repo, worktree, branch, specPath, head, backlog, ids, final, providerPrompts, previous,
-            base: final && !previous ? baseSha : base, members: council.members, synthesizer: council.synthesizer,
+            repo, worktree, branch, specPath, head, backlog, ids, final, providerPrompts,
+            previous: final ? lastFinal?.repairs : previous,
+            base: final ? lastFinal?.head ?? baseSha : base, members: council.members, synthesizer: council.synthesizer,
           }) : Effect.void,
           final ? call(key + "-compliance", {
             project: repo, workspace: { type: "existing_worktree", worktreePath: worktree },
@@ -228,7 +231,11 @@ mixed or uncertain matches, omit unchangedMinor and explain what changed. Never 
               version: 3, specId, specPath, branch, specText: setup.specText,
               notes: B.notesOf(worktree), acceptance: { head, gates: accepted.gates },
             }, backlog, providerPrompts ? models.compliance.instanceId : undefined) +
-              `\nCross-check your inventory against plan.obligations in ${B.fileOf(worktree, specId)}. Inspect required ignored outputs directly.` + history,
+              `\nCross-check your inventory against plan.obligations in ${B.fileOf(worktree, specId)}. Inspect required ignored outputs directly.` + history +
+              (backlog.discardedFindings?.length ? `
+Compare potential gaps with discardedFindings. A related improvement is not a requirement.
+If reopening one, cite new evidence, relevant code changes or demonstrated increased impact.
+Always report actual unmet obligations and explain why the previous rationale does not apply.` : ""),
             returns: prior.length ? ComplianceV4 : Compliance, timeout: "1 hour",
           }) : Effect.void,
         ], { concurrency: 2 });
@@ -258,8 +265,19 @@ mixed or uncertain matches, omit unchangedMinor and explain what changed. Never 
           backlog = B.addFollowUps(backlog, roundResult.followUps);
           const added = roundResult.deferredMinors.filter(d => !prior.some(p => p.issue === d.issue && p.requirement === d.requirement));
           if (added.length) backlog = { ...backlog, deferredMinors: [...prior, ...added] };
+          const priorDiscards = backlog.discardedFindings ?? [];
+          const discarded = [...priorDiscards];
+          for (const d of roundResult.discarded) {
+            if (!discarded.some(p => p.claim === d.claim && p.file === d.file && p.evidence === d.evidence)) discarded.push(d);
+          }
+          if (discarded.length > priorDiscards.length) backlog = { ...backlog, discardedFindings: discarded };
           // Retried agents read the file, and a stop can bypass the end-of-round save.
-          if (backlog !== before && "invalid" in checked) yield* save(key + "-decisions");
+          if (backlog !== before) yield* save(key + "-decisions");
+        }
+        // Do not advance the range on a retry, conflict or incomplete review.
+        if (final && (roundResult?.verdict === "revise" || roundResult?.verdict === "admit")) {
+          const repairs = [...roundResult.fixes, ...("gaps" in checked ? checked.gaps : [])];
+          if (repairs.length) lastFinal = { head, repairs: repairs.join("\n") };
         }
         if (roundResult?.verdict === "conflict") {
           reason = roundResult.reason;
@@ -293,6 +311,7 @@ mixed or uncertain matches, omit unchangedMinor and explain what changed. Never 
           const answer = yield* decide(key + "-deviations", "Explicit minor deviations still open:\n" + deferred.join("\n"), "deviations");
           if (typeof answer === "string") {
             gaps = deferred;
+            if (roundResult) lastFinal = { head, repairs: deferred.join("\n") };
             break;
           }
           override = answer;

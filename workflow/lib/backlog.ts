@@ -99,6 +99,10 @@ export interface Backlog {
    * ones the spec covers; the run reports the rest to a person.
    */
   readonly followUps?: ReadonlyArray<string>;
+  /** Review history, never an exemption from a spec obligation. */
+  readonly discardedFindings?: readonly {
+    head: string; claim: string; file?: string; evidence: string; classification: string; reason: string;
+  }[];
   /** Only confirmed, scoped minors deferred by synthesis on this spec. */
   readonly deferredMinors?: readonly { head: string; requirement: string; issue: string; reason: string }[];
 }
@@ -262,6 +266,7 @@ export const applySelection = (
   }
   let next: Backlog = { ...backlog, specDigest, ...(gaps.length > 0 ? { finalGaps: [] } : {}) };
   if (backlog.specDigest !== specDigest && backlog.deferredMinors) next = { ...next, deferredMinors: [] };
+  if (backlog.specDigest !== specDigest && backlog.discardedFindings) next = { ...next, discardedFindings: [] };
   if (selection.guide !== null) {
     if (selection.guide.length > MAX_GUIDE) {
       return fail(`guide is ${selection.guide.length} characters; keep it under ${MAX_GUIDE}`);

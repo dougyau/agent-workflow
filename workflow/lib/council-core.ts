@@ -190,7 +190,7 @@ export const scoreText = (scores: Scores | null) =>
 const where = (finding: Finding) =>
   finding.file ? ` (${finding.file}${finding.line !== undefined ? `:${finding.line}` : ""})` : "";
 
-const withDecision = (round: RoundSummary, decision: Disposition["decision"]) =>
+export const withDecision = (round: RoundSummary, decision: Disposition["decision"]) =>
   round.findings.flatMap((finding) => {
     const disposition = round.dispositions.find((d) => d.id === finding.id);
     return disposition?.decision === decision ? [{ finding, disposition }] : [];

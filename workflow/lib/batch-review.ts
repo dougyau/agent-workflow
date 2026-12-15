@@ -25,7 +25,10 @@ interface Batch {
 function brief(input: Batch) {
   const { backlog, ids } = input;
   const scope = input.final
-    ? "Check the finished branch against the spec, especially integration across batches."
+    ? input.previous
+      ? `Verify the repairs, affected callers, dependencies and cross-batch integration. Expand beyond
+the delta for concrete risks. For context use git diff ${backlog.base}..${input.head} -- <paths>.`
+      : "Check the finished branch against the spec, especially integration across batches."
     : "Review only these tasks. Do not demand work assigned to later batches.\n" +
       ids.map(id => {
         const task = B.find(backlog, id)!;
@@ -40,6 +43,9 @@ ${backlog.records?.length ? "Inspect required outputs outside Git: " + backlog.r
 
 Scores are diagnostic. Require repairs for concrete scoped blockers and majors, including scope regressions.
 Cite the explicit requirement a minor violates or leave it for follow-up. Skip nits and speculation.
+Check discardedFindings in the backlog by issue, even if reworded. Keep prior discards unless you
+can cite new evidence, a relevant code change since that commit or demonstrably greater impact.
+A later review phase alone changes nothing. Explain any reopening in evidence and the synthesis reason.
 Check deferredMinors in the backlog. Keep prior minor decisions unless new evidence or changes since
 the recorded commit increase the impact. Cite what changed when reopening. Always report majors and blockers.
 Ask for tests only for explicit requirements or distinct credible risks missed by existing checks.
@@ -73,6 +79,13 @@ export const batchReview = (prefix: string, input: Batch) =>
       reason: result.reason,
       fixes: Core.includedFindings(result),
       followUps: Core.followUps(result),
+      // A batch can discard integration work solely because it belongs to a later task.
+      discarded: !input.final ? [] : Core.withDecision(result, "discard").flatMap(({ finding, disposition: d }) => {
+        if (/^duplicate of /i.test(d.reason) || !d.reason.trim()) return [];
+        if (d.deferredMinor && d.classification === "scoped-defect" && d.requirement?.trim() && d.followUp?.trim()) return [];
+        const { claim, file, evidence } = finding;
+        return [{ head, claim, ...(file ? { file } : {}), evidence, classification: d.classification, reason: d.reason }];
+      }),
       deferredMinors: result.dispositions.flatMap(d => {
         if (!d.deferredMinor || d.decision !== "discard" || d.classification !== "scoped-defect"
           || !d.reason.trim() || !d.requirement?.trim() || !d.followUp?.trim()) return [];
