@@ -1,6 +1,6 @@
 ---
 name: ralph
-description: Start the ralph loop, a durable T3 Code workflow that implements a spec one task at a time (planner, worker, gates, commit, batch review) in the thread's worktree or on its own branch and worktree. Use when the user says 'ralph', or asks to execute, implement or run a spec through the loop. Also use to check on, answer or resume a ralph run.
+description: Start the ralph loop, a durable T3 Code workflow that implements a spec one task at a time (planner, worker, gates, commit, batch review) in the thread's worktree or on its own branch and worktree. Use when the user requests Ralph or asks to run a spec through the Ralph loop. Also use to check on, answer or resume a ralph run.
 ---
 
 # Ralph

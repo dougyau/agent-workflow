@@ -143,6 +143,9 @@ so, and show what is unresolved.
 
 If the consultation is part of the `plan` skill, go on with it. Otherwise give
 the user the recommendation, the open questions and the disagreements, briefly.
+Include the judge's suggested route and reason. If omitted, suggest direct
+`execute` for bounded work or `plan` then Ralph for long, unattended work.
+Keep the choice with the user. A suggestion never starts either route.
 
 A run pauses when a step fails (`t3 workflow show <run>` names it). Fix the
 cause, then `t3 workflow resume <run>`. It stops by itself if an architect or
