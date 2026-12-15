@@ -68,6 +68,7 @@ t3 workflow start ralph --key <key> --input '<json>'
   | `maxCycles` | no | A fixed limit of cycles for this run. Default: 2 per task in the backlog, plus 3, recounted each cycle. |
   | `maxAttempts` | no | Worker attempts per task per cycle. Default 3. |
   | `review` | no | Council reviews of each task and of the final branch. Default `true`. Acceptance and compliance run either way. |
+  | `providerPrompts` | no | v3 only. Set to `true` to try role-specific prompts for Claude, Codex and Antigravity. Defaults to generic prompts. |
   | `reviewCachePaths` | no | v3 only. Array of checkout-relative strings naming ignored build or test caches outside the requested output. Pass only paths the person explicitly declares at launch for this run. Never infer, extend or inherit the list. |
   | `maxRepairs` | no | Repairs after the council asks for one, before the task is rejected. Default 5. |
   | `notes` | no | Notes for the dispatcher, workers and checks, ranked like a person's answers: host facts, rulings, what an earlier attempt learned. Added to the backlog once. |

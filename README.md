@@ -79,6 +79,23 @@ These files can contain the spec, review evidence or previous decisions.
 Keep them private and in place until the run finishes. Sending a path avoids
 the transport limit. Reading the file still costs tokens.
 
+Standalone `review` checks every member message before starting the council.
+If a message exceeds the limit, reference paths in the checkout and retry.
+An oversized synthesis leaves the round incomplete and still checks the checkout.
+
+### Provider prompts
+
+Set `"providerPrompts": true` in the input to Ralph v3 or standalone `review`
+to try role-specific guidance for `codex`, `claudeAgent` and `antigravity`.
+Each agent gets its own skill names and reuses skills already active in the
+requested mode and level. Reviewers share the same material and criteria.
+The synthesizer uses its own provider, even when it defaults to the first
+member. Other providers and runs without this option keep generic prompts.
+
+Compare similar runs with the same models and effort. Check missed defects,
+unnecessary repairs and total tokens per role before changing defaults.
+Different workloads can explain a change in consumption.
+
 ### Models
 
 Each agent role takes its model from, in order: the run's input, then
@@ -313,6 +330,13 @@ available. Progress notes are optional. Keep exports outside the repository.
 node scripts/measure.ts /path/to/v2.json /path/to/v3.json
 node --test workflow/test/measure.test.ts
 ```
+
+For token comparisons, optionally include `totalTokens` on each agent entry.
+Supply a final, non-overlapping total for that step across all attempts and
+descendants, counting cached and reasoning tokens once. Omit it if the exporter
+cannot establish that total. The report groups `usage` by role and shows
+`known` out of `steps`. A partial group has `tokens: null`. Message bytes
+cannot establish provider usage or subscription cost.
 
 The JSON report lists runs in argument order and numbers tasks within each
 run. It keeps the first occurrence of each step name and excludes branch

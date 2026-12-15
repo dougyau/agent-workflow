@@ -2,7 +2,7 @@
 import type { Backlog } from "./backlog.ts";
 import * as Core from "./council-core.ts";
 
-type Entry = { kind: string; name?: string; options?: { brief?: string }; brief?: string; result?: any };
+type Entry = { totalTokens?: number; kind: string; name?: string; options?: { brief?: string }; brief?: string; result?: any };
 type Journal = { version: 2 | 3; runId: string; entries: Entry[] };
 
 function event(entry?: Entry) {
@@ -32,7 +32,7 @@ function patch(material?: string) {
   const diff = material.match(/(?:^|\n)(?:```diff\n([\s\S]*?)\n```|Begin patch\n([\s\S]*?)\nEnd patch)(?:\n|$)/);
   if (!diff) {
     if (/^No verified differences between these states\./m.test(material)) return [];
-    return /^(The diff is too large to include\.|Diff summary \(patch omitted for size\))/m.test(material) ? "summary" : null;
+    return /^(The diff is too large to include\.|Diff summary(?: unavailable)? \(patch omitted for size\))/m.test(material) ? "summary" : null;
   }
   const changes: string[] = [];
   let old = "", next = "", minus = 0, plus = 0;
@@ -197,6 +197,25 @@ const fallbackReasons = new Set([
   "Tree comparison failed", "Incomplete Git output", "Unsupported Git change",
 ]);
 
+// Only count final per-step totals supplied by the exporter. Brief bytes cannot establish usage.
+function usage(entries: Entry[]) {
+  const groups = Map.groupBy(entries.filter(e => e.kind === "agent"), ({ name = "" }) => {
+    if (name.startsWith("progress-") || name.endsWith("-notice")) return "progress";
+    if (name.startsWith("worker-")) return "worker";
+    if (name.startsWith("dispatcher-")) return "dispatcher";
+    if (name.endsWith("-compliance")) return "compliance";
+    if (name.endsWith("-synthesis")) return "synthesis";
+    if (name.includes("-member-")) return "reviewer";
+    return "other";
+  });
+  return Array.from(groups, ([role, steps]) => {
+    const known = steps.filter(e => Number.isSafeInteger(e.totalTokens) && e.totalTokens! >= 0);
+    const total = known.reduce((sum, e) => sum + e.totalTokens!, 0);
+    return { role, steps: steps.length, known: known.length,
+      tokens: known.length === steps.length && Number.isSafeInteger(total) ? total : null };
+  });
+}
+
 export function measure({ version, runId, entries }: Journal) {
   if (![2, 3].includes(version) || !runId || !Array.isArray(entries)) throw new Error("Expected version, runId and entries");
   const steps = new Map<string, Entry>();
@@ -213,7 +232,7 @@ export function measure({ version, runId, entries }: Journal) {
   const counts = cycles.flatMap(c => c.repairs === null ? [] : [c.repairs]);
   const reviews = cycles.flatMap(c => c.rounds);
   return {
-    version, cycles, coveredCycles: counts.length,
+    version, cycles, usage: usage(ordered), coveredCycles: counts.length,
     coverage: {
       prepares: reviews.length, unchecked: reviews.filter(r => !r.checked).length,
       unprovenDelivery: reviews.filter(r => !r.delivered).length,

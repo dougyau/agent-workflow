@@ -30,6 +30,14 @@ import {
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ralph-git-test-")));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
+let bytePathSkip: string | undefined;
+try {
+  writeFileSync(Buffer.concat([Buffer.from(scratch + "/"), Buffer.of(0xff)]), "");
+} catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== "EILSEQ") throw error;
+  bytePathSkip = "Temporary filesystem rejects filenames containing byte 0xff";
+}
+
 const repo = () => {
   const dir = mkdtempSync(join(scratch, "repo-"));
   execFileSync("git", ["init", "--quiet", dir]);
@@ -415,7 +423,7 @@ test("failed reads discard the private index and never produce a placeholder has
   assert.deepEqual(await snapshot(dir), before);
 });
 
-test("byte paths and a staged deletion reappearing untracked retain exact content and hash order", async () => {
+test("byte paths and a staged deletion reappearing untracked retain exact content and hash order", { skip: bytePathSkip }, async () => {
   const { dir, base } = baseRepo();
   gitIn(dir, "rm", "--cached", "-q", "tracked");
   writeFileSync(join(dir, "tracked"), "replacement");
@@ -544,7 +552,7 @@ test("ignored hints retain exact names independently of capture and old namesake
   }
 });
 
-test("ignored directory and file bytes survive non-UTF8 names and embedded newlines", async () => {
+test("ignored directory and file bytes survive non-UTF8 names and embedded newlines", { skip: bytePathSkip }, async () => {
   const dir = repo();
   const root = Buffer.concat([Buffer.from(dir + "/target/"), Buffer.of(255)]);
   mkdirSync(root, { recursive: true });

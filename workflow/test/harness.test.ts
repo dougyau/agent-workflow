@@ -1,4 +1,4 @@
-import { installFakeCli } from "./fake-cli.ts";
+import { installFakeCli, setupTestEnv } from "./fake-cli.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -17,12 +17,8 @@ function checkout(t: TestContext) {
   const repo = join(root, "repo");
   mkdirSync(repo);
   // Pin identities, commit dates and gate durations. Never inherit an outer Git index or hooks.
-  const env = process.env;
-  process.env = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("GIT_")));
-  t.after(() => { process.env = env; });
-  installFakeCli(root);
+  setupTestEnv(t, root);
   Object.assign(process.env, {
-    GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
     GIT_AUTHOR_NAME: "Tester", GIT_AUTHOR_EMAIL: "test@example.org",
     GIT_COMMITTER_NAME: "Tester", GIT_COMMITTER_EMAIL: "test@example.org",
     GIT_AUTHOR_DATE: "2020-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z",
@@ -152,7 +148,7 @@ test("implicit Ralph starts accept optional cache paths only in v3", async () =>
   assert.ok("properties" in v2.payload && typeof v2.payload.properties === "object");
   assert.deepEqual(current.payload, {
     ...v2.payload,
-    properties: { ...v2.payload.properties, reviewCachePaths: Schema.Array(Schema.String) },
+    properties: { ...v2.payload.properties, providerPrompts: Schema.Boolean, reviewCachePaths: Schema.Array(Schema.String) },
   });
   assert.throws(() => harness(current, { ...input, reviewCachePaths: [1] }, {}), /schema/);
   const run = harness(current, { ...input, reviewCachePaths: ["build/cache", "test cache"] }, {});
@@ -192,6 +188,44 @@ test("standalone review with explicit members matches the original council trace
   }, council("review"));
   assert.equal((await run.run()).verdict, "admit");
   golden("review", root, run.trace);
+});
+
+test("standalone review tailors each member and the synthesizer without changing the material", async (t) => {
+  const { repo } = checkout(t);
+  const run = harness(await loadWorkflow("../review.ts"), {
+    project: repo, providerPrompts: true, target: { kind: "plan", reference: "Greeting", material: "Send a greeting" },
+    brief: "Verify the greeting.", synthesizer: { instanceId: "antigravity", model: "neon" },
+  }, { ...council("review"), "review-member-3": { scores, summary: "OK", findings: [] } });
+  assert.equal((await run.run()).verdict, "admit");
+  const [claude, codex, neon, synthesis] = run.trace.filter(e => e.kind === "agent").map(e => e.brief);
+  for (const message of [claude, codex, neon, synthesis]) assert.match(message, /Send a greeting/);
+  assert.match(claude, /`ponytail:ponytail-review`/);
+  assert.match(codex, /\$ponytail:ponytail-review/);
+  assert.doesNotMatch(neon, /ponytail:ponytail-review/);
+  assert.match(synthesis, /disputed claims/);
+});
+
+test("oversized standalone requests stop before launching any reviewer", async (t) => {
+  const { repo } = checkout(t);
+  const run = harness(await loadWorkflow("../review.ts"), {
+    project: repo, target: { kind: "plan", reference: "Greeting" }, brief: "x".repeat(120_000),
+  }, {});
+  assert.match((await run.run()).stopped, /120000.*checkout paths/);
+  assert.ok(!run.trace.some(e => e.kind === "agent"));
+});
+
+test("oversized standalone synthesis preserves the checkout check and explains the incomplete round", async (t) => {
+  const { repo } = checkout(t);
+  const answers = council("review");
+  answers["review-member-1"].summary = "x".repeat(120_000);
+  const run = harness(await loadWorkflow("../review.ts"), {
+    project: repo, target: { kind: "plan", reference: "Greeting" }, brief: "Verify the greeting.",
+  }, { ...answers, "review-member-3": { scores, summary: "OK", findings: [] } });
+  const result = await run.run();
+  assert.equal(result.verdict, "incomplete");
+  assert.match(result.reason, /synthesis exceeds 120000/);
+  assert.ok(run.trace.some(e => e.name === "review-check"));
+  assert.ok(!run.trace.some(e => e.name === "review-synthesis"));
 });
 
 test("implicit starts choose the highest version and a pre-setup pause keeps its exact version", async () => {
@@ -467,7 +501,7 @@ for (const failure of ["member", "synthesis", "mutation", "member then confirmed
 }
 
 async function taskReview(t: TestContext, duringReview?: (worktree: string) => void, review = true,
-  options: { reviewCachePaths?: string[] } = { reviewCachePaths: ["./cache/", "cache"] }, gateSuffix = "") {
+  options: { reviewCachePaths?: string[]; providerPrompts?: boolean } = { reviewCachePaths: ["./cache/", "cache"] }, gateSuffix = "") {
   const { repo, root, git } = checkout(t);
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
@@ -508,7 +542,7 @@ test("v3 journals full material once and replays the same task across every revi
   let baseline: string;
   for (const replay of [false, true]) {
     await t.test(replay ? "resumed" : "uninterrupted", async (t) => {
-      const run = await taskReview(t);
+      const run = await taskReview(t, undefined, true, { reviewCachePaths: ["./cache/", "cache"], providerPrompts: true });
       if (replay) {
         for (const boundary of [{ after: "gates-1-1" }, { before: "review-1-1-prepare" },
           { after: "review-1-1-prepare" }, { after: "review-1-1-member-1" }, { after: "review-1-1-check" }]) {
@@ -533,6 +567,8 @@ test("v3 journals full material once and replays the same task across every revi
       const calls = run.trace.filter(e => e.kind === "agent" && e.name.startsWith("review-"));
       assert.equal(calls.length, 3);
       for (const call of calls) assert.ok(call.brief.includes(material));
+      assert.notEqual(calls[0].brief, calls[1].brief);
+      assert.match(run.trace.find(e => e.name === "worker-1-1").brief, /reuse existing coverage/);
       assert.equal(run.git("show", "greeting: new.txt"), "abc");
       const trace = JSON.stringify(run.trace).replaceAll(run.root, "<root>");
       if (replay) assert.equal(trace, baseline);
@@ -1116,25 +1152,22 @@ test("v3 replaces an oversized diff and sends the remaining brief by reference w
 
 test("v3 checks the whole member message even when both comparison artifacts fit exactly", async (t) => {
   const run = await taskReview(t);
-  const paths = Array.from({ length: 320 }, (_, i) => String(i).padStart(3, "0"));
+  // Deleting empty base files fills the inventory without a hash-object process per file.
+  const paths = Array.from({ length: 390 }, (_, i) => String(i).padStart(3, "0"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: run.worktree, encoding: "utf8" });
   const oid = run.git("rev-parse", "HEAD:message");
-  const entry = { oldMode: "100644", oldOid: oid, mode: "100755", oid };
+  const entry = { oldMode: "100644", oldOid: oid, mode: "000000", oid };
   const inventory = JSON.stringify([...paths, "message"].map(path => [path, entry]));
   for (let i = 0; i < 60_000 - inventory.length; i++) paths[i % paths.length] += "x";
-  const initial = run.script["worker-1-1"];
-  assert.ok(typeof initial === "function");
+  for (const path of paths) writeFileSync(join(run.worktree, path), "");
+  git("add", "--", ...paths);
+  git("commit", "-qm", "Seed empty files");
   Object.assign(run.script, revise("review-1-1"), {
-    "worker-1-1": () => {
-      for (const path of paths) writeFileSync(join(run.worktree, path), "old\n");
-      execFileSync("git", ["add", "--", ...paths], { cwd: run.worktree });
-      return initial({ name: "worker-1-1" });
-    },
     "worker-1-2": () => {
-      for (const path of paths) chmodSync(join(run.worktree, path), 0o755);
+      git("rm", "-q", "--", ...paths);
       const file = join(run.worktree, "message");
       writeFileSync(file, "new\n");
-      const patch = execFileSync("git", ["diff", "--full-index", run.prepared().reference.tree, "--", ...paths, "message"],
-        { cwd: run.worktree, encoding: "utf8" });
+      const patch = git("diff", "--full-index", run.prepared().reference.tree, "--", ...paths, "message");
       writeFileSync(file, "new" + "x".repeat(60_000 - patch.length) + "\n");
       return { ...repaired, work: "w".repeat(55000) };
     },

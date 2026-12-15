@@ -1,7 +1,7 @@
 // One council round as workflow primitives: members in parallel, then a synthesis.
 // Call it from a workflow body with a unique `prefix` per round; it names its steps after it.
 import * as Core from "./council-core.ts";
-import { deliver } from "./delivery.ts";
+import { deliver, messageLimit } from "./delivery.ts";
 import { runCommand } from "./exec.ts";
 import { fingerprint, ignoredChanges } from "./git.ts";
 import { io } from "./io.ts";
@@ -88,6 +88,7 @@ export const diffMaterial = async (checkout: string, base: string, ignoredSince?
 };
 
 export interface RoundInput {
+  readonly providerPrompts?: boolean;
   readonly reportDeadline?: boolean;
   /** Registered T3 project (id or folder) the agents run in. */
   readonly project: string;
@@ -135,8 +136,8 @@ export const round = (prefix: string, input: RoundInput) =>
     return yield* consult(prefix, input, prepared.material, async () => (await fingerprint(input.checkout)) !== prepared.before);
   });
 
-export const memberMessage = (input: RoundInput, material: string) =>
-  Core.memberBrief({ ...input, members: input.members.length, material });
+export const memberMessage = (input: RoundInput, material: string, member: Core.ModelChoice) =>
+  Core.memberBrief({ ...input, members: input.members.length, material }, input.providerPrompts ? member.instanceId : undefined);
 
 export const consult = (
   prefix: string, input: RoundInput, material: string, changed: () => Promise<boolean>,
@@ -147,9 +148,17 @@ export const consult = (
       input.checkout === input.project ? {} : { workspace: { type: "existing_worktree" as const, worktreePath: input.checkout } };
     const target = input.target;
     const labels = input.members.map(Core.labelOf);
-    const message = memberMessage(input, material);
-    const memberText = input.briefDir && input.members.length
-      ? yield* deliver(prefix, input.briefDir, message) : message;
+    const messages: string[] = [];
+    for (const [index, member] of input.members.entries()) {
+      // Generic rounds share a single delivery step, including on replay.
+      if (!input.providerPrompts && index > 0) break;
+      const message = memberMessage(input, material, member);
+      const name = input.providerPrompts ? `${prefix}-member-${index + 1}` : prefix;
+      if (!input.briefDir && message.length > messageLimit) {
+        return yield* T3.stop(`Review member ${index + 1} exceeds ${messageLimit} characters. Reference checkout paths instead of pasting content into the brief or target.material.`);
+      }
+      messages.push(input.briefDir ? yield* deliver(name, input.briefDir, message) : message);
+    }
     const answers = yield* Effect.all(
       input.members.map((member, index) =>
         agent.try(`${prefix}-member-${index + 1}`, {
@@ -158,7 +167,7 @@ export const consult = (
           model: member,
           interactionMode: "plan",
           title: `council ${prefix}: ${labels[index]}`,
-          brief: memberText,
+          brief: messages[index] ?? messages[0],
           returns: MemberReport,
           timeout: "1 hour",
         }),
@@ -188,16 +197,22 @@ export const consult = (
     let dispositions: ReadonlyArray<Core.Disposition> | null = [];
     let conflict: string | null = null;
     let summary = reports.map(({ member, report }) => `${member}: ${report?.summary ?? "did not answer"}`).join("\n");
+    let synthesisError: string | undefined;
     if (findings.length > 0) {
+      const model = input.synthesizer ?? input.members[0];
       const compose = (material: string) =>
-        Core.synthesisBrief({ target, material, brief: input.brief, reports, findings, prior: input.prior });
+        Core.synthesisBrief({ target, material, brief: input.brief, reports, findings, prior: input.prior },
+          input.providerPrompts ? model.instanceId : undefined);
       let brief = compose(material);
       if (synthesisBudget && brief.length > synthesisBudget.limit) brief = compose(synthesisBudget.description);
       if (input.briefDir) brief = yield* deliver(`${prefix}-synthesis`, input.briefDir, brief);
-      const synthesis = yield* agent.try(`${prefix}-synthesis`, {
+      else if (brief.length > messageLimit) {
+        synthesisError = `Review synthesis exceeds ${messageLimit} characters. Shorten the brief or reference checkout paths and retry.`;
+      }
+      const synthesis = synthesisError ? null : yield* agent.try(`${prefix}-synthesis`, {
         project: input.project,
         ...workspace,
-        model: input.synthesizer ?? input.members[0],
+        model,
         interactionMode: "plan",
         title: `council ${prefix}: synthesis`,
         brief,
@@ -229,6 +244,7 @@ export const consult = (
       conflict,
       threshold: input.threshold,
       mutated: checked.mutated,
+      synthesisError,
     });
     const timeout = decision.verdict === "incomplete" && !checked.mutated && failures.length > 0
       && failures.every(reason => reason === deadline);

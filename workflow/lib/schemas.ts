@@ -47,6 +47,7 @@ const payloadFields = {
 export const Payload = Schema.Struct(payloadFields);
 export const PayloadV3 = Schema.Struct({
   ...payloadFields,
+  providerPrompts: Schema.optional(Schema.Boolean),
   /** Only the person launching this run may declare ignored build or test cache paths. Never inherited. */
   reviewCachePaths: Schema.optional(Schema.Array(Schema.String)),
 });

@@ -1,5 +1,18 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { TestContext } from "node:test";
+
+// Child processes need the original process.env object on Node 26.
+export function setupTestEnv(t: TestContext, root: string) {
+  const env = { ...process.env };
+  t.after(() => {
+    for (const key of Object.keys(process.env)) if (!Object.hasOwn(env, key)) delete process.env[key];
+    Object.assign(process.env, env);
+  });
+  for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete process.env[key];
+  Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+  installFakeCli(root);
+}
 
 // Only in a test's isolated process.env. Never configure a real T3 thread.
 export function installFakeCli(root: string) {

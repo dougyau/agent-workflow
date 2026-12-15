@@ -2,7 +2,7 @@
 // with plain `node --test`. Adapted from tstack's council skill (MIT, see THIRD_PARTY.md) for two
 // providers, with Pitako's three review questions (completeness, correctness, scope) and its
 // per-finding dispositions as the synthesis.
-import { skills } from "./skills.ts";
+import { investigation, skills } from "./skills.ts";
 
 /** The three questions every member answers, each scored out of 10. */
 export const DIMENSIONS = ["completeness", "correctness", "scope"] as const;
@@ -111,6 +111,7 @@ export const decide = (input: {
   readonly conflict?: string | null;
   readonly threshold: number;
   readonly mutated: boolean;
+  readonly synthesisError?: string;
 }): Decision => {
   // A member that gave no scores could not review: it does not count toward the minimum.
   const answered = input.scores.filter((score) => score.failed === undefined && score.scores !== null);
@@ -141,7 +142,7 @@ export const decide = (input: {
     };
   }
   if (input.findings.length > 0 && input.dispositions === null) {
-    return { verdict: "incomplete", reason: "the synthesis did not finish", dispositions };
+    return { verdict: "incomplete", reason: input.synthesisError ?? "the synthesis did not finish", dispositions };
   }
   if (input.conflict) {
     return { verdict: "conflict", reason: `the brief cannot be met as written: ${input.conflict}`, dispositions };
@@ -280,13 +281,14 @@ export const memberBrief = (input: {
   readonly material: string;
   readonly brief: string;
   readonly prior?: Prior;
-}) => `\
+}, provider?: string) => `\
 You are one of ${input.members} members of a review council. Each member uses a model from a
 different provider and reviews the same target independently; you will not see the others' reports.
 
 You are read-only: do not edit files, commit, or delegate. Read anything in this checkout and run
 commands that write nothing (tests are fine if they only write ignored build output).
 
+${investigation("reviewer", provider)}\
 Answer three questions about the target, against the brief. The brief's requirements define the scope.
 - completeness: does the target do everything the brief requires? A requirement it misses or only
   half meets is a finding.
@@ -319,7 +321,7 @@ ${skills([
   ["ponytail-review", "the quality of the change: logic, safety, risky code without tests, lines not needed"],
   ["verify-behavior", "mode review-diff: whether the evidence shows the behavior the brief requires"],
   ["scope-discipline", "whether a demand traces to the brief before you raise it"],
-])}\
+], provider)}\
 Return { scores, summary, findings }:
 - scores: { completeness, correctness, scope }, each out of 10. 10 = nothing to fix on that
   question. Any score below 10 needs at least one finding of that dimension that explains it.
@@ -345,10 +347,11 @@ export const synthesisBrief = (input: {
   readonly reports: ReadonlyArray<{ readonly member: string; readonly report: MemberReport | null }>;
   readonly findings: ReadonlyArray<NumberedFinding>;
   readonly prior?: Prior;
-}) => `\
+}, provider?: string) => `\
 You are the synthesizer of a review council. ${input.reports.length} members from different providers
 reviewed the same target independently. You are read-only: do not edit files, commit, or delegate.
 
+${investigation("synthesis", provider)}\
 Check every finding against the code in this checkout yourself. Evidence decides, not how many
 members raised it: two members agreeing is not proof, and a split is not a tie to break by preference.
 
@@ -380,7 +383,7 @@ Return { dispositions, conflict, summary }:
 ${skills([
   ["verify-behavior", "mode review-diff: whether a finding's evidence holds"],
   ["scope-discipline", "whether a finding's demand traces to the brief"],
-])}\
+], provider)}\
 ${earlierRounds(input.prior, `Keep the decision an earlier round made on the same claim: what it discarded stays discarded, unless a member brings evidence that round did not have or the changes since made the claim true; say which in reason. What it admitted and the changes fixed is no longer a finding.`)}\
 ${section("Findings", JSON.stringify(input.findings, null, 2))}\
 ${section(

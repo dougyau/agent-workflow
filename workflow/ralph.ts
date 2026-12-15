@@ -133,6 +133,8 @@ const ralph = (version: 2 | 3) => workflow(
       { returns: version === 3 ? RalphModelsV3 : RalphModels },
       io(async () => plain(ralphModels(await readModelsFile(), payload, version))),
     );
+    const providerPrompts = version === 3 && "providerPrompts" in payload && payload.providerPrompts === true;
+    const presentation = (model: { instanceId: string }) => providerPrompts ? model.instanceId : undefined;
     // Older journals have one council for both phases.
     const finalMembers = ("finalMembers" in models ? models.finalMembers : undefined) ?? models.review.members;
     const councilProblem = reviewOn
@@ -319,7 +321,7 @@ const ralph = (version: 2 | 3) => workflow(
                   schema: answerSchema,
                   draft: prepared.draft,
                   rejection,
-                }),
+                }, presentation(models.dispatcher)),
                 returns: DispatchDone,
                 timeout: "2 hours",
               },
@@ -430,6 +432,7 @@ const ralph = (version: 2 | 3) => workflow(
                 project: setup.repo,
                 checkout: setup.worktree,
                 briefDir: ralphDir,
+                providerPrompts,
                 reportDeadline: version === 3,
                 target: { kind: "diff", reference: `branch ${setup.branch}`, base: accepted.base },
                 brief: Brief.finalReview(context, backlog),
@@ -500,7 +503,7 @@ const ralph = (version: 2 | 3) => workflow(
           title: `ralph ${setup.specId}: compliance ${cycle}`,
           brief: Brief.compliance(reuse && accepted
             ? { ...context, acceptance: { head, gates: accepted.gates } }
-            : context, backlog),
+            : context, backlog, presentation(models.compliance)),
           returns: Compliance,
           timeout: "1 hour",
         });
@@ -652,7 +655,7 @@ const ralph = (version: 2 | 3) => workflow(
                 runtimeMode: "full-access",
                 model: models.worker,
                 title: `ralph ${setup.specId}: ${id}`,
-                brief: Brief.worker(context, backlog, B.find(backlog, id)!),
+                brief: Brief.worker(context, backlog, B.find(backlog, id)!, presentation(models.worker)),
                 returns: WorkerResult,
                 timeout: "4 hours",
               },
@@ -786,6 +789,7 @@ const ralph = (version: 2 | 3) => workflow(
             project: setup.repo,
             checkout: setup.worktree,
             briefDir: ralphDir,
+            providerPrompts,
             reportDeadline: version === 3,
             target: {
               kind: "diff",
