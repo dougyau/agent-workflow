@@ -7,7 +7,7 @@
 #
 # Targets (repeat --skill-dir for several):
 #   --workflow-dir DIR   default: $T3CODE_WORKFLOWS, else ~/.t3/workflows
-#   --skill-dir DIR      default: ~/.claude/skills and ~/.codex/skills
+#   --skill-dir DIR      default: ~/.agents/skills, shared with Claude and Antigravity
 #
 # Existing files or folders that are not symlinks are never replaced; they are reported.
 set -euo pipefail
@@ -31,7 +31,6 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ ${#skill_dirs[@]} -eq 0 ] && skill_dirs=("$HOME/.claude/skills" "$HOME/.codex/skills")
 
 problems=0
 
@@ -64,6 +63,28 @@ unlink_ours() {
   done
 }
 
+# Codex and Antigravity read the shared directory directly.
+retire_codex=false
+if [ ${#skill_dirs[@]} -eq 0 ]; then
+  retire_codex=true
+  shared="$HOME/.agents/skills"
+  skill_dirs=("$shared")
+  claude="$HOME/.claude/skills"
+  if $uninstall; then
+    skill_dirs+=("$HOME/.codex/skills")
+  else
+    mkdir -p "$shared"
+  fi
+  if [ -d "$claude" ]; then
+    if ! [ "$claude" -ef "$shared" ]; then skill_dirs+=("$claude"); fi
+  elif ! $uninstall && [ -L "$claude" ]; then
+    echo "skip   $claude (link does not resolve to a directory)" >&2
+    problems=$((problems + 1))
+  elif ! $uninstall; then
+    link "$shared" "$claude"
+  fi
+fi
+
 if $uninstall; then
   unlink_ours "$workflow_dir"
   for dir in "${skill_dirs[@]}"; do unlink_ours "$dir"; done
@@ -76,6 +97,7 @@ for file in "$repo"/workflow/*.ts; do
 done
 
 for dir in "${skill_dirs[@]}"; do
+  if [ "$dir" -ef "$HOME/.codex/skills" ]; then retire_codex=false; fi
   echo "# skills -> $dir"
   for name in "${skills[@]}"; do
     if [ ! -f "$repo/skills/$name/SKILL.md" ]; then
@@ -86,6 +108,16 @@ for dir in "${skill_dirs[@]}"; do
     link "$repo/skills/$name" "$dir/$name"
   done
 done
+
+# Retire old Codex links only after the same skill is available in the shared root.
+if $retire_codex && [ "$problems" -eq 0 ]; then
+  for name in "${skills[@]}"; do
+    old="$HOME/.codex/skills/$name"
+    if [ -L "$old" ] && [ "$(readlink "$old")" = "$repo/skills/$name" ]; then
+      rm "$old"
+    fi
+  done
+fi
 
 echo "# checks"
 if ! command -v t3 >/dev/null 2>&1; then
