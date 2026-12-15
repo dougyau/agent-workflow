@@ -77,12 +77,13 @@ export const batchReview = (prefix: string, input: Batch) =>
       return committedDiff(worktree, range);
     }));
 
+    const taskHistory = input.previous ? `Verify these fixes and review the repair delta:\n${input.previous}` : "";
     if (!input.final && input.members.length === 1) {
       const request = function* (model: Core.ModelChoice, name: string) {
         const provider = input.providerPrompts ? model.instanceId : undefined;
         const message = `Review the committed diff ${range} independently. Do not edit files or delegate.
 ${brief(input)}
-${input.previous ?? ""}
+${taskHistory}
 Return blocked with a reason if you cannot verify the change. Otherwise report only concrete
 in-scope defects with evidence, location and a minimal fix. For a minor cite the exact violated
 requirement in requirement. Put unrelated improvements in followUps. No scores or synthesis.
@@ -96,7 +97,7 @@ ${material}`;
       };
       const name = prefix + "-member-1";
       const answer = yield* verifyAgent(name, yield* request(input.members[0], name),
-        input.fallback ? yield* request(input.fallback, name + "-fallback") : undefined);
+        input.fallback ? request(input.fallback, name + "-fallback") : undefined);
       const report = answer.outcome === "done" ? answer.value as typeof SoloReview.Type : null;
       const fixes: string[] = [];
       const followUps = [...(report?.followUps ?? [])];
@@ -115,7 +116,7 @@ ${material}`;
       target: { kind: "diff", reference: `${input.branch} ${range}` },
       brief: brief(input), members: input.members, synthesizer: input.synthesizer ?? undefined,
       providerPrompts: input.providerPrompts, threshold: null,
-      prior: input.previous ? { taskHistory: `Verify these fixes and review the repair delta:\n${input.previous}` } : undefined,
+      prior: taskHistory ? { taskHistory } : undefined,
     }, material, changed);
     return {
       verdict: result.verdict,

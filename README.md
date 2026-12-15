@@ -180,7 +180,7 @@ t3 workflow start ralph --key <spec-id> \
    reviewer checks the committed range. A single reviewer sends scoped
    blockers, majors and minors with a cited requirement straight to repair.
    Other minors become follow-ups. Only councils use synthesis.
-   On recognized quota or transient failures Opus takes over once. Council
+   If the solo call fails, Opus takes over once unless cancelled or still running. Council
    members, synthesis and compliance retry a transient failure once after
    15 seconds, keeping successful peers. A failed acceptance assertion gets
    one local repair within budget when the batch owns the checkpoint or

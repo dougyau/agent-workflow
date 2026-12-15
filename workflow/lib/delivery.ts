@@ -34,16 +34,14 @@ export const localAgent = (dir: string, run = T3.agent.try) => (name: string, op
   });
 
 // Only read-only verification calls may be repeated. Keep successful peers journaled.
-export const verifyAgent = (name: string, options: Parameters<typeof T3.agent.try>[1], fallback?: typeof options) => Effect.gen(function* () {
+export const verifyAgent = (name: string, options: Parameters<typeof T3.agent.try>[1], fallback?: Generator<unknown, typeof options>) => Effect.gen(function* () {
   const answer = yield* T3.agent.try(name, options);
   if (answer.outcome !== "failed") return answer;
   const reason = answer.reason;
   if (/cancel|could not be stopped|may still be|still running/i.test(reason)) return answer;
+  if (fallback) return yield* T3.agent.try(name + "-fallback", yield* fallback);
   const transient = reason === "the agent's turn was stopped: it was not done after 1h" ||
-    /\b(429|502|503|504|ECONNRESET|ETIMEDOUT|EAI_AGAIN)\b|rate limit|temporarily unavailable|connection reset/i.test(reason);
-  if (fallback && (transient || /quota|usage limit|capacity|overloaded/i.test(reason))) {
-    return yield* T3.agent.try(name + "-fallback", fallback);
-  }
+    /\b(429|502|503|504|529|ECONNRESET|ETIMEDOUT|EAI_AGAIN)\b|rate limit|overloaded|temporarily unavailable|connection reset/i.test(reason);
   if (!transient) return answer;
   yield* T3.sleep(name + "-backoff", "15 seconds");
   return yield* T3.agent.try(name + "-retry", options);

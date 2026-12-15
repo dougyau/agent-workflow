@@ -85,7 +85,7 @@ type RalphOverrides = {
 const roles = (file: ModelsFile, payload: RalphOverrides) => {
   const worker = payload.worker ?? file.ralph?.worker ?? DEFAULTS.ralph.worker;
   // Explicit worker selections stay fixed.
-  const adaptive = !payload.worker && payload.review !== false &&
+  const adaptive = !payload.worker &&
     (file.ralph?.adaptiveWorker ?? !file.ralph?.worker) &&
     worker.instanceId === "codex" && worker.model === ASTRA.model &&
     worker.options?.length === 1 && worker.options[0].id === "reasoningEffort" && worker.options[0].value === "medium";

@@ -209,7 +209,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           const owned = failed.every(g => schedule!.checkpoints?.some(c => c.gate === g.id &&
             c.after.length && c.after.every(id => ids.includes(id))));
           if (!triedAcceptanceRepair && ids.length && !accepted.mutated && gaps.length === failed.length &&
-              (base === baseSha && final || owned) && repairs < (payload.maxRepairs ?? 2)) {
+              (final && localRepair || owned) && repairs < (payload.maxRepairs ?? 2)) {
             triedAcceptanceRepair = true;
             if (yield* work(key + "-repair", ids, { findings: gaps, number: ++repairs })) {
               gaps = [];
