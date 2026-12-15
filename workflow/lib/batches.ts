@@ -305,7 +305,7 @@ Always report actual unmet obligations and explain why the previous rationale do
         }
         if (roundResult?.verdict === "incomplete" || "invalid" in checked) {
           // A confirmed defect takes precedence over retrying its unavailable peer.
-          gaps = "gaps" in checked ? checked.gaps : roundResult?.verdict === "revise" ? roundResult.fixes : [];
+          gaps = [...("gaps" in checked ? checked.gaps : []), ...(final ? roundResult?.fixes ?? [] : [])];
           if (gaps.length) break;
           const issue = [roundResult?.verdict === "incomplete" && roundResult.reason, "invalid" in checked && checked.invalid];
           yield* decide(key + "-incomplete", issue.filter(Boolean).join("\n"));

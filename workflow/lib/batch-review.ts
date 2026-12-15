@@ -139,10 +139,11 @@ ${material}`;
       verdict: result.verdict,
       scores: result.scores,
       reason: result.reason,
-      fixes: Core.includedFindings(result),
+      fixes: result.verdict === "incomplete" ? result.confirmed ?? [] : Core.includedFindings(result),
       followUps: Core.followUps(result),
       // A batch can discard integration work solely because it belongs to a later task.
       discarded: !input.final ? [] : Core.withDecision(result, "discard").flatMap(({ finding, disposition: d }) => {
+        if (Core.optionalMinor(finding)) return [];
         if (/^duplicate of /i.test(d.reason) || !d.reason.trim()) return [];
         if (d.deferredMinor && d.classification === "scoped-defect" && d.requirement?.trim() && d.followUp?.trim()) return [];
         const { claim, file, evidence } = finding;

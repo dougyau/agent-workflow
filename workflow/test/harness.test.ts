@@ -329,7 +329,7 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
     "planner-1": plan(task), "task-1-worker-1": write("message"),
     ...council("final-1-1"),
     "final-1-1-member-1": { scores, summary: "Suggestion", findings: [
-      { severity: "minor", dimension: "scope", claim: "Use uppercase", evidence: "Lowercase greeting" },
+      { severity: "minor", dimension: "scope", claim: "Use uppercase", evidence: "Lowercase greeting", requirement: "Greeting", reproduction: null },
     ], compliance: {
       verdict: "gaps", summary: "Missing help", obligations: [
         { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" }, help,
@@ -345,6 +345,9 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
     } },
     "final-2-1-incomplete": { choice: "retry" },
     ...council("final-2-2"),
+    "final-2-2-member-3": { scores, summary: "optional", findings: [
+      { severity: "minor", dimension: "scope", claim: "Shorten help", evidence: "Verbose", requirement: null, reproduction: null },
+    ] },
     "final-2-2-member-1": { scores, summary: "ok", findings: [], compliance: {
       verdict: "fulfilled", summary: "ok", obligations: [
         { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" },
@@ -358,7 +361,12 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
   assert.equal(saved.discardedFindings[0].head, git("rev-parse", "greeting"));
   assert.equal((await run.run()).outcome, "complete");
   assert.match(run.trace.find(e => e.name === "final-2-1-incomplete").data.reason, /Missing coverage/);
-  assert.equal(run.trace.find(e => e.name === "final-1-1-synthesis").model.instanceId, "codex");
+  const arbitration = run.trace.find(e => e.name === "final-1-1-synthesis");
+  assert.equal(arbitration.model.instanceId, "codex");
+  assert.match(arbitration.brief, /Use uppercase/);
+  assert.doesNotMatch(arbitration.brief, /diff --git|Member summaries|Missing help file/);
+  assert.equal(run.journal.has("final-2-2-synthesis"), false);
+  assert.ok(JSON.parse(readFileSync(B.fileOf(worktree, "hello"), "utf8")).followUps.includes("Shorten help"));
   assert.match(run.trace.find(e => e.name === "final-2-1-member-1").brief, /Greeting and help/);
   assert.match(run.journal.get("final-1-1-prepare"), /b\/message/);
   assert.match(run.journal.get("final-2-1-prepare"), /b\/help/);

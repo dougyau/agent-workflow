@@ -201,6 +201,12 @@ t3 workflow start ralph --key <spec-id> \
    inspect the full range as needed. Retries retain the original range.
    Journal replay restores the range. A fresh run starts with the full diff.
    Acceptance and compliance still cover the entire spec at each closure.
+   Final technical review sends minors explicitly marked as lacking a requirement
+   to follow-ups. Two providers reporting the same reproduced major or blocker
+   (same location, claim, dimension, severity, requirement and reproduction)
+   trigger one repair. Astra arbitrates remaining findings using the Git range,
+   scope and evidence, without another copy of the patch or member summaries.
+   The original spec audit remains independent of these decisions.
    A single batch uses that final review once. For multi-batch work, the
    planner routes integration findings to tasks with the relevant gates.
    Confirmed gaps survive a failure of the other verification.
