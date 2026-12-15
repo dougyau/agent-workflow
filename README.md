@@ -7,7 +7,8 @@ The repo has two parts. What decides where something goes is who drives it.
 ## Install
 
 These steps are written for an agent to follow; a person can run them too.
-Everything is installed as symlinks into this checkout, so pulling updates it.
+A `git pull` updates already linked skills and workflows.
+Rerun `scripts/install.sh` to link new skills, workflows or agent directories.
 
 1. **Check the requirements.** `t3 --version` must work (T3 Code 0.1.16 or
    later). `t3 workflow list` must not say "Workflows are off"; if it does, ask
@@ -15,7 +16,7 @@ Everything is installed as symlinks into this checkout, so pulling updates it.
    T3's settings yourself. Enable `claudeAgent`, `codex` and `antigravity` in T3 for
    the default council (see [Models](#models)).
    Recommended: the [Ponytail](https://github.com/DietrichGebert/ponytail)
-   plugin in both, installed as its README says. In Codex, also open `codex`,
+   plugin in Claude Code and Codex. In Codex, also open `codex`,
    trust its hooks under `/hooks`, and start a new thread; until then Codex
    agents have its skills but not its session rules. The workflows' briefs ask
    for `ponytail` (dispatcher, worker) and `ponytail-review` (reviewers) when
@@ -30,20 +31,27 @@ Everything is installed as symlinks into this checkout, so pulling updates it.
 
    It links every `workflow/*.ts` into `~/.t3/workflows/` (or
    `$T3CODE_WORKFLOWS`) and every skill in `skills/` into
-   `~/.claude/skills/` and `~/.codex/skills/`. It never replaces a real file or
+   `~/.agents/skills/`, which Codex reads directly. When absent,
+   `~/.claude/skills/` and [Antigravity's global skills directory](https://antigravity.google/docs/skills/)
+   (`~/.gemini/config/skills/`) become links to that shared directory.
+   Skills added there are visible to all agents using it. Existing agent
+   directories keep their own contents and receive individual skill links.
+   A successful update removes matching old links in `~/.codex/skills/`.
+
+   The installer never replaces a real file or
    folder: it reports it as `skip` and exits 1. If the user has their own
    skill with one of those names, ask before moving it aside.
 
    Options: `--skills a,b`, `--workflow-dir DIR`,
-   `--skill-dir DIR` (repeat for several), `--uninstall` (removes only links
-   into this repository).
+   `--skill-dir DIR` (replaces the defaults, repeat for several),
+   `--uninstall` (removes only links into this repository).
 4. **Verify.**
    - `ls -l ~/.t3/workflows/` shows `ralph.ts`, `review.ts` and
      `architecture.ts` pointing here.
    - T3 loads them without restarting. If it rejects a file, the Workflows page
      (command palette: **Open workflows**) shows the error under Definitions.
-   - `ls -l ~/.claude/skills/ ~/.codex/skills/` shows the skills, `ralph`,
-     `plan` and `pre-pr` among them.
+   - `ls -l ~/.agents/skills/ ~/.claude/skills/ ~/.gemini/config/skills/` shows
+     the skills, including `ralph`, `plan` and `pre-pr`.
      New agent sessions pick them up; running ones may not.
    - Optional: `node --test workflow/test/` (Node 22.18 or later) runs the
      workflow tests.
@@ -514,8 +522,8 @@ Tests: `node --test workflow/test/`.
 ## `skills/`: the conversation drives
 
 Skills an agent reads inside a thread. The layout is flat, one level deep
-(`skills/<name>/SKILL.md`), because that is how Claude Code and Codex find
-skills. [Install](#install) links them.
+(`skills/<name>/SKILL.md`), because that is how Claude Code, Codex and
+Antigravity find skills. [Install](#install) links them.
 
 Four skills drive the workflows from a thread:
 
