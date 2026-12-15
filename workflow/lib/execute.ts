@@ -7,7 +7,7 @@ import type { ModelChoice } from "./council-core.ts";
 import { localAgent } from "./delivery.ts";
 import { mustRun } from "./exec.ts";
 import { checkTask, dirtyState } from "./gates.ts";
-import { headSha, onBranch, status } from "./git.ts";
+import { headSha, onBranch, status, uncommitTo } from "./git.ts";
 import { io } from "./io.ts";
 import { Json, WorkerResult } from "./schemas.ts";
 import { investigation, skills } from "./skills.ts";
@@ -81,6 +81,11 @@ export function execute(prefix: string, input: Input) {
       const result = answer.value as B.WorkerResult;
       if (result.status === "blocked") return problem(result.remaining.join("\n") || result.work, "blocked");
       const checked = (yield* T3.step(`${prefix}-gates-${attempt}`, { returns: Json }, io(async () => {
+        // Recover a worker's own commits without moving a divergent branch.
+        if (await headSha(worktree) !== head) {
+          await git("merge-base", "--is-ancestor", head, "HEAD");
+          await uncommitTo(worktree, branch, head);
+        }
         await checkBase();
         const before = await dirtyState(worktree);
         const reports = [];

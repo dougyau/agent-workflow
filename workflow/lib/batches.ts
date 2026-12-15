@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import * as B from "./backlog.ts";
 import { batchReview } from "./batch-review.ts";
 import { compliance } from "./briefs.ts";
-import { membersProblem } from "./council-core.ts";
+import { councilTable, membersProblem, type MemberScore } from "./council-core.ts";
 import { localAgent } from "./delivery.ts";
 import { mustRun } from "./exec.ts";
 import { execute } from "./execute.ts";
@@ -38,7 +38,6 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       io(async () => ralphModelsV4(await readModelsFile(), payload)));
     const review = payload.review ?? true;
     const problem = review && (membersProblem(models.review.members) ?? membersProblem(models.final.members));
-    if (problem) return yield* stop(problem);
     yield* T3.title(`ralph ${specId}`);
     yield* T3.tags(["ralph"]);
     let backlog = setup.backlog as unknown as B.Backlog;
@@ -50,6 +49,11 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       ? call(name, { thread: { threadId: payload.thread }, timeout: "10 minutes",
           brief: Progress.brief(Progress.note({ specId, specPath, branch, worktree }, cycle, limit(), event, backlog)) })
       : Effect.void;
+    const halt = (reason: string) => Effect.gen(function* () {
+      yield* notify("progress-end", { kind: "ended", outcome: "stopped", reason });
+      return yield* stop(reason);
+    });
+    if (problem) return yield* halt(problem);
     const save = (name: string) => step(name, { returns: Schema.Null }, io(async () => {
       await B.save(worktree, backlog);
       return null;
@@ -69,7 +73,12 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       const commits = new Set([baseSha, ...backlog.tasks.filter(t => t.status === "done").map(t => t.commit)]);
       for (const commit of commits) {
         if (!commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new Error("Missing or invalid backlog commit");
-        await mustRun("git", ["merge-base", "--is-ancestor", commit, sha], { cwd: worktree });
+        try {
+          await mustRun("git", ["merge-base", "--is-ancestor", commit, sha], { cwd: worktree });
+        } catch (cause) {
+          const task = backlog.tasks.find(t => t.commit === commit);
+          throw new Error(`Cannot verify ${task ? "task " + task.id : "base"} commit ${commit} on ${branch}. Restore the original branch history before continuing.`, { cause });
+        }
       }
       return sha;
     }));
@@ -83,13 +92,14 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       yield* notify(name + "-notice", { kind: "waiting", question: name, title, choices: choices.map(c => c.value) });
       const answer = yield* T3.ask(name, { kind: blocked ? "blocked" : "final-incomplete", title,
         data: { reason, head }, choices, timeout: "7 days" });
-      if (Option.isNone(answer) || answer.value.choice === "stop") return yield* stop(reason);
+      if (Option.isNone(answer) || answer.value.choice === "stop") return yield* halt(reason);
       yield* step(name + "-resume", { returns: Schema.Null }, io(async () => { await clean(head); return null; }));
       if (answer.value.choice === "retry") return "retry";
       backlog = B.addHuman(backlog, `${reason}: ${answer.value.reason}`);
       return "replan";
     });
 
+    const scores: (readonly MemberScore[])[] = [];
     let schedule: Plan | undefined;
     let reason = "Plan all remaining work, keeping completed tasks.";
     let ids: string[] = [];
@@ -130,6 +140,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       if (!schedule || reason) {
         yield* save(`backlog-${cycle}`);
         const planned = yield* plan(cycle, setup, specPath, head, backlog, models.dispatcher, reason, providerPrompts);
+        if ("error" in planned) return yield* halt(planned.error);
         schedule = planned.plan;
         backlog = { ...planned.backlog, plan: schedule };
         yield* save(`planned-${cycle}`);
@@ -145,15 +156,18 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         } else {
           ids.push(task.id);
           const next = nextTask(backlog);
-          if (next && ids.length < 3 && !assignment(task.id).highRisk && !assignment(next.id).highRisk &&
+          if (cycle < limit() && next && ids.length < 3 && !assignment(task.id).highRisk && !assignment(next.id).highRisk &&
               assignment(task.id).component === assignment(next.id).component) {
             const lines = yield* step(`lines-${cycle}`, { returns: Schema.Number }, io(() => changedLines(worktree, base, head)));
             if (lines < 500) continue;
           }
         }
       }
-      const final = !nextTask(backlog);
-      const council = final || ids.some(id => assignment(id).highRisk) ? models.final : models.review;
+      const highRisk = ids.some(id => assignment(id).highRisk);
+      const final = !nextTask(backlog) && !(review && highRisk && base !== baseSha);
+      const council = final || highRisk ? models.final : models.review;
+      // Whole-branch findings may involve any earlier batch and its gates.
+      const localRepair = !final || base === baseSha;
       const gates = (backlog.acceptance ?? []).filter(g => final || schedule!.checkpoints?.some(c =>
         c.gate === g.id && c.after.every(id => B.find(backlog, id)?.status === "done") && (!c.after.length || c.after.some(id => ids.includes(id)))));
       let previous: string | undefined;
@@ -165,6 +179,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         const accepted = (yield* step(key + "-acceptance", { returns: Json }, io(async () => {
           await clean(head);
           const report = await runAcceptanceV4(worktree, gates);
+          if (report.mutated && await headSha(worktree) === head) await resetToHead(worktree, branch, head);
           await clean(head);
           return report;
         }))) as unknown as Awaited<ReturnType<typeof runAcceptanceV4>>;
@@ -172,10 +187,11 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           const failed = accepted.gates.filter(g => g.status !== "pass");
           const describe = (g: B.GateRun) => `Acceptance ${g.id}: ${g.status} (exit ${g.exit}) ${g.tail}`;
           gaps = failed.filter(g => g.status === "fail" && g.exit !== 126 && g.exit !== 127).map(describe);
+          if (accepted.mutated) gaps.push("Acceptance changed files. Make the checks leave git status unchanged.");
           if (!gaps.length) {
             const issue = failed.map(describe).join("\n");
             if ((yield* decide(key + "-technical", issue, false, true)) === "retry") continue;
-            gaps = [`Investigate: ${issue}`];
+            reason = `Investigate: ${issue}`;
           }
           break;
         }
@@ -195,24 +211,33 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
             returns: Compliance, timeout: "1 hour",
           }) : Effect.void,
         ], { concurrency: 2 });
-        yield* step(key + "-verified", { returns: Schema.Null }, io(async () => { await clean(head); return null; }));
+        if (final && roundResult) scores.push(roundResult.scores);
+        const drift = yield* step(key + "-verified", { returns: Schema.String }, io(async () =>
+          clean(head).then(() => "", error => String(error))));
+        if (drift) {
+          yield* decide(key + "-incomplete", drift);
+          continue;
+        }
         const checked = !report ? { gaps: [] } : report.outcome === "failed"
           ? { invalid: report.reason } : complianceGaps(report.value as typeof Compliance.Type);
+        if (roundResult && roundResult.verdict !== "incomplete") backlog = B.addFollowUps(backlog, roundResult.followUps);
+        if (roundResult?.verdict === "conflict") {
+          reason = roundResult.reason;
+          yield* decide(key + "-conflict", reason, true);
+          if ("gaps" in checked) gaps = checked.gaps;
+          break;
+        }
         if (roundResult?.verdict === "incomplete" || "invalid" in checked) {
+          // A confirmed defect takes precedence over retrying its unavailable peer.
+          gaps = "gaps" in checked ? checked.gaps : roundResult?.verdict === "revise" ? roundResult.fixes : [];
+          if (gaps.length) break;
           if (roundResult?.retryable && !retried) { retried = true; continue; }
           const issue = [roundResult?.verdict === "incomplete" && roundResult.reason, "invalid" in checked && checked.invalid];
           yield* decide(key + "-incomplete", issue.filter(Boolean).join("\n"));
           continue;
         }
-        if (roundResult) backlog = B.addFollowUps(backlog, roundResult.followUps);
-        if (roundResult?.verdict === "conflict") {
-          reason = roundResult.reason;
-          yield* decide(key + "-conflict", reason, true);
-          gaps = [reason];
-          break;
-        }
         const fixes = roundResult?.fixes ?? [];
-        if (fixes.length && !checked.gaps.length && ids.length && repairs < (payload.maxRepairs ?? 2)) {
+        if (localRepair && fixes.length && !checked.gaps.length && ids.length && repairs < (payload.maxRepairs ?? 2)) {
           base = head;
           previous = fixes.join("\n");
           repairs++;
@@ -231,16 +256,18 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
             review: verdict, compliance: { verdict: result.verdict, fulfilled: result.obligations.filter(o => o.status === "fulfilled").length, gaps: 0 },
           } });
           return { outcome: "complete", cycles: cycle, branch, worktree, ...B.summary(backlog),
-            final: { review: roundResult ?? null, compliance: result, followUps: backlog.followUps ?? [] } };
+            final: { review: roundResult ? { ...roundResult, table: councilTable(scores) } : null, compliance: result, followUps: backlog.followUps ?? [] } };
         }
         yield* notify(key + "-notice", { kind: "batch", tasks: ids, head, repairs, review: verdict ?? "off" });
         ids = [];
         continue cycles;
       }
-      reason = `Resolve verified gaps in ${ids.join(", ") || "the finished branch"}. ${reason}`;
-      backlog = B.recordFinalGaps(backlog, gaps);
+      if (gaps.length) {
+        reason = `Resolve verified gaps in ${final ? "the finished branch" : ids.join(", ")}. ${reason}`;
+        backlog = B.recordFinalGaps(backlog, gaps);
+        yield* notify(`gaps-${cycle}-notice`, { kind: "final-gaps", source: reason, gaps });
+      }
       yield* save(`gaps-${cycle}`);
-      yield* notify(`gaps-${cycle}-notice`, { kind: "final-gaps", source: reason, gaps });
       ids = [];
     }
     yield* notify("progress-end", { kind: "ended", outcome: "partial" });

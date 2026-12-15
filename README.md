@@ -177,7 +177,10 @@ t3 workflow start ralph --key <spec-id> \
    the council the repair diff to check.
 4. At the end Ralph runs all acceptance commands, then reviews branch
    integration and checks spec compliance independently in parallel.
-   A single batch uses that final review once. Include explicit checks for
+   A single batch uses that final review once. For multi-batch work, the
+   planner routes integration findings to tasks with the relevant gates.
+   Confirmed gaps survive a failure of the other verification.
+   Include explicit checks for
    ignored deliverables in the acceptance commands. Git diffs omit those
    files and v4 takes no ignored-file snapshots.
 

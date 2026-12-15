@@ -68,6 +68,7 @@ export const batchReview = (prefix: string, input: Batch) =>
     }, material, changed);
     return {
       verdict: result.verdict,
+      scores: result.scores,
       reason: result.reason,
       fixes: Core.includedFindings(result),
       followUps: Core.followUps(result),

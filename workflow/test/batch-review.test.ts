@@ -11,6 +11,7 @@ test("batch scores are diagnostic, but explicit minor requirements and scope reg
     id: finding.id, decision: "include", classification: "scoped-defect", requirement: null, reason: "ambiguous output",
   };
   const input = { threshold: null, mutated: false, scores, findings: [finding], dispositions: [disposition] };
+  assert.equal(Core.decide({ ...input, dispositions: [] }).verdict, "incomplete");
   const optional = Core.decide(input);
   assert.equal(optional.verdict, "admit");
   assert.deepEqual(Core.followUps({ ...optional, findings: input.findings }), ["lost units"]);

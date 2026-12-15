@@ -1443,7 +1443,7 @@ for (const after of ["final-1-compliance", "final-1-check"]) {
   });
 }
 
-test("Ralph 4 plans once, commits in dependency order, reviews batches and replays the final repair", async t => {
+test("Ralph 4 plans once, commits in dependency order, reviews batches and replays a high-risk repair", async t => {
   const { repo, root, git } = checkout(t);
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
@@ -1475,30 +1475,41 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
       return { summary: "ready" };
     },
     "task-1-worker-1": worker("message", "hello\n"),
-    "task-2-worker-1": worker("second", "ok"),
+    "task-2-worker-1": () => {
+      const result = worker("second", "ok")();
+      git("-C", worktree, "add", "second");
+      git("-C", worktree, "commit", "-qm", "premature worker commit");
+      return result;
+    },
     ...council("batch-2-1"),
     "task-3-worker-1": worker("last", "bad"),
-    ...council("final-3-1"),
-    "final-3-1-member-1": { scores, summary: "incorrect", findings: [
+    ...council("batch-3-1"),
+    "batch-3-1-member-1": { scores, summary: "incorrect", findings: [
       { severity: "major", dimension: "correctness", claim: "incorrect output", evidence: "last" },
     ] },
-    "final-3-1-synthesis": { summary: "fix", conflict: null, dispositions: [
+    "batch-3-1-synthesis": { summary: "fix", conflict: null, dispositions: [
       { id: "m1-1", decision: "include", classification: "scoped-defect", requirement: "Greeting", reason: "wrong output" },
     ] },
-    "final-3-1-compliance": verified,
-    "final-3-1-repair-worker-1": worker("last", "good"),
-    ...council("final-3-2"),
-    "final-3-2-compliance": verified,
+    "batch-3-1-member-3": { scores, summary: "ok", findings: [] },
+    "batch-3-1-repair-worker-1": worker("last", "good"),
+    ...council("batch-3-2"),
+    "batch-3-2-member-3": { scores, summary: "ok", findings: [] },
+    ...council("final-4-1"),
+    "final-4-1-compliance": verified,
   });
-  await run.run({ after: "final-3-1-repair-commit" });
-  assert.equal((await run.run()).outcome, "complete");
+  await run.run({ after: "batch-3-1-repair-commit" });
+  const result = await run.run();
+  assert.equal(result.outcome, "complete");
+  assert.match(result.final.review.table, /Round 1/);
+  assert.doesNotMatch(run.journal.get("batch-3-1-prepare"), /\+hello/);
+  assert.match(run.journal.get("final-4-1-prepare"), /\+hello/);
   const metrics = measure({ version: 4, runId: "test", entries: run.trace });
-  assert.deepEqual(metrics.batches, { committedTasks: 3, reviewRounds: 3, completedRepairs: 1 });
+  assert.deepEqual(metrics.batches, { committedTasks: 3, reviewRounds: 4, completedRepairs: 1 });
   assert.equal(metrics.usage.find(g => g.role === "worker")?.steps, 4);
   assert.equal(run.journal.has("batch-2-1-synthesis"), false);
   assert.deepEqual(run.journal.get("batch-2-1-acceptance").gates.map(g => g.id), ["text"]);
-  assert.equal(run.trace.find(e => e.name === "final-3-1-repair-worker-1").thread.threadId, "task-3-worker-1");
-  assert.match(run.journal.get("final-3-2-prepare"), /\+good/);
-  assert.doesNotMatch(run.journal.get("final-3-2-prepare"), /\+hello/);
+  assert.equal(run.trace.find(e => e.name === "batch-3-1-repair-worker-1").thread.threadId, "task-3-worker-1");
+  assert.match(run.journal.get("batch-3-2-prepare"), /\+good/);
+  assert.doesNotMatch(run.journal.get("batch-3-2-prepare"), /\+hello/);
   assert.equal(git("-C", worktree, "rev-list", "--count", "main..HEAD"), "4");
 });

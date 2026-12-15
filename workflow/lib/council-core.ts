@@ -149,6 +149,9 @@ export const decide = (input: {
   if (input.findings.length > 0 && input.dispositions === null) {
     return { verdict: "incomplete", reason: input.synthesisError ?? "the synthesis did not finish", dispositions };
   }
+  if (input.threshold === null && given.size !== known.size) {
+    return { verdict: "incomplete", reason: "the synthesis omitted a finding", dispositions };
+  }
   if (input.conflict) {
     return { verdict: "conflict", reason: `the brief cannot be met as written: ${input.conflict}`, dispositions };
   }
