@@ -1458,8 +1458,9 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
     writeFileSync(join(worktree, file), text);
     return { status: "complete", work: file, remaining: [] };
   };
-  const verified = { verdict: "fulfilled", summary: "ok", obligations: [
+  const verified = { verdict: "gaps", summary: "Missing hint", obligations: [
     { requirement: "Greeting", source: "Greeting", status: "fulfilled", evidence: "message" },
+    { requirement: "Show hint", source: "UI", status: "gap", evidence: "No hint", unchangedMinor: 1 },
   ] };
   const current = await loadWorkflow("../ralph.ts");
   assert.equal(current.version, 4);
@@ -1486,9 +1487,12 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
     ...council("batch-3-1"),
     "batch-3-1-member-1": { scores, summary: "incorrect", findings: [
       { severity: "major", dimension: "correctness", claim: "incorrect output", evidence: "last" },
+      { severity: "major", dimension: "completeness", claim: "Missing hint", evidence: "last" },
     ] },
     "batch-3-1-synthesis": { summary: "fix", conflict: null, dispositions: [
       { id: "m1-1", decision: "include", classification: "scoped-defect", requirement: "Greeting", reason: "wrong output" },
+      { id: "m1-2", decision: "discard", classification: "scoped-defect", requirement: "Show hint",
+        reason: "Already visible in help", followUp: "Missing hint", deferredMinor: true },
     ] },
     "batch-3-1-member-3": { scores, summary: "ok", findings: [] },
     "batch-3-1-repair-worker-1": worker("last", "good"),
@@ -1496,9 +1500,14 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
     "batch-3-2-member-3": { scores, summary: "ok", findings: [] },
     ...council("final-4-1"),
     "final-4-1-compliance": verified,
+    "final-4-1-deviations": { choice: "accept", reason: "Help is sufficient" },
   });
   await run.run({ after: "batch-3-1-repair-commit" });
+  assert.deepEqual(await run.run({ after: "final-4-1-deviations" }), { paused: { after: "final-4-1-deviations" } });
+  assert.match(run.trace.find(e => e.kind === "ask").data.reason, /Missing hint.*Already visible in help/);
   const result = await run.run();
+  assert.match(result.final.acceptedBy, /Help is sufficient/);
+  assert.equal(result.final.compliance.verdict, "gaps");
   assert.equal(result.outcome, "complete");
   assert.match(result.final.review.table, /Round 1/);
   assert.doesNotMatch(run.journal.get("batch-3-1-prepare"), /\+hello/);

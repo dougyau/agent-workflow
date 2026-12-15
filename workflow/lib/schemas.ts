@@ -156,18 +156,22 @@ export const RalphModelsV4 = Schema.Struct({
 });
 
 /** What the compliance agent returns: every obligation of the spec, and whether it is met. */
-export const Compliance = Schema.Struct({
+const complianceSchema = (v4: boolean) => Schema.Struct({
   obligations: Schema.Array(
     Schema.Struct({
       requirement: Schema.String,
       source: Schema.String,
       status: Schema.Literals(["fulfilled", "gap", "not-applicable"]),
       evidence: Schema.String,
+      ...(v4 ? { unchangedMinor: Schema.optional(Schema.NullOr(Schema.Number)) } : {}),
     }),
   ),
   verdict: Schema.Literals(["fulfilled", "gaps", "blocked"]),
   summary: Schema.String,
 });
+
+export const Compliance = complianceSchema(false);
+export const ComplianceV4 = complianceSchema(true);
 
 // Backlog, gate reports and selections are validated by lib/backlog.ts; the journal keeps them as JSON.
 export const Json = Schema.Json;

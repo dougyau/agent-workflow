@@ -82,6 +82,7 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
   Keep dependencies acyclic. Redirect dependents when replacing tasks. Diagnose stalls before
   changing a definition. For every late addition cite the original requirement, evidence of the
   gap and why existing tasks cannot cover it. If finalGaps is nonempty, add tasks to close them. Defer unrelated follow-ups.
+  Keep deferredMinors out of the plan unless finalGaps requests repair or new evidence changes their impact.
 - select: any ready task ID, or null if no pending tasks. The scheduler picks the first ready task
   in backlog order. Titles are at most 80 characters. Each task needs focused bash gates that leave
   git status unchanged. Validate any required ignored outputs explicitly.

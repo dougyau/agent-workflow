@@ -188,6 +188,14 @@ t3 workflow start ralph --key <spec-id> \
    A single batch uses that final review once. For multi-batch work, the
    planner routes integration findings to tasks with the relevant gates.
    Confirmed gaps survive a failure of the other verification.
+   Ralph records minor deviations that synthesis explicitly defers, including
+   the requirement, commit and rationale. Reviewers need new evidence or
+   increased impact to reopen them. Compliance still checks every requirement.
+   It identifies unchanged minor deviations by their position in the saved
+   list. New gaps and confirmed major defects go to repair first. When only
+   those deviations remain, choose `replan` to fix them, `accept` with a reason
+   for this commit, or `stop`. Accepted gaps stay visible in the final report.
+   Older free-text follow-ups alone cannot authorize an exception.
    Include explicit checks for
    ignored deliverables in the acceptance commands. Git diffs omit those
    files and v4 takes no ignored-file snapshots.

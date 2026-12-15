@@ -40,7 +40,8 @@ ${backlog.records?.length ? "Inspect required outputs outside Git: " + backlog.r
 
 Scores are diagnostic. Require repairs for concrete scoped blockers and majors, including scope regressions.
 Cite the explicit requirement a minor violates or leave it for follow-up. Skip nits and speculation.
-Revisit recorded issues only if this change affects them.
+Check deferredMinors in the backlog. Keep prior minor decisions unless new evidence or changes since
+the recorded commit increase the impact. Cite what changed when reopening. Always report majors and blockers.
 Ask for tests only for explicit requirements or distinct credible risks missed by existing checks.
 Prefer existing evidence and focused checks. Avoid heavy builds and shared writes. Check disk space before building.
 Use private disk-backed scratch outside the checkout, never /tmp, and clean it on exit. Report sandbox limits.`;
@@ -72,6 +73,11 @@ export const batchReview = (prefix: string, input: Batch) =>
       reason: result.reason,
       fixes: Core.includedFindings(result),
       followUps: Core.followUps(result),
+      deferredMinors: result.dispositions.flatMap(d => {
+        if (!d.deferredMinor || d.decision !== "discard" || d.classification !== "scoped-defect"
+          || !d.reason.trim() || !d.requirement?.trim() || !d.followUp?.trim()) return [];
+        return [{ head, requirement: d.requirement.trim(), issue: d.followUp.trim(), reason: d.reason }];
+      }),
       retryable: !!result.retryableTimeout,
     };
   });

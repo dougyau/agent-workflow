@@ -30,7 +30,7 @@ export const MemberReport = Schema.Struct({
   findings: Schema.Array(Finding),
 });
 
-export const Synthesis = Schema.Struct({
+const synthesisSchema = (batch: boolean) => Schema.Struct({
   dispositions: Schema.Array(
     Schema.Struct({
       id: Schema.String,
@@ -39,11 +39,15 @@ export const Synthesis = Schema.Struct({
       requirement: Schema.NullOr(Schema.String),
       reason: Schema.String,
       followUp: Schema.optional(Schema.NullOr(Schema.String)),
+      ...(batch ? { deferredMinor: Schema.optional(Schema.Boolean) } : {}),
     }),
   ),
   conflict: Schema.NullOr(Schema.String),
   summary: Schema.String,
 });
+
+export const Synthesis = synthesisSchema(false);
+const BatchSynthesis = synthesisSchema(true);
 
 export const Target = Schema.Struct({
   kind: Schema.Literals(["diff", "plan", "solution", "codebase"]),
@@ -224,7 +228,7 @@ export const consult = (
         interactionMode: "plan",
         title: `council ${prefix}: synthesis`,
         brief,
-        returns: Synthesis,
+        returns: input.threshold === null ? BatchSynthesis : Synthesis,
         timeout: "1 hour",
       });
       if (synthesis?.outcome === "done") {

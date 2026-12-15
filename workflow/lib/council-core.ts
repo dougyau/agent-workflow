@@ -34,6 +34,7 @@ export interface Disposition {
   readonly reason: string;
   /** For a discarded finding: a real defect outside the target's scope, for later work. */
   readonly followUp?: string | null;
+  readonly deferredMinor?: boolean;
 }
 
 export interface Target {
@@ -370,7 +371,7 @@ Return { dispositions, conflict, summary }:
 - dispositions: exactly one per finding id below:
   { id, decision: "include" | "discard" | "uncertain",
     classification: "scoped-defect" | "related-improvement" | "out-of-scope" | "uncertain",
-    requirement, reason, followUp }
+    requirement, reason, followUp${input.batch ? ", deferredMinor" : ""} }
   - scoped-defect: the target misses a requirement of the brief, breaks a requirement or an existing
     guarantee, or does work outside the brief's scope. Cite the requirement, scope or exclusion in
     requirement (null otherwise). Only a scoped-defect can be "include", and never a nit.
@@ -383,7 +384,10 @@ Return { dispositions, conflict, summary }:
     and unrecoverable, such as lost data.
   - Duplicates: include or keep one, discard the rest with reason "duplicate of <id>".
   - followUp: ${input.batch ? `discard confirmed minors without an explicit requirement and keep them as follow-ups.
-    For an included minor, cite the explicit obligation in requirement. Also keep real defects outside
+    Set deferredMinor true only for a confirmed scoped defect you discard as minor despite an explicit
+    requirement. Give the requirement, reason for the low impact and actionable followUp. Otherwise
+    set it false. Include confirmed majors and blockers. Reopen prior minors only with new evidence
+    or increased impact since the recorded decision. Cite the change. Also keep real defects outside
     this target's scope as follow-ups. Otherwise use null. Give one or two` : `null, unless you discard a finding that the evidence confirms as a real defect outside
     this target's scope (it is already on the base, or it belongs to other work). Then one or two`}
     sentences that later work can act on: what is wrong, where, and the consequence. A defect the
