@@ -273,6 +273,10 @@ const earlierRounds = (prior: Prior | undefined, instructions: string) => {
   return section("Earlier rounds", typeof prior === "string" ? `${prior}\n\n${instructions}` : prior.taskHistory);
 };
 
+export const performanceReview = `Report material, avoidable performance costs introduced by this diff in normal use as major defects,
+even without an explicit budget. Include test and gate runtime. Cite measurements or trace
+excess work at realistic scale. Explain the saving. Skip speculative micro-optimizations.`;
+
 export const memberBrief = (input: {
   readonly members: number;
   readonly target: Target;
@@ -320,6 +324,9 @@ ${skills([
   ["verify-behavior", "mode review-diff: whether the evidence shows the behavior the brief requires"],
   ["scope-discipline", "whether a demand traces to the brief before you raise it"],
 ], provider)}\
+${input.target.kind === "diff" && provider === "antigravity"
+  ? "Look for avoidable work, excessive data loading and redundant tests. Show a simpler path that preserves behavior and coverage.\n" : ""}\
+${input.target.kind === "diff" ? performanceReview + "\n\n" : ""}\
 Return { scores, summary, findings }:
 - scores: { completeness, correctness, scope }, each out of 10. 10 = nothing to fix on that
   question. Any score below 10 needs at least one finding of that dimension that explains it.
@@ -362,6 +369,10 @@ Return { dispositions, conflict, summary }:
   - scoped-defect: the target misses a requirement of the brief, breaks a requirement or an existing
     guarantee, or does work outside the brief's scope. Cite the requirement, scope or exclusion in
     requirement (null otherwise). Only a scoped-defect can be "include", and never a nit.
+${input.target.kind === "diff" ? `  - Include a confirmed material, avoidable performance cost introduced by the diff in normal
+    use as a scoped-defect, even without a budget. Verify measurements or trace the excess work
+    at realistic scale, including tests and gates. Discard speculative micro-optimizations.
+` : ""}\
   - related-improvement / out-of-scope: a suggestion beyond what the brief asks. Never include.
   - A claim you could not confirm or refute is uncertain, never include.
   - Weigh the consequence the member names, not only whether the claim is true. A true claim whose
