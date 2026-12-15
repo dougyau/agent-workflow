@@ -18,7 +18,7 @@ type Result = { backlog: B.Backlog; head: string; thread?: Thread; problem?: str
 type Input = {
   repo: string; worktree: string; branch: string; head: string; specPath: string; backlog: B.Backlog;
   ids: readonly string[]; cycle: number; worker: ModelChoice; providerPrompts: boolean; maxAttempts: number;
-  repair?: { findings: readonly string[]; number: number }; thread?: Thread; adaptive: boolean;
+  repair?: { findings: readonly string[]; number: number }; thread?: Thread; adaptive: boolean; highRisk: boolean;
 };
 
 function instructions(input: Input, tasks: B.Task[]) {
@@ -51,8 +51,8 @@ export function execute(prefix: string, input: Input) {
     const unchanged = async (tree: string) =>
       await git("write-tree") === tree && !await git("diff", "--name-only", "--no-ext-diff", "-z") &&
       !await git("ls-files", "--others", "--exclude-standard", "-z");
-    const high = input.adaptive && (repair?.number ?? 0) >= 2;
-    if (high && thread && repair?.number === 2) {
+    const high = input.adaptive && (input.highRisk || (repair?.number ?? 0) >= 2);
+    if (high && !input.highRisk && thread && repair?.number === 2) {
       const { threadId } = thread;
       yield* T3.step(`${prefix}-effort`, { returns: Schema.String }, io(() => configureEffort(input.repo, threadId, worker, "high")));
     }

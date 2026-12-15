@@ -4,7 +4,7 @@ import { lstat } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import type { Gate, GateReport, GateRun, Task } from "./backlog.ts";
 import { runCommand, runShell } from "./exec.ts";
-import { fingerprint, status } from "./git.ts";
+import { status } from "./git.ts";
 
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const TAIL = 2000;
@@ -36,29 +36,14 @@ const runGate = async (worktree: string, gate: Gate): Promise<GateRun> => {
   };
 };
 
-/** The final phase's acceptance commands, on the finished branch. */
-export const runAcceptance = (worktree: string, gates: readonly Gate[]) => acceptance(worktree, gates, fingerprint);
-
-/** v4 runs acceptance only on a clean commit. */
-export const runAcceptanceV4 = (worktree: string, gates: readonly Gate[]) => acceptance(worktree, gates, status);
-
-async function acceptance(worktree: string, gates: readonly Gate[], snapshot: typeof status) {
-  const before = await snapshot(worktree);
+/** Acceptance starts on a clean commit. */
+export async function runAcceptance(worktree: string, gates: readonly Gate[]) {
+  const before = await status(worktree);
   const runs: GateRun[] = [];
   for (const gate of gates) runs.push(await runGate(worktree, gate));
-  const mutated = (await snapshot(worktree)) !== before;
+  const mutated = (await status(worktree)) !== before;
   return { passed: !mutated && runs.every((run) => run.status === "pass"), mutated, gates: runs };
 }
-
-/**
- * The metric runs on every attempt. The gates run when the worker says the task is
- * complete, or when the task has no metric to measure progress by.
- */
-export const runGates = async (worktree: string, task: Task, workerComplete: boolean): Promise<GateReport> => {
-  const before = await fingerprint(worktree);
-  const report = await checkTask(worktree, task, workerComplete);
-  return { ...report, mutated: before !== await fingerprint(worktree) };
-};
 
 // Keep the original index visible to gates like git diff --check. A rewrite of a
 // dirty path may leave its status unchanged, so compare its metadata as well.

@@ -1,7 +1,7 @@
 // One council round as workflow primitives: members in parallel, then a synthesis.
 // Call it from a workflow body with a unique `prefix` per round; it names its steps after it.
 import * as Core from "./council-core.ts";
-import { deliver, messageLimit } from "./delivery.ts";
+import { deliver, messageLimit, verifyAgent } from "./delivery.ts";
 import { runCommand } from "./exec.ts";
 import { fingerprint, ignoredChanges } from "./git.ts";
 import { io } from "./io.ts";
@@ -83,9 +83,9 @@ export const committedDiff = async (checkout: string, range: string) => {
  * The diff of the checkout against `base`, untracked files listed, or a stat when it is too big.
  * With `ignoredSince`, also the ignored files that changed since then: work kept out of git.
  */
-export const diffMaterial = async (checkout: string, base: string, ignoredSince?: number, untrackedList?: string) => {
+const diffMaterial = async (checkout: string, base: string, ignoredSince?: number) => {
   const diff = await git(checkout, ["diff", "--no-color", base]);
-  const untracked = untrackedList ?? (await git(checkout, ["ls-files", "--others", "--exclude-standard"])).trim();
+  const untracked = (await git(checkout, ["ls-files", "--others", "--exclude-standard"])).trim();
   const ignored = ignoredSince === undefined ? [] : await ignoredChanges(checkout, ignoredSince);
   const extra =
     (untracked ? `\n\nUntracked files (read them in the checkout):\n${untracked}` : "") +
@@ -100,7 +100,6 @@ export const diffMaterial = async (checkout: string, base: string, ignoredSince?
 
 export interface RoundInput {
   readonly providerPrompts?: boolean;
-  readonly reportDeadline?: boolean;
   /** Registered T3 project (id or folder) the agents run in. */
   readonly project: string;
   /** The folder reviewed: the project root, or one of its worktrees. */
@@ -118,8 +117,6 @@ export interface RoundInput {
 
 export interface RoundResult {
   readonly verdict: Core.Verdict;
-  /** All missing answers hit T3's turn deadline, with no other fault or checkout mutation. */
-  readonly retryableTimeout?: true;
   readonly reason: string;
   readonly scores: ReadonlyArray<Core.MemberScore>;
   readonly findings: ReadonlyArray<Core.NumberedFinding>;
@@ -148,12 +145,11 @@ export const round = (prefix: string, input: RoundInput) =>
     return yield* consult(prefix, input, prepared.material, async () => (await fingerprint(input.checkout)) !== prepared.before);
   });
 
-export const memberMessage = (input: RoundInput, material: string, member: Core.ModelChoice) =>
+const memberMessage = (input: RoundInput, material: string, member: Core.ModelChoice) =>
   Core.memberBrief({ ...input, members: input.members.length, material }, input.providerPrompts ? member.instanceId : undefined);
 
 export const consult = (
   prefix: string, input: RoundInput, material: string, changed: () => Promise<boolean>,
-  synthesisBudget?: { limit: number; description: string },
 ) =>
   Effect.gen(function* () {
     const workspace =
@@ -171,9 +167,10 @@ export const consult = (
       }
       messages.push(input.briefDir ? yield* deliver(name, input.briefDir, message) : message);
     }
+    const ask = input.threshold === null ? verifyAgent : agent.try;
     const answers = yield* Effect.all(
       input.members.map((member, index) =>
-        agent.try(`${prefix}-member-${index + 1}`, {
+        ask(`${prefix}-member-${index + 1}`, {
           project: input.project,
           ...workspace,
           model: member,
@@ -201,27 +198,20 @@ export const consult = (
       if (answer.thread) threads[labels[index]] = answer.thread.threadId;
     });
     const findings = Core.numberFindings(reports).filter(f => input.threshold !== null || f.severity !== "nit");
-    // agent.try exposes a reason string, not a failure code. Match the T3 deadline
-    // exactly: cancellations, provider errors and mentions of timeouts are not retries.
-    const deadline = "the agent's turn was stopped: it was not done after 1h";
-    const failures = scores.filter(score => score.scores === null).map(score => score.failed);
 
     let dispositions: ReadonlyArray<Core.Disposition> | null = [];
     let conflict: string | null = null;
     let summary = reports.map(({ member, report }) => `${member}: ${report?.summary ?? "did not answer"}`).join("\n");
     let synthesisError: string | undefined;
-    if (findings.length > 0) {
+    if (findings.length > 0 && (input.threshold !== null || scores.filter(s => s.scores).length >= Core.MIN_PROVIDERS)) {
       const model = input.synthesizer ?? input.members[0];
-      const compose = (material: string) =>
-        Core.synthesisBrief({ target, material, brief: input.brief, reports, findings, prior: input.prior, batch: input.threshold === null },
+      let brief = Core.synthesisBrief({ target, material, brief: input.brief, reports, findings, prior: input.prior, batch: input.threshold === null },
           input.providerPrompts ? model.instanceId : undefined);
-      let brief = compose(material);
-      if (synthesisBudget && brief.length > synthesisBudget.limit) brief = compose(synthesisBudget.description);
       if (input.briefDir) brief = yield* deliver(`${prefix}-synthesis`, input.briefDir, brief);
       else if (brief.length > messageLimit) {
         synthesisError = `Review synthesis exceeds ${messageLimit} characters. Shorten the brief or reference checkout paths and retry.`;
       }
-      const synthesis = synthesisError ? null : yield* agent.try(`${prefix}-synthesis`, {
+      const synthesis = synthesisError ? null : yield* ask(`${prefix}-synthesis`, {
         project: input.project,
         ...workspace,
         model,
@@ -238,7 +228,7 @@ export const consult = (
         summary = value.summary;
         threads.synthesis = synthesis.thread.threadId;
       } else {
-        failures.push(synthesis?.reason);
+        if (synthesis && input.threshold === null) synthesisError = "synthesis: " + synthesis.reason;
         dispositions = null;
       }
     }
@@ -258,12 +248,6 @@ export const consult = (
       mutated: checked.mutated,
       synthesisError,
     });
-    const timeout = decision.verdict === "incomplete" && !checked.mutated && failures.length > 0
-      && failures.every(reason => reason === deadline);
-    const result: RoundResult = {
-      ...decision, scores, findings, summary, threads,
-      ...(input.reportDeadline && timeout && dispositions === null ? { reason: `synthesis: ${deadline}` } : {}),
-      ...(timeout ? { retryableTimeout: true as const } : {}),
-    };
+    const result: RoundResult = { ...decision, scores, findings, summary, threads };
     return result;
   });

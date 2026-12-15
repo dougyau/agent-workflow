@@ -4,19 +4,19 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { DEFAULTS, MODELS_FILE, ralphModels, ralphModelsV4, readModelsFile, reviewSettings } from "../lib/models.ts";
+import { DEFAULTS, MODELS_FILE, ralphModelsV4, readModelsFile, reviewSettings } from "../lib/models.ts";
 
 const haiku = { instanceId: "claudeAgent", model: "claude-haiku-5-5" };
 const luna = { instanceId: "codex", model: "gpt-6-luna" };
 
 test("payload beats models.json beats the defaults", () => {
   const file = { ralph: { worker: luna }, review: { threshold: 9 } };
-  const ralph = ralphModels(file, {});
+  const ralph = ralphModelsV4(file, {});
   assert.deepEqual(ralph.dispatcher, DEFAULTS.ralph.dispatcher);
   assert.deepEqual(ralph.compliance, DEFAULTS.ralph.compliance);
   assert.deepEqual(ralph.worker, luna);
   assert.equal(ralph.review.threshold, 9);
-  assert.deepEqual(ralphModels(file, { worker: haiku }).worker, haiku);
+  assert.deepEqual(ralphModelsV4(file, { worker: haiku }).worker, haiku);
   const review = reviewSettings(file, { members: [haiku, luna] });
   assert.deepEqual(review.members, [haiku, luna]);
   assert.equal(review.synthesizer, null);
@@ -42,22 +42,17 @@ test("the repository's models.json names every role", async () => {
 
 test("standalone and Ralph reviews use high reasoning effort with or without models.json", async () => {
   for (const file of [{}, await readModelsFile()]) {
-    const ralph = ralphModels(file, {});
-    const current = ralphModels(file, {}, 3);
-    assert.equal(current.review.members.length, 2);
-    assert.deepEqual(ralph.review.members, current.review.members);
-    assert.deepEqual(current.finalMembers, [...current.review.members, {
-      instanceId: "antigravity", model: "gemini-4-neon", options: [{ id: "thought_level", value: "high" }],
-    }]);
-    assert.deepEqual(reviewSettings(file, {}).members, current.finalMembers);
-    assert.deepEqual(ralph.review.members[1].options, [{ id: "reasoningEffort", value: "high" }]);
-    assert.deepEqual(ralph.worker.options, [{ id: "reasoningEffort", value: "medium" }]);
+    const [opus, astra, neon] = DEFAULTS.review.members;
     const batch = ralphModelsV4(file, {});
+    assert.deepEqual(batch.dispatcher, opus);
     assert.equal(batch.adaptive, true);
-    assert.deepEqual(batch.worker, ralph.worker);
-    assert.deepEqual(batch.review.members, current.review.members);
-    assert.deepEqual(batch.final.members, current.finalMembers);
-    assert.deepEqual(batch.review.synthesizer, DEFAULTS.ralph.dispatcher);
+    assert.deepEqual(batch.worker, DEFAULTS.ralph.worker);
+    assert.deepEqual(batch.review.members, [neon]);
+    assert.deepEqual(batch.final.members, [opus, astra, neon]);
+    assert.deepEqual(reviewSettings(file, {}).members, batch.final.members);
+    assert.deepEqual(batch.review.synthesizer, null);
+    assert.deepEqual(batch.taskFallback, opus);
+    assert.deepEqual(batch.compliance, astra);
     assert.deepEqual(batch.final.synthesizer, DEFAULTS.ralph.dispatcher);
   }
 });
@@ -73,19 +68,4 @@ test("v4 batch models can change independently of final review and an explicit w
   assert.equal(models.compliance, neon);
   assert.equal(models.final.synthesizer, opus);
   assert.deepEqual(models.final.members, DEFAULTS.review.members);
-});
-
-test("only default reviewed v3 workers use the repair schedule", async () => {
-  for (const file of [{}, await readModelsFile()]) {
-    const models = ralphModels(file, {}, 3);
-    assert.equal(models.worker.options?.[0].value, "low");
-    assert.deepEqual(models.repairEfforts, ["medium", "high"]);
-    for (const fixed of [ralphModels(file, {}, 2), ralphModels(file, { review: false }, 3),
-      ralphModels(file, { worker: DEFAULTS.ralph.worker }, 3)]) {
-      assert.equal(fixed.worker.options?.[0].value, "medium");
-      assert.equal(fixed.repairEfforts, undefined);
-    }
-    assert.equal(ralphModels(file, { worker: haiku }, 3).worker, haiku);
-  }
-  assert.equal(ralphModels({ ralph: { adaptiveWorker: false } }, {}, 3).repairEfforts, undefined);
 });

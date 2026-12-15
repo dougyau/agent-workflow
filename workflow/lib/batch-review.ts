@@ -3,6 +3,8 @@ import { join } from "node:path";
 import * as B from "./backlog.ts";
 import * as Core from "./council-core.ts";
 import { committedDiff, consult } from "./council.ts";
+import { deliver, verifyAgent } from "./delivery.ts";
+import { investigation, skills } from "./skills.ts";
 import { headSha, onBranch, status } from "./git.ts";
 import { io } from "./io.ts";
 
@@ -20,6 +22,7 @@ interface Batch {
   synthesizer: Core.ModelChoice | null;
   providerPrompts: boolean;
   previous?: string;
+  fallback?: Core.ModelChoice;
 }
 
 function brief(input: Batch) {
@@ -53,6 +56,14 @@ Prefer existing evidence and focused checks. Avoid heavy builds and shared write
 Use private disk-backed scratch outside the checkout, never /tmp, and clean it on exit. Report sandbox limits.`;
 }
 
+const SoloReview = Schema.Struct({
+  blocked: Schema.Boolean, summary: Schema.String, followUps: Schema.Array(Schema.String),
+  findings: Schema.Array(Schema.Struct({
+    severity: Schema.Literals(["blocker", "major", "minor"]), requirement: Schema.NullOr(Schema.String),
+    issue: Schema.String, evidence: Schema.String, fix: Schema.String,
+  })),
+});
+
 export const batchReview = (prefix: string, input: Batch) =>
   Effect.gen(function* () {
     const { worktree, base, head } = input;
@@ -66,12 +77,50 @@ export const batchReview = (prefix: string, input: Batch) =>
       return committedDiff(worktree, range);
     }));
 
+    const taskHistory = input.previous ? `Verify these fixes and review the repair delta:\n${input.previous}` : "";
+    if (!input.final && input.members.length === 1) {
+      const request = function* (model: Core.ModelChoice, name: string) {
+        const provider = input.providerPrompts ? model.instanceId : undefined;
+        const message = `Review the committed diff ${range} independently. Do not edit files or delegate.
+${brief(input)}
+${taskHistory}
+Check for speculative abstractions, duplicate logic, unnecessary work and redundant tests.
+Cite the location, the simpler alternative and how behavior and required coverage survive.
+${Core.performanceReview}
+Keep other simplifications in followUps unless they fix a defect or requirement violation.
+Return blocked with a reason if you cannot verify the change. Otherwise report only concrete
+in-scope defects with evidence, location and a minimal fix. For a minor cite the exact violated
+requirement in requirement. Put unrelated improvements in followUps. No scores or synthesis.
+${investigation("reviewer", provider)}${skills([["scope-discipline", "respect scope"], ["ponytail-review", "check simplicity"]], provider)}
+${material}`;
+        return {
+          model, project: input.repo, workspace: { type: "existing_worktree" as const, worktreePath: worktree },
+          interactionMode: "plan" as const, title: `Review ${prefix}: ${model.model}`, timeout: "1 hour" as const,
+          brief: yield* deliver(name, join(worktree, ".ralph"), message), returns: SoloReview,
+        };
+      };
+      const name = prefix + "-member-1";
+      const answer = yield* verifyAgent(name, yield* request(input.members[0], name),
+        input.fallback ? request(input.fallback, name + "-fallback") : undefined);
+      const report = answer.outcome === "done" ? answer.value as typeof SoloReview.Type : null;
+      const fixes: string[] = [];
+      const followUps = [...(report?.followUps ?? [])];
+      for (const f of report?.findings ?? []) {
+        if (f.severity === "minor" && !f.requirement?.trim()) followUps.push(f.issue);
+        else fixes.push([f.severity, f.requirement, f.issue, f.evidence, f.fix].filter(Boolean).join(": "));
+      }
+      return {
+        verdict: !report || report.blocked ? "incomplete" as const : fixes.length ? "revise" as const : "admit" as const,
+        reason: answer.outcome === "failed" ? answer.reason : report?.summary ?? "",
+        scores: [], fixes, followUps, discarded: [], deferredMinors: [],
+      };
+    }
     const result = yield* consult(prefix, {
       project: input.repo, checkout: worktree, briefDir: join(worktree, ".ralph"),
       target: { kind: "diff", reference: `${input.branch} ${range}` },
       brief: brief(input), members: input.members, synthesizer: input.synthesizer ?? undefined,
-      providerPrompts: input.providerPrompts, threshold: null, reportDeadline: true,
-      prior: input.previous ? { taskHistory: `Verify these fixes and review the repair delta:\n${input.previous}` } : undefined,
+      providerPrompts: input.providerPrompts, threshold: null,
+      prior: taskHistory ? { taskHistory } : undefined,
     }, material, changed);
     return {
       verdict: result.verdict,
@@ -91,6 +140,5 @@ export const batchReview = (prefix: string, input: Batch) =>
           || !d.reason.trim() || !d.requirement?.trim() || !d.followUp?.trim()) return [];
         return [{ head, requirement: d.requirement.trim(), issue: d.followUp.trim(), reason: d.reason }];
       }),
-      retryable: !!result.retryableTimeout,
     };
   });

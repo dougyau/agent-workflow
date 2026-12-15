@@ -459,28 +459,12 @@ export const markCommitted = (
     ),
   );
 
-/** Record a review outcome that does not end the cycle (revise before a repair, contested). */
-export const noteReview = (backlog: Backlog, id: string, cycle: number, event: string, reason: string): Backlog =>
-  withTask(backlog, id, (task) => withHistory(task, { cycle, event, reason }));
-
-/** A fact the dispatcher and later workers must see, such as what a review found. */
-export const addFinding = (backlog: Backlog, text: string): Backlog => ({
-  ...backlog,
-  findings: [...backlog.findings, clip(text)].slice(-MAX_FINDINGS),
-});
-
 /** Keep what a review found for later work; one already kept is not added again. */
 export const addFollowUps = (backlog: Backlog, texts: ReadonlyArray<string>): Backlog => {
   const known = backlog.followUps ?? [];
   const added = texts.map((text) => clip(text)).filter((text, index, all) => !known.includes(text) && all.indexOf(text) === index);
   return added.length === 0 ? backlog : { ...backlog, followUps: [...known, ...added] };
 };
-
-/** "id: title" of each task committed after `cycle`. */
-export const doneSince = (backlog: Backlog, cycle: number) =>
-  backlog.tasks
-    .filter((task) => task.status === "done" && task.history.some((entry) => entry.event === "done" && entry.cycle > cycle))
-    .map((task) => `${task.id}: ${task.title}`);
 
 /** What a final phase found missing; the next selection must add tasks for it. */
 export const recordFinalGaps = (backlog: Backlog, gaps: ReadonlyArray<string>): Backlog => ({

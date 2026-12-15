@@ -39,6 +39,16 @@ Tell code-review delegates not to deduct points for missing permanent tests on
 narrow fixes, UI polish, or exotic edges when the author provides verification
 proof, and to flag low-value or redundant new tests in the diff.
 
+For code reviews, give each member a focus without limiting what they may report.
+Ask Neon to find unnecessary work, excessive data loading and redundant tests,
+and show a simpler path that preserves behavior and coverage. Ask Astra to try
+realistic counterexamples and Opus to check requirements and exclusions.
+Treat a material, avoidable performance cost introduced by the change in normal use
+as a major defect even without an explicit budget. Include test and gate runtime.
+Verify measurements or trace the excess work at realistic scale. Skip speculative
+micro-optimizations. Other simplifications are optional unless they fix a defect
+or a requirement violation.
+
 Tell code-review delegates that a finding must name a trigger that happens in
 normal use: something a person does following the documentation, or something
 agents commonly do (commit, create or switch branches, leave processes

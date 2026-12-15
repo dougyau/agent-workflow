@@ -2,7 +2,8 @@
 import type { Backlog } from "./backlog.ts";
 import * as Core from "./council-core.ts";
 
-type Entry = { totalTokens?: number; kind: string; name?: string; options?: { brief?: string }; brief?: string; result?: any };
+type AgentInfo = { model?: { instanceId?: string }; thread?: { threadId: string } };
+type Entry = AgentInfo & { totalTokens?: number; kind: string; name?: string; options?: AgentInfo & { brief?: string }; brief?: string; result?: any };
 type Journal = { version: 2 | 3 | 4; runId: string; entries: Entry[] };
 
 function event(entry?: Entry) {
@@ -198,8 +199,9 @@ const fallbackReasons = new Set([
 ]);
 
 // Only count final per-step totals supplied by the exporter. Brief bytes cannot establish usage.
-function usage(entries: Entry[]) {
-  const groups = Map.groupBy(entries.filter(e => e.kind === "agent"), ({ name = "" }) => {
+function usage(entries: Entry[], byProvider: boolean) {
+  const threads = new Map<string, string>();
+  const roleOf = (name = "") => {
     if (name.startsWith("progress-") || name.endsWith("-notice")) return "progress";
     if (name.startsWith("worker-") || name.includes("-worker-")) return "worker";
     if (name.startsWith("planner-")) return "planner";
@@ -208,11 +210,20 @@ function usage(entries: Entry[]) {
     if (name.endsWith("-synthesis")) return "synthesis";
     if (name.includes("-member-")) return "reviewer";
     return "other";
+  };
+  const groups = Map.groupBy(entries.filter(e => e.kind === "agent"), e => {
+    const role = roleOf(e.name?.replace(/-(retry|fallback)$/, ""));
+    if (!byProvider) return role;
+    const options = e.options ?? e;
+    const provider = options.model?.instanceId ?? threads.get(options.thread?.threadId ?? "") ?? "unknown";
+    if (e.result?.thread?.threadId) threads.set(e.result.thread.threadId, provider);
+    return role + ":" + provider;
   });
-  return Array.from(groups, ([role, steps]) => {
+  return Array.from(groups, ([key, steps]) => {
+    const [role, ...provider] = key.split(":");
     const known = steps.filter(e => Number.isSafeInteger(e.totalTokens) && e.totalTokens! >= 0);
     const total = known.reduce((sum, e) => sum + e.totalTokens!, 0);
-    return { role, steps: steps.length, known: known.length,
+    return { role, ...(byProvider ? { provider: provider.join(":") } : {}), steps: steps.length, known: known.length,
       tokens: known.length === steps.length && Number.isSafeInteger(total) ? total : null };
   });
 }
@@ -238,7 +249,7 @@ export function measure({ version, runId, entries }: Journal) {
       reviewRounds: ordered.filter(e => /^(batch|final)-\d+-\d+-prepare$/.test(e.name!)).length,
       completedRepairs: ordered.filter(e => e.name!.endsWith("-repair-commit")).length,
     } } : {}),
-    version, cycles, usage: usage(ordered), coveredCycles: counts.length,
+    version, cycles, usage: usage(ordered, version === 4), coveredCycles: counts.length,
     coverage: {
       prepares: reviews.length, unchecked: reviews.filter(r => !r.checked).length,
       unprovenDelivery: reviews.filter(r => !r.delivered).length,

@@ -27,15 +27,15 @@ const NEON: ModelChoice = {
   model: "gemini-4-neon",
   options: [{ id: "thought_level", value: "high" }],
 };
-const TASK_MEMBERS = [OPUS, ASTRA_REVIEW] as const;
+
 
 /**
  * Used when neither the payload nor models.json names a model. Always explicit: the project or
  * server default may be a provider without plan mode (Pi), or one that waits on approvals.
  */
 export const DEFAULTS = {
-  ralph: { dispatcher: OPUS, worker: ASTRA, compliance: OPUS },
-  review: { members: [...TASK_MEMBERS, NEON] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
+  ralph: { dispatcher: OPUS, worker: ASTRA, compliance: ASTRA_REVIEW },
+  review: { members: [OPUS, ASTRA_REVIEW, NEON] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
   architecture: { authors: [OPUS, ASTRA] as ReadonlyArray<ModelChoice>, judge: ASTRA },
 } as const;
 
@@ -44,6 +44,7 @@ export interface ModelsFile {
     readonly dispatcher?: ModelChoice;
     readonly worker?: ModelChoice;
     readonly taskMembers?: ReadonlyArray<ModelChoice>;
+    readonly taskFallback?: ModelChoice;
     readonly taskSynthesizer?: ModelChoice;
     readonly adaptiveWorker?: boolean;
     /** Checks the finished branch against every obligation of the spec. */
@@ -84,7 +85,7 @@ type RalphOverrides = {
 const roles = (file: ModelsFile, payload: RalphOverrides) => {
   const worker = payload.worker ?? file.ralph?.worker ?? DEFAULTS.ralph.worker;
   // Explicit worker selections stay fixed.
-  const adaptive = !payload.worker && payload.review !== false &&
+  const adaptive = !payload.worker &&
     (file.ralph?.adaptiveWorker ?? !file.ralph?.worker) &&
     worker.instanceId === "codex" && worker.model === ASTRA.model &&
     worker.options?.length === 1 && worker.options[0].id === "reasoningEffort" && worker.options[0].value === "medium";
@@ -98,30 +99,16 @@ const roles = (file: ModelsFile, payload: RalphOverrides) => {
 
 export const ralphModelsV4 = (file: ModelsFile, payload: RalphOverrides) => {
   const review = reviewSettings(file, {});
+  const members = file.ralph?.taskMembers ?? [NEON];
   return {
     ...roles(file, payload),
+    taskFallback: file.ralph?.taskFallback ?? OPUS,
     review: {
-      members: file.ralph?.taskMembers ?? TASK_MEMBERS,
-      synthesizer: file.ralph?.taskSynthesizer ?? OPUS,
+      members,
+      synthesizer: members.length === 1 ? null : file.ralph?.taskSynthesizer ?? OPUS,
       threshold: review.threshold,
     },
     final: { ...review, synthesizer: review.synthesizer ?? OPUS },
-  };
-};
-
-/** Legacy journals retain their original settings and worker effort schedule. */
-export const ralphModels = (file: ModelsFile, payload: RalphOverrides, version: 2 | 3 = 2) => {
-  const review = reviewSettings(file, {});
-  const taskMembers = file.ralph?.taskMembers ?? file.review?.members ?? TASK_MEMBERS;
-  const { dispatcher, worker, compliance, adaptive: enabled } = roles(file, payload);
-  const adaptive = version === 3 && enabled;
-  return {
-    dispatcher,
-    worker: adaptive ? { ...worker, options: [{ id: "reasoningEffort", value: "low" }] } : worker,
-    ...(adaptive ? { repairEfforts: ["medium", "high"] } : {}),
-    compliance,
-    review: { ...review, members: taskMembers },
-    ...(version === 3 ? { finalMembers: review.members } : {}),
   };
 };
 

@@ -116,14 +116,3 @@ export const restoreRecords = async (cwd: string, dir: string) => {
   }
   return { removed, restored, large: [...manifest.large] };
 };
-
-// A cache may contain a future record even when no file matches yet.
-export const overlapsRecord = (path: string, pattern: string, descendantsOnly = false) => {
-  const parts = path.split("/");
-  const segments = pattern.split("/");
-  for (let i = 0; i < Math.min(parts.length, segments.length); i++) {
-    if (segments[i] === "**") return true;
-    if (!nameRegex(segments[i]).test(parts[i])) return false;
-  }
-  return !descendantsOnly || parts.length < segments.length;
-};
