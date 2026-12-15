@@ -16,7 +16,7 @@ import { ralphModelsV4, readModelsFile } from "./models.ts";
 import { plan, nextTask, type Plan } from "./planner.ts";
 import * as Progress from "./progress.ts";
 import { saveRecords, restoreRecords } from "./records.ts";
-import { Compliance, Json, RalphModelsV4, type PayloadV4, type Setup } from "./schemas.ts";
+import { Compliance, ComplianceV4, Json, RalphModelsV4, type PayloadV4, type Setup } from "./schemas.ts";
 
 const { step, stop } = T3;
 
@@ -82,20 +82,31 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       }
       return sha;
     }));
-    const decide = (name: string, reason: string, blocked = false, technical = false) => Effect.gen(function* () {
+    const decide = (name: string, reason: string, mode: "blocked" | "technical" | "deviations" | "incomplete" = "incomplete") => Effect.gen(function* () {
+      const blocked = mode === "blocked";
+      const deviations = mode === "deviations";
       const choices = [
-        ...(!blocked ? [{ value: "retry", description: "Repeat verification on this commit" }] : []),
-        ...(blocked || technical ? [{ value: "replan", description: "Send a diagnosis to the planner", requireReason: true }] : []),
+        ...(!blocked && !deviations ? [{ value: "retry", description: "Repeat verification on this commit" }] : []),
+        ...(deviations ? [{ value: "accept", description: "Accept only the listed minor deviations on this commit", requireReason: true }] : []),
+        ...(mode !== "incomplete" ? [{ value: "replan", description: "Send a diagnosis to the planner", requireReason: true }] : []),
         { value: "stop", description: "Stop here" },
       ];
-      const title = `ralph ${specId}: ${reason.slice(0, 300)}`;
+      const title = deviations
+        ? `ralph ${specId}: Review all listed minor deviations in Needs you before accepting. ${reason.slice(0, 220)}`
+        : `ralph ${specId}: ${reason.slice(0, 300)}`;
       yield* notify(name + "-notice", { kind: "waiting", question: name, title, choices: choices.map(c => c.value) });
       const answer = yield* T3.ask(name, { kind: blocked ? "blocked" : "final-incomplete", title,
         data: { reason, head }, choices, timeout: "7 days" });
       if (Option.isNone(answer) || answer.value.choice === "stop") return yield* halt(reason);
       yield* step(name + "-resume", { returns: Schema.Null }, io(async () => { await clean(head); return null; }));
       if (answer.value.choice === "retry") return "retry";
-      backlog = B.addHuman(backlog, `${reason}: ${answer.value.reason}`);
+      if (deviations && answer.value.choice === "accept") {
+        const justification = answer.value.reason?.trim();
+        if (!justification) return yield* halt("Accepting deviations requires a reason");
+        backlog = B.addHuman(backlog, `Accepted at ${head} only: ${justification}\n${reason}`);
+        return { acceptedBy: `a person: ${justification}` };
+      }
+      backlog = B.addHuman(backlog, deviations ? `Repair listed deviations: ${answer.value.reason}\n${reason}` : `${reason}: ${answer.value.reason}`);
       return "replan";
     });
 
@@ -129,7 +140,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           }));
           reason = result.problem;
           const stalled = result.stalled && B.find(backlog, tasks[0])!.progress.stalls >= B.DECIDE_AFTER_STALLS;
-          if (result.blocked || stalled) yield* decide(prefix + "-blocked", reason, true);
+          if (result.blocked || stalled) yield* decide(prefix + "-blocked", reason, "blocked");
           return false;
         }
         head = result.head;
@@ -192,11 +203,19 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           if (accepted.mutated) gaps.push("Acceptance changed files. Make the checks leave git status unchanged.");
           if (!gaps.length) {
             const issue = failed.map(describe).join("\n");
-            if ((yield* decide(key + "-technical", issue, false, true)) === "retry") continue;
+            if ((yield* decide(key + "-technical", issue, "technical")) === "retry") continue;
             reason = `Investigate: ${issue}`;
           }
           break;
         }
+        // Compliance runs in parallel with council. Only earlier decisions are eligible.
+        const prior = backlog.deferredMinors ?? [];
+        const history = final && prior.length ? `
+Read deferredMinors in the backlog (1-based positions). Compare each relevant decision to HEAD.
+For a gap consisting solely of an unchanged minor deviation from that list, set unchangedMinor
+to its position, copy its requirement exactly and cite the decision in evidence. Keep status gap. Do not promote a minor
+solely because its requirement is explicit. For new evidence, increased impact, majors, blockers,
+mixed or uncertain matches, omit unchangedMinor and explain what changed. Never waive a requirement.` : "";
         const [roundResult, report] = yield* Effect.all([
           review ? batchReview(key, {
             repo, worktree, branch, specPath, head, backlog, ids, final, providerPrompts, previous,
@@ -209,8 +228,8 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
               version: 3, specId, specPath, branch, specText: setup.specText,
               notes: B.notesOf(worktree), acceptance: { head, gates: accepted.gates },
             }, backlog, providerPrompts ? models.compliance.instanceId : undefined) +
-              `\nCross-check your inventory against plan.obligations in ${B.fileOf(worktree, specId)}. Inspect required ignored outputs directly.`,
-            returns: Compliance, timeout: "1 hour",
+              `\nCross-check your inventory against plan.obligations in ${B.fileOf(worktree, specId)}. Inspect required ignored outputs directly.` + history,
+            returns: prior.length ? ComplianceV4 : Compliance, timeout: "1 hour",
           }) : Effect.void,
         ], { concurrency: 2 });
         if (final && roundResult) scores.push(roundResult.scores);
@@ -222,10 +241,29 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         }
         const checked = !report ? { gaps: [] } : report.outcome === "failed"
           ? { invalid: report.reason } : complianceGaps(report.value as typeof Compliance.Type);
-        if (roundResult && roundResult.verdict !== "incomplete") backlog = B.addFollowUps(backlog, roundResult.followUps);
+        const deferred: string[] = [];
+        if (report?.outcome === "done" && "gaps" in checked) {
+          const result = report.value as typeof ComplianceV4.Type;
+          const missing = result.obligations.filter(o => o.status === "gap");
+          checked.gaps = checked.gaps.filter((gap, i) => {
+            const ref = missing[i].unchangedMinor;
+            const decision = ref && Number.isInteger(ref) ? prior[ref - 1] : undefined;
+            if (!decision || decision.requirement !== missing[i].requirement) return true;
+            deferred.push(`${gap}\nPrior minor at ${decision.head}: ${decision.issue} (${decision.reason})`);
+            return false;
+          });
+        }
+        if (roundResult && roundResult.verdict !== "incomplete") {
+          const before = backlog;
+          backlog = B.addFollowUps(backlog, roundResult.followUps);
+          const added = roundResult.deferredMinors.filter(d => !prior.some(p => p.issue === d.issue && p.requirement === d.requirement));
+          if (added.length) backlog = { ...backlog, deferredMinors: [...prior, ...added] };
+          // Retried agents read the file, and a stop can bypass the end-of-round save.
+          if (backlog !== before && "invalid" in checked) yield* save(key + "-decisions");
+        }
         if (roundResult?.verdict === "conflict") {
           reason = roundResult.reason;
-          yield* decide(key + "-conflict", reason, true);
+          yield* decide(key + "-conflict", reason, "blocked");
           if ("gaps" in checked) gaps = checked.gaps;
           break;
         }
@@ -250,15 +288,32 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         }
         gaps = [...fixes, ...checked.gaps];
         if (gaps.length) break;
+        let override: { acceptedBy?: string } = {};
+        if (deferred.length) {
+          const answer = yield* decide(key + "-deviations", "Explicit minor deviations still open:\n" + deferred.join("\n"), "deviations");
+          if (typeof answer === "string") {
+            gaps = deferred;
+            break;
+          }
+          override = answer;
+        }
         yield* save(key + "-save");
         const verdict = roundResult?.verdict ?? null;
         if (final && report?.outcome === "done") {
           const result = report.value as typeof Compliance.Type;
+          const complianceSummary = {
+            verdict: deferred.length ? "gaps" : result.verdict,
+            fulfilled: result.obligations.filter(o => o.status === "fulfilled").length,
+            gaps: deferred.length,
+          };
           yield* notify("progress-end", { kind: "ended", outcome: "complete", final: {
-            review: verdict, compliance: { verdict: result.verdict, fulfilled: result.obligations.filter(o => o.status === "fulfilled").length, gaps: 0 },
+            ...override, review: verdict, compliance: complianceSummary,
           } });
           return { outcome: "complete", cycles: cycle, branch, worktree, ...B.summary(backlog),
-            final: { review: roundResult ? { ...roundResult, table: councilTable(scores) } : null, compliance: result, followUps: backlog.followUps ?? [] } };
+            final: {
+              ...override, review: roundResult ? { ...roundResult, table: councilTable(scores) } : null,
+              compliance: { ...result, verdict: complianceSummary.verdict }, followUps: backlog.followUps ?? [],
+            } };
         }
         yield* notify(key + "-notice", { kind: "batch", tasks: ids, head, repairs, review: verdict ?? "off" });
         ids = [];

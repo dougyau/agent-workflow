@@ -99,6 +99,8 @@ export interface Backlog {
    * ones the spec covers; the run reports the rest to a person.
    */
   readonly followUps?: ReadonlyArray<string>;
+  /** Only confirmed, scoped minors deferred by synthesis on this spec. */
+  readonly deferredMinors?: readonly { head: string; requirement: string; issue: string; reason: string }[];
 }
 
 export type Change =
@@ -259,6 +261,7 @@ export const applySelection = (
     return fail("the final phase found gaps; add at least one task that closes them");
   }
   let next: Backlog = { ...backlog, specDigest, ...(gaps.length > 0 ? { finalGaps: [] } : {}) };
+  if (backlog.specDigest !== specDigest && backlog.deferredMinors) next = { ...next, deferredMinors: [] };
   if (selection.guide !== null) {
     if (selection.guide.length > MAX_GUIDE) {
       return fail(`guide is ${selection.guide.length} characters; keep it under ${MAX_GUIDE}`);

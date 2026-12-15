@@ -135,6 +135,10 @@ choices. Use the exact question name and choices shown by T3.
 - For an acceptance timeout or execution error, `retry` after correcting
   a host issue, `replan` with a reason if the branch may have caused it,
   or `stop`.
+- When only previously deferred minor deviations remain, read the full
+  question data and show every affected requirement and the prior rationale.
+  Offer `replan` with a reason to fix them, `accept` with a reason for this
+  commit only, or `stop`. Never infer acceptance from a prior deferral.
 - For an incomplete review or compliance check, offer `retry` or `stop`.
 
 Existing v2 and v3 journals can offer different choices, including `admit`,
@@ -163,13 +167,14 @@ the failed step runs again. Stop with `t3 workflow cancel <run> --reason '<why>'
 Read the result with `t3 workflow show <run> --json` (`run.result`):
 
 - `outcome`: `complete` (the final phase passed: acceptance, review and
-  compliance), or `partial` (cycles ran out). A run that a person stopped has
+  compliance, or a person explicitly accepted the listed deviations), or `partial` (cycles ran out). A run that a person stopped has
   status `stopped` instead.
 - `done`, `pending`, `obsolete`: task ids. Each done task is one commit on the
   branch. A batch repair can add a separate commit.
 - `final`: the final review and compliance report
   (each obligation with its evidence) and `followUps`: real defects the reviews
-  found outside the branch's change, for a person to decide on.
+  kept for later. If `final.acceptedBy` exists, report the authorization
+  and the remaining gaps explicitly. Do not count them as fulfilled.
 
 Summarize what was done and what is left. If the user wants a pull request from
 the branch, write its description for a reviewer who never saw the run: what
