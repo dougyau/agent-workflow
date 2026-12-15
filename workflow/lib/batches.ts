@@ -254,9 +254,12 @@ mixed or uncertain matches, omit unchangedMinor and explain what changed. Never 
           });
         }
         if (roundResult && roundResult.verdict !== "incomplete") {
+          const before = backlog;
           backlog = B.addFollowUps(backlog, roundResult.followUps);
           const added = roundResult.deferredMinors.filter(d => !prior.some(p => p.issue === d.issue && p.requirement === d.requirement));
           if (added.length) backlog = { ...backlog, deferredMinors: [...prior, ...added] };
+          // Retried agents read the file, and a stop can bypass the end-of-round save.
+          if (backlog !== before && "invalid" in checked) yield* save(key + "-decisions");
         }
         if (roundResult?.verdict === "conflict") {
           reason = roundResult.reason;
