@@ -89,12 +89,17 @@ nothing.
 1. Derive the inventory of ALL obligations from the spec below: requirements, acceptance criteria,
    constraints, expected behavior and exclusions, wherever they appear in it. Not the task list: the
    tasks are how the loop split the work, and they may have missed something.
+   An empty backlog or passing gates cannot establish completion. Even on a repair,
+   check the entire original spec against the finished branch, beyond the diff.
 2. For each obligation, find the evidence in the code: a file and line, a test, a command you ran
    and its output. A claim without evidence is not fulfilled.
 
 Return { obligations, verdict, summary }:
-- obligations: { requirement, source (the spec section or line), status, evidence }. status is
-  "fulfilled", "gap" (missing, partial or contradicted; evidence says what is missing), or
+- obligations: { requirement, source (the spec section or line), status, evidence, planRefs, unchangedMinor? }.
+  After deriving the inventory, cross-check every plan.obligations entry in the backlog.
+  In planRefs list the corresponding 1-based positions. Cover every position at least once.
+  Use [] for obligations missing from the plan. Keep those rows, including any gaps.
+  status is "fulfilled", "gap" (missing, partial or contradicted; evidence says what is missing), or
   "not-applicable" (evidence says why).
 - verdict: "fulfilled" when there are obligations and none is a gap; "gaps" when at least one is;
   "blocked" when you could not check (say why in summary).

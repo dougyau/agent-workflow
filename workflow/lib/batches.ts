@@ -16,7 +16,7 @@ import { ralphModelsV4, readModelsFile } from "./models.ts";
 import { plan, nextTask, type Plan } from "./planner.ts";
 import * as Progress from "./progress.ts";
 import { saveRecords, restoreRecords } from "./records.ts";
-import { Compliance, ComplianceV4, Json, RalphModelsV4, type PayloadV4, type Setup } from "./schemas.ts";
+import { Compliance, Json, RalphModelsV4, type PayloadV4, type Setup } from "./schemas.ts";
 
 const { step, stop } = T3;
 
@@ -29,7 +29,7 @@ async function changedLines(cwd: string, base: string, head: string) {
 }
 
 export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type,
-  complianceGaps: (report: typeof Compliance.Type) => { gaps: string[] } | { invalid: string }) {
+  complianceGaps: (report: typeof Compliance.Type, planned: number) => { gaps: string[] } | { invalid: string }) {
   return Effect.gen(function* () {
     const { repo, worktree, branch, specId, baseSha } = setup;
     const specPath = resolve(repo, payload.spec);
@@ -223,7 +223,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           }
           break;
         }
-        // Compliance runs in parallel with council. Only earlier decisions are eligible.
+        // Only earlier decisions are eligible.
         const prior = backlog.deferredMinors ?? [];
         const history = final && prior.length ? `
 Read deferredMinors in the backlog (1-based positions). Compare each relevant decision to HEAD.
@@ -231,27 +231,32 @@ For a gap consisting solely of an unchanged minor deviation from that list, set 
 to its position, copy its requirement exactly and cite the decision in evidence. Keep status gap. Do not promote a minor
 solely because its requirement is explicit. For new evidence, increased impact, majors, blockers,
 mixed or uncertain matches, omit unchangedMinor and explain what changed. Never waive a requirement.` : "";
-        const [roundResult, report] = yield* Effect.all([
-          review ? batchReview(key, {
-            repo, worktree, branch, specPath, head, backlog, ids, final, providerPrompts,
-            previous: final ? lastFinal?.repairs : previous,
-            base: final ? lastFinal?.head ?? baseSha : base, members: council.members, fallback: models.taskFallback, synthesizer: council.synthesizer,
-          }) : Effect.void,
-          final ? verify(key + "-compliance", {
-            project: repo, workspace: { type: "existing_worktree", worktreePath: worktree },
-            interactionMode: "plan", model: models.compliance, title: `ralph ${specId}: compliance`,
-            brief: compliance({
-              specId, specPath, branch, specText: setup.specText,
-              acceptance: { head, gates: accepted.gates },
-            }, backlog, providerPrompts ? models.compliance.instanceId : undefined) +
-              `\nCross-check your inventory against plan.obligations in ${B.fileOf(worktree, specId)}. Inspect required ignored outputs directly.` + history +
-              (backlog.discardedFindings?.length ? `
+        const audit = final ? {
+          model: models.compliance,
+          brief: compliance({
+            specId, specPath, branch, specText: setup.specText,
+            acceptance: { head, gates: accepted.gates },
+          }, backlog, providerPrompts ? models.compliance.instanceId : undefined) +
+            `\nRead the plan in ${B.fileOf(worktree, specId)}. Inspect required ignored outputs directly.` + history +
+            (backlog.discardedFindings?.length ? `
 Compare potential gaps with discardedFindings. A related improvement is not a requirement.
 If reopening one, cite new evidence, relevant code changes or demonstrated increased impact.
 Always report actual unmet obligations and explain why the previous rationale does not apply.` : ""),
-            returns: prior.length ? ComplianceV4 : Compliance, timeout: "1 hour",
-          }) : Effect.void,
-        ], { concurrency: 2 });
+        } : undefined;
+        const roundResult = review ? yield* batchReview(key, {
+          repo, worktree, branch, specPath, head, backlog, ids, final, providerPrompts, audit,
+          previous: final ? lastFinal?.repairs : previous,
+          base: final ? lastFinal?.head ?? baseSha : base, members: council.members,
+          fallback: models.taskFallback, synthesizer: council.synthesizer,
+        }) : undefined;
+        // Disabling technical review never disables the original spec check.
+        const standalone = audit && !review ? yield* verify(key + "-compliance", {
+          project: repo, workspace: { type: "existing_worktree", worktreePath: worktree },
+          interactionMode: "plan", model: audit.model, title: `ralph ${specId}: compliance`,
+          brief: audit.brief, returns: Compliance, timeout: "1 hour",
+        }) : undefined;
+        const report = standalone?.outcome === "done" ? standalone.value as typeof Compliance.Type
+          : roundResult?.compliance;
         if (final && roundResult) scores.push(roundResult.scores);
         const drift = yield* step(key + "-verified", { returns: Schema.String }, io(async () =>
           clean(head).then(() => "", error => String(error))));
@@ -259,12 +264,12 @@ Always report actual unmet obligations and explain why the previous rationale do
           yield* decide(key + "-incomplete", drift);
           continue;
         }
-        const checked = !report ? { gaps: [] } : report.outcome === "failed"
-          ? { invalid: report.reason } : complianceGaps(report.value as typeof Compliance.Type);
+        const checked = !final ? { gaps: [] as string[] } : report ? complianceGaps(report, schedule.obligations.length)
+          : { invalid: standalone?.outcome === "failed" ? standalone.reason
+            : roundResult?.auditError ?? "Final reviewer did not return the spec audit" };
         const deferred: string[] = [];
-        if (report?.outcome === "done" && "gaps" in checked) {
-          const result = report.value as typeof ComplianceV4.Type;
-          const missing = result.obligations.filter(o => o.status === "gap");
+        if (report && "gaps" in checked) {
+          const missing = report.obligations.filter(o => o.status === "gap");
           checked.gaps = checked.gaps.filter((gap, i) => {
             const ref = missing[i].unchangedMinor;
             const decision = ref && Number.isInteger(ref) ? prior[ref - 1] : undefined;
@@ -329,11 +334,11 @@ Always report actual unmet obligations and explain why the previous rationale do
         }
         yield* save(key + "-save");
         const verdict = roundResult?.verdict ?? null;
-        if (final && report?.outcome === "done") {
-          const result = report.value as typeof Compliance.Type;
+        if (final && report) {
+          const { compliance: _audit, auditError: _error, ...technical } = roundResult ?? {};
           const complianceSummary = {
-            verdict: deferred.length ? "gaps" : result.verdict,
-            fulfilled: result.obligations.filter(o => o.status === "fulfilled").length,
+            verdict: deferred.length ? "gaps" : report.verdict,
+            fulfilled: report.obligations.filter(o => o.status === "fulfilled").length,
             gaps: deferred.length,
           };
           yield* notify("progress-end", { kind: "ended", outcome: "complete", final: {
@@ -341,8 +346,8 @@ Always report actual unmet obligations and explain why the previous rationale do
           } });
           return { outcome: "complete", cycles: cycle, branch, worktree, ...B.summary(backlog),
             final: {
-              ...override, review: roundResult ? { ...roundResult, table: councilTable(scores) } : null,
-              compliance: { ...result, verdict: complianceSummary.verdict }, followUps: backlog.followUps ?? [],
+              ...override, review: roundResult ? { ...technical, table: councilTable(scores) } : null,
+              compliance: { ...report, verdict: complianceSummary.verdict }, followUps: backlog.followUps ?? [],
             } };
         }
         yield* notify(key + "-notice", { kind: "batch", tasks: ids, head, repairs, review: verdict ?? "off" });

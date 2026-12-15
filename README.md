@@ -189,7 +189,12 @@ t3 workflow start ralph --key <spec-id> \
    accepted findings together. Ralph reruns the affected gates and gives
    the reviewer the repair diff to check.
 4. At the end Ralph runs all acceptance commands, then reviews branch
-   integration and checks spec compliance independently in parallel.
+   integration. Astra also audits the entire original spec in its final
+   council turn. It derives obligations from the spec, including anything
+   the planner missed, then maps evidence back to every planned obligation.
+   An empty backlog only triggers verification. Missing coverage or evidence
+   blocks completion, and synthesis cannot dismiss spec gaps. A custom
+   compliance model takes its provider’s seat or joins if absent.
    The first final council reviews the entire branch diff. After repairs,
    including those assigned by a replan, it checks the delta from the last
    completed final review, affected callers and integration risks. It can

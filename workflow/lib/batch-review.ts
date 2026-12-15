@@ -22,6 +22,7 @@ interface Batch {
   synthesizer: Core.ModelChoice | null;
   providerPrompts: boolean;
   previous?: string;
+  audit?: { model: Core.ModelChoice; brief: string };
   fallback?: Core.ModelChoice;
 }
 
@@ -110,19 +111,31 @@ ${material}`;
         else fixes.push([f.severity, f.requirement, f.issue, f.evidence, f.fix].filter(Boolean).join(": "));
       }
       return {
+        compliance: undefined, auditError: undefined,
         verdict: !report || report.blocked ? "incomplete" as const : fixes.length ? "revise" as const : "admit" as const,
         reason: answer.outcome === "failed" ? answer.reason : report?.summary ?? "",
         scores: [], fixes, followUps, discarded: [], deferredMinors: [],
       };
     }
+    const members = [...input.members];
+    let audit;
+    if (input.audit) {
+      const { model, brief } = input.audit;
+      let index = members.findIndex(m => m.instanceId === model.instanceId && m.model === model.model);
+      if (index < 0) index = members.findIndex(m => m.instanceId === model.instanceId);
+      if (index < 0) index = members.push(model) - 1;
+      else members[index] = model;
+      audit = { index, brief };
+    }
     const result = yield* consult(prefix, {
       project: input.repo, checkout: worktree, briefDir: join(worktree, ".ralph"),
       target: { kind: "diff", reference: `${input.branch} ${range}` },
-      brief: brief(input), members: input.members, synthesizer: input.synthesizer ?? undefined,
+      brief: brief(input), members, audit, synthesizer: input.synthesizer ?? undefined,
       providerPrompts: input.providerPrompts, threshold: null,
       prior: taskHistory ? { taskHistory } : undefined,
     }, material, changed);
     return {
+      compliance: result.compliance, auditError: result.auditError,
       verdict: result.verdict,
       scores: result.scores,
       reason: result.reason,
