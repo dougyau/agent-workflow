@@ -40,8 +40,11 @@ narrow fixes, UI polish, or exotic edges when the author provides verification
 proof, and to flag low-value or redundant new tests in the diff.
 
 For code reviews, give each member a focus without limiting what they may report.
-Ask Neon to find unnecessary work, excessive data loading and redundant tests,
-and show a simpler path that preserves behavior and coverage. Ask Astra to try
+Ask Neon to find unnecessary work and excessive data loading. For new and
+existing tests of changed behavior, ask which product bug each uniquely catches.
+Flag checks of mocks alone, framework defaults or constants without a product
+contract. At final review, look across batches for duplicate logic and tests
+and show which checks preserve each distinct failure mode. Ask Astra to try
 realistic counterexamples and Opus to check requirements and exclusions.
 Treat a material, avoidable performance cost introduced by the change in normal use
 as a major defect even without an explicit budget. Include test and gate runtime.

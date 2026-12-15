@@ -399,9 +399,10 @@ You choose whether to proceed.
 writes), gets a `council` review of the final diff, and reports
 `READY_TO_PUSH`, `READY_WITH_CAVEAT` or `BLOCKED`. It never commits or pushes.
 
-For direct coding, `lean-implementation` favors the simplest complete change,
-temporary checks for equivalent variations and permanent tests for distinct
-risks or explicit requirements. Ralph also asks reviewers to limit tests to these cases.
+Ralph and direct implementation keep permanent tests that catch a realistic
+product failure other checks miss or that the project explicitly requires.
+Use temporary checks when the added value is unclear. Neon reviews tests of
+changed behavior, and the final council looks for duplication across batches.
 
 The rest are skills an agent loads on its own: investigation (`how`, `why`,
 `blast-radius`, `investigate-first`), design (`architecture-design`), the 20
