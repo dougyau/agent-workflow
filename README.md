@@ -95,7 +95,7 @@ An oversized synthesis leaves the round incomplete and still checks the checkout
 
 Ralph v4 enables role-specific guidance for `codex`, `claudeAgent` and
 `antigravity` by default. Set `"providerPrompts": false` to disable it.
-Ralph v3 and standalone `review` opt in with `"providerPrompts": true`.
+Standalone `review` opts in with `"providerPrompts": true`.
 Each agent gets its own skill names and reuses skills already active in the
 requested mode and level. Reviewers share the same material and criteria.
 The synthesizer uses its own provider, even when it defaults to the first
@@ -113,26 +113,23 @@ Each agent role takes its model from, in order: the run's input, then
 `{ "instanceId", "model", "options": [{ "id", "value" }] }`; the effort option is
 `effort` for `claudeAgent`, `reasoningEffort` for `codex` and `thought_level` for `antigravity`.
 
-| Workflow | Role | Default |
+| Workflow | Role | Shipped configuration |
 | --- | --- | --- |
 | `ralph` | `dispatcher` (writes only its answer file) | Claude Opus 5.5, high |
 | `ralph` | `worker` (full access) | GPT-6.3 Astra, medium → medium → high in v4 |
-| `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.5, high |
-| `ralph` ordinary batches | `ralph.taskMembers` | Claude Opus 5.5 and GPT-6.3 Astra, both high |
+| `ralph` | `compliance` (plan mode, final phase) | GPT-6.3 Astra, high |
+| `ralph` ordinary batches | `ralph.taskMembers` | Gemini 4 Neon high, with Opus high as `ralph.taskFallback` |
 | Standalone `review`, high-risk batches and final review | `review.members` | Opus and Astra plus Gemini 4 Neon via Antigravity, all high |
-| Ralph v4 | `ralph.taskSynthesizer` for ordinary batches, `review.synthesizer` for high risk and final review | Opus high when absent or null |
+| Ralph v4 | High-risk and final synthesis | Opus high |
 | Standalone `review` | `synthesizer` | `null`: the first member |
-| Standalone `review` and Ralph v2/v3 | `threshold` (every question) | 10 |
+| Standalone `review` | `threshold` (every question) | 10 |
 | `architecture` | `authors` (exactly two) | Claude Opus 5.5, high, and GPT-6.3 Astra, medium |
 | `architecture` | `judge` | GPT-6.3 Astra, medium |
 
 An explicit `members` input replaces the standalone roster. Each council
-needs at least two providers. Ralph v4 configures ordinary batches separately.
-To shift more work to Gemini later, copy the Astra and Neon entries from
-`review.members` into `ralph.taskMembers` and copy that same Neon object into
-both `ralph.taskSynthesizer` and `ralph.compliance`. Keep `ralph.dispatcher`,
-`review.members` and `review.synthesizer` unchanged to retain Opus for planning,
-high-risk synthesis and final synthesis.
+needs at least two providers. Ralph defaults to one reviewer for ordinary batches.
+Multiple providers in `ralph.taskMembers` opt into a council
+with `ralph.taskSynthesizer` (default Opus).
 
 Each run reads `models.json` once, in its `models` step, so edits apply to the
 next run without a restart and a resumed run keeps the models it started with.
@@ -141,8 +138,9 @@ plan mode, such as Pi.
 
 ### `ralph`: the ralph loop
 
-New runs use **Ralph v4**. Existing v2 and v3 journals continue on their
-original versions.
+Only **Ralph v4** is available. Start a new run on the same worktree to
+continue a saved backlog. V2 and v3 journals remain readable by the
+measurement tool, but cannot be resumed.
 
 ```sh
 t3 workflow start ralph --key <spec-id> \
@@ -179,10 +177,17 @@ t3 workflow start ralph --key <spec-id> \
    work. It groups up to three tasks in one component, closing the batch at
    about 500 changed lines. High-risk tasks get a separate review.
 3. At a batch boundary Ralph runs applicable acceptance commands and the
-   council reviews the committed range. Scores are diagnostic. Nits alone
+   reviewer checks the committed range. A single reviewer sends scoped
+   blockers, majors and minors with a cited requirement straight to repair.
+   Other minors become follow-ups. Only councils use synthesis.
+   On recognized quota or transient failures Opus takes over once. Council
+   members, synthesis and compliance retry a transient failure once after
+   15 seconds, keeping successful peers. A failed acceptance assertion gets
+   one local repair within budget when the batch owns the checkpoint or
+   covers the whole branch. Other defects go to the planner. Scores are diagnostic. Nits alone
    require neither synthesis nor repair. One worker handles the batch's
    accepted findings together. Ralph reruns the affected gates and gives
-   the council the repair diff to check.
+   the reviewer the repair diff to check.
 4. At the end Ralph runs all acceptance commands, then reviews branch
    integration and checks spec compliance independently in parallel.
    The first final council reviews the entire branch diff. After repairs,
@@ -213,186 +218,13 @@ t3 workflow start ralph --key <spec-id> \
    files and v4 takes no ignored-file snapshots.
 
 The default worker uses medium effort for implementation and the first
-council repair, then high for the second. Gate retries keep the current
+repair, then high for the second. High-risk tasks start at high. Gate retries keep the current
 effort. An explicit worker or `ralph.adaptiveWorker: false` keeps effort
 fixed. Defaults are `maxAttempts: 3` per task, `maxRepairs: 2` per batch and
 a growing cycle budget of two per task plus three unless `maxCycles` is
 set. With `review: false`, acceptance and compliance still run.
 Pass `thread` to receive batch updates, questions and the final result.
 See the [Ralph skill](skills/ralph/SKILL.md) for inputs and decisions.
-
-<details>
-<summary>Ralph v2 and v3 runs</summary>
-
-In v3 the dispatcher ties each task to its source and describes what the user
-or caller should observe, including relevant limits, guarantees and checks.
-Workers and reviewers read older tasks with the spec, exclusions and relevant
-human notes. The worker updates `work` with a reference, observed result and
-pending checks for each criterion. Reviewers verify those claims independently.
-T3 reports gate results separately.
-
-Each cycle:
-
-1. A dispatcher reads the spec, the backlog and the code, and writes its answer
-   to `.ralph/<spec-id>.dispatch.json` in the run's worktree: edits to the
-   backlog (`add`, `split`, `obsolete`, `update`), the project's acceptance
-   commands, a guide that every worker and review gets with its task, and the
-   one task to do next. It may write nothing else; the workflow validates the
-   answer against its schema and rejects it, and reverts the checkout, if
-   anything else changed. A rejected answer goes back to the same dispatcher
-   once. Applied answers are kept as `.ralph/<spec-id>.dispatch-<cycle>.json`;
-   an answer a stopped run never applied is offered to the next dispatcher as a
-   draft.
-2. A worker implements it in the run's worktree, for up to `maxAttempts`
-   attempts in the same thread.
-3. The workflow runs the task's metric and gates itself, and checks that the
-   gates did not change any file.
-4. When the gates pass, the council (the same round as the `review` workflow)
-   reviews the uncommitted change for completeness against the task's expected
-   result, correctness, and scope: work the task did not ask for, or that the
-   spec excludes, is a finding to remove. Besides the diff, the reviewers get the
-   files git ignores that changed since the dispatcher's answer, because a task
-   can keep its output out of git (records, measurements). Large sets are grouped
-   by folder; `.ralph/` and CodeGraph's `.codegraph/` index are left out. When
-   the worktree has a CodeGraph index, every brief tells the agent to search
-   with it first.
-   - `admit`: the workflow commits the task.
-   - `contested` (nothing to fix, but a score below 10 without a finding that
-     held up): it commits too, and records the dissent in the task's history.
-   - `revise`: the worker fixes the admitted findings in its thread, then the
-     gates and a new round with the earlier rounds as context run again. After
-     `maxRepairs` repairs (5) the task goes back to the dispatcher, pending,
-     with the findings. In v3 the next ready attempt can show just the verified
-     changes since the round that requested the repair, even after intervening
-     attempts or failed gates. Both reviewers still check admitted fixes and
-     can flag major or blocking defects anywhere. An empty patch grants no
-     approval. A new selection and the final branch review always start full.
-   - `conflict` (the task cannot be done as defined, for example its goal
-     needs something the spec excludes): no repair; the task goes back to the
-     dispatcher with the reason.
-   - `incomplete` (a member or synthesis failed, or the checkout
-     changed): v3 can recover once per task cycle when the only failures
-     were council members or synthesis hitting the T3 one-hour deadline.
-     Ralph checks the checkout, including ignored files outside declared caches,
-     reruns gates and starts a full review without a worker call, repair or
-     effort change. If it cannot verify the checkout, checks fail or the
-     review remains incomplete, a person chooses whether to retry, commit anyway,
-     discard the attempt or stop. In v3 a retry reviews the full change.
-     V3 checks tracked changes and untracked file names, types, executable
-     bits and contents from passing gates through preparation, review and
-     commit, including on resume. If preparation detects a change, Ralph withholds
-     review material and reports whether the checkout changed after gates
-     or during preparation. A change before commit makes the review incomplete
-     even after a person admits the result and the gates pass again. If the optional
-     snapshot fails or exceeds 60 seconds, the council still reviews the
-     full change. Ignored file lists are hints, even with an empty diff.
-     The incomplete round provides hints only. Reviewers can raise them
-     again, and only a valid round can record a follow-up. Earlier valid
-     decisions still apply unless new evidence or a change warrants reopening them.
-
-   A finding the synthesis discards because it is real but outside the change
-   (already on the base, or other work) becomes a follow-up in the backlog. The
-   dispatcher adds a task for it when the spec covers it, the reviews are told
-   not to raise it again, and the run reports the rest at the end.
-5. A task that does not end committed has its uncommitted work discarded.
-   Three attempts without improvement count as a stall; a second stall on the
-   same task, or a blocked worker, asks a person (in **Needs you**) whether to
-   give the dispatcher a note or stop.
-
-When nothing is pending, the dispatcher selects nothing and the cycle is the
-final phase, on the committed branch:
-
-1. The backlog's acceptance commands (the whole suite, type check, lint).
-2. A council review of the whole branch against the spec. From the second
-   final phase on, members and synthesis get the earlier final reviews and the
-   tasks committed since, so a claim one discarded stays discarded unless new
-   evidence comes.
-3. A compliance agent derives every obligation of the spec and gives each one
-   evidence, or marks it as a gap. V3 supplies the checked HEAD and up to
-   12,000 characters of acceptance results including exact commands, working
-   directories, exit codes, durations and bounded output tails. Compliance
-   should cite matching checks and report inconclusive verification as blocked.
-   When the ignored-file snapshot is unavailable or changes before compliance,
-   the agent verifies independently. If the snapshot changes while the agent
-   uses the results, Ralph requires a decision. A changed HEAD or Git-visible
-   edit prevents manual acceptance.
-
-V3 retries a final council deadline once with fresh acceptance checks and
-a full branch review when the checkout still matches. A technical acceptance
-failure alone (timeout, execution error or shell exit 126/127) goes to the human decision below.
-A person can use `replan` if the branch may have caused the timeout or
-execution error, for example by removing a required working directory.
-When another command fails an assertion, only actual failures become gaps.
-A retry checks the ignored files before running gates and uses a fresh snapshot
-afterward so gates can regenerate ignored reports.
-Reviewers and compliance receive instructions to check space before heavy
-builds, avoid temporary volumes and provider scratchpads for builds, and clean
-their own private build directories with shell traps. A forced kill or power
-loss can leave files behind. Ralph never sweeps shared temporary directories.
-
-If all three pass, the run ends `complete`. Failed acceptance commands, the
-review's admitted findings and compliance gaps go back to the dispatcher, which
-must add tasks for them before anything else. If the review or compliance
-cannot finish, a person chooses: run the final phase again, finish anyway, or
-stop.
-
-The run also ends when it runs out of cycles (`partial`), or when a person stops
-it. Unless `maxCycles` fixes the limit, a run gets 2 cycles per task in the
-backlog plus 3, recounted every cycle, so the limit grows as the dispatcher adds
-tasks.
-Its result includes the council table of each reviewed task and the final
-phase's review and compliance, for the PR description.
-
-- `.ralph/notes.md` in that worktree, also out of git, is what the agents
-  learned about the repository: workers and the dispatcher read it, workers add
-  rules, procedures and host facts (after a repair, the rule behind the
-  finding), and the dispatcher compacts it. Later cycles and runs in that
-  worktree start with it.
-- When the spec keeps task output out of git, the dispatcher sets `records`:
-  patterns for those files (`*`, `?`, `**`). Before each task the workflow
-  saves them (each up to 10 MB) in `.ralph/<spec-id>.records/`; when a cycle's
-  work is discarded it puts them back, removing the ones the cycle added.
-- With `thread` (the starting thread's `T3CODE_THREAD_ID`), the run sends that
-  thread the task it picks, each attempt's gates, each review round, each
-  cycle's result, each question it asks and its end, as JSON. Each message is a
-  turn of the thread's agent, which shows the user what matters; T3 has no way
-  to post into a thread without one. A message goes out while the next agent
-  works; one that waits more than 10 minutes behind another turn is dropped.
-- Reviewed v3 runs with the default Astra worker start each selected task at
-  low effort. The first council repair switches the same thread to medium,
-  the second to high. Further repairs stay high. Retries after a gate failure
-  keep the current setting. T3 journals each switch and checks the returned
-  model and effort before dispatch. If configuration fails, correct the CLI
-  installation and resume the paused step. The server uses `T3CODE_CLI_PATH`
-  or `~/.t3/bin/t3`. A switch may lose a cache hit on the first request.
-  To use fixed effort, pass an explicit worker or set `ralph.adaptiveWorker`
-  to false in models.json. V2, unreviewed runs and older model snapshots
-  retain their fixed selections.
-- Only the person launching a v3 run may supply `reviewCachePaths`, an optional
-  array of checkout-relative strings naming ignored build or test caches outside
-  the requested output. Ralph records the list for that run only. It never
-  infers or inherits paths. Without a list (or with `[]`), changes to ignored
-  content outside internal directories force a full repair review. A cache
-  validated at both rounds can change without forcing one. The council sees
-  the effective exclusions and still gets ignored-file hints. Git-visible files
-  and records stay covered. Changed scope, different exclusions or unverifiable
-  comparisons fall back to full review.
-- V3 task reviews allow 120,000 characters per message, including criteria and
-  history. If the incremental message is too long, both members get full review.
-  Ralph can replace the full diff with a labelled summary and checkout commands.
-  If Git cannot list untracked files or summarize the diff, reviewers get a
-  notice to inspect the checkout directly.
-  An oversized synthesis keeps the reports and replaces the patch with
-  checkout instructions. Either message can then travel by file reference.
-  Task reviews keep pending tasks and direct dependencies in the brief.
-  When shorter, they point to the backlog for unrelated completed work.
-- Optional: `maxCycles` (a fixed limit; default 2 per task plus 3), `maxAttempts`
-  (3), `review` (true; false skips the council, not acceptance or compliance),
-  `maxRepairs` (5), and `dispatcher` / `worker` / `compliance` as
-  `{ "instanceId": "...", "model": "...", "options": [{ "id": "reasoningEffort", "value": "high" }] }`.
-  See [Models](#models).
-
-</details>
 
 #### Compare exported Ralph journals
 
@@ -415,7 +247,9 @@ cannot establish that total. The report groups `usage` by role and shows
 `known` out of `steps`. A partial group has `tokens: null`. Message bytes
 cannot establish provider usage or subscription cost.
 
-V4 reports role usage and batch totals for committed tasks, review rounds
+V4 groups usage by role and provider from `options.model.instanceId` or
+`model.instanceId`. Keep thread IDs in exports to attribute continuations.
+Missing providers appear as `unknown`. V4 reports batch totals for committed tasks, review rounds
 and completed repairs. Its task-cycle metrics are empty because v4 reviews
 batches. Use the following task-level comparisons only for v2 and v3.
 
@@ -445,29 +279,6 @@ reviews. Compare the following distributions by version.
 
 `null` marks unavailable or inapplicable measurements. Check coverage before
 comparing runs. No new runs or savings threshold are required.
-
-#### Compare synthetic repairs
-
-From the repository root, run the paired v2 and v3 examples alongside the
-incomplete-journal checks. These use temporary repositories and scripted agents.
-
-```sh
-node --test workflow/test/measure.test.ts workflow/test/measure-synthetic.test.ts
-```
-
-Match JSON diagnostics by `control`. The negative balance is a major defect
-outside the repair delta. A wrong total in an ignored report and a changed
-binary attachment each force full review in v3. Each pair repeats one included
-finding and deliberately discards the missing currency. `missed` counts seeded
-defects absent from the included findings of the repair review.
-
-Compare `sentBytes` with `accumulatedBytes` from replaying the same preparation
-without a prior capture. `messageBytes` lists UTF-8 sizes for member 1, member 2
-and synthesis, in order. `prepareMs` times harness resumption through the repair
-prepare step. `bytesWritten` counts new Git object bytes retained during that
-step, excluding temporary writes. `journalBytes` measures the serialized harness
-journal through the repair check. These controls test delivery and counting.
-They cannot estimate real reviewer accuracy or predict time savings.
 
 ### `review`: council review
 
@@ -579,8 +390,7 @@ writes), gets a `council` review of the final diff, and reports
 
 For direct coding, `lean-implementation` favors the simplest complete change,
 temporary checks for equivalent variations and permanent tests for distinct
-risks or explicit requirements. Ralph v3 includes this guidance in its worker
-and review prompts even when the skill is unavailable.
+risks or explicit requirements. Ralph also asks reviewers to limit tests to these cases.
 
 The rest are skills an agent loads on its own: investigation (`how`, `why`,
 `blast-radius`, `investigate-first`), design (`architecture-design`), the 20

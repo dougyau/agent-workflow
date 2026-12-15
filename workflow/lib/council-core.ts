@@ -268,19 +268,6 @@ const targetSection = (target: Target, material: string) =>
 
 export type Prior = string | { readonly taskHistory: string };
 
-export const taskPrior = (rounds: ReadonlyArray<RoundSummary>, claim: string): Prior => ({
-  taskHistory: [
-    priorText(rounds, "", true),
-    claim,
-    rounds.at(-1)?.verdict === "incomplete"
-      ? "Review the full change. Assume no coverage for this attempt. Incomplete rounds establish no decisions, coverage or recorded follow-ups."
-      : "Review the repair and check the full change.",
-    `Only valid rounds bind. Verify admitted fixes and drop resolved findings.
-Keep valid discards unless new evidence or a later change makes the claim valid. Explain any reversal.
-Limit a new finding to "nit" only if the part is demonstrably unchanged since a valid round covered it in the same scope. Major and blocker findings remain admissible anywhere in the change.`,
-  ].join("\n\n"),
-});
-
 const earlierRounds = (prior: Prior | undefined, instructions: string) => {
   if (!prior) return "";
   return section("Earlier rounds", typeof prior === "string" ? `${prior}\n\n${instructions}` : prior.taskHistory);

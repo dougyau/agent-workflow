@@ -44,6 +44,7 @@ agent.try = (name: string, options: Omit<Call, "name">) => effect((run) =>
 export const T3 = {
   workflow: (name: string, config: Omit<Definition, "name" | "body">, body: Definition["body"]) => ({ name, ...config, body }),
   agent,
+  sleep: (name: string, duration: string) => effect(run => run.record("sleep", name, { duration }, () => null)),
   step: (name: string, options: { returns: object }, op: ReturnType<typeof effect>) =>
     effect((run) => run.record("step", name, options, async () =>
       Schema.decodeUnknownSync(options.returns)(await op.run(run)))),

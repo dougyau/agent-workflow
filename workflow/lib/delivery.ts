@@ -27,8 +27,24 @@ export function* deliver(name: string, dir: string, brief: string) {
   return yield* T3.step(`${name}-brief`, { returns: Schema.String }, io(() => storeBrief(dir, brief)));
 }
 
-export const localAgent = (dir: string) => (name: string, options: Parameters<typeof T3.agent.try>[1]) =>
+export const localAgent = (dir: string, run = T3.agent.try) => (name: string, options: Parameters<typeof T3.agent.try>[1]) =>
   Effect.gen(function* () {
     const brief = yield* deliver(name, dir, options.brief);
-    return yield* T3.agent.try(name, { ...options, brief });
+    return yield* run(name, { ...options, brief });
   });
+
+// Only read-only verification calls may be repeated. Keep successful peers journaled.
+export const verifyAgent = (name: string, options: Parameters<typeof T3.agent.try>[1], fallback?: typeof options) => Effect.gen(function* () {
+  const answer = yield* T3.agent.try(name, options);
+  if (answer.outcome !== "failed") return answer;
+  const reason = answer.reason;
+  if (/cancel|could not be stopped|may still be|still running/i.test(reason)) return answer;
+  const transient = reason === "the agent's turn was stopped: it was not done after 1h" ||
+    /\b(429|502|503|504|ECONNRESET|ETIMEDOUT|EAI_AGAIN)\b|rate limit|temporarily unavailable|connection reset/i.test(reason);
+  if (fallback && (transient || /quota|usage limit|capacity|overloaded/i.test(reason))) {
+    return yield* T3.agent.try(name + "-fallback", fallback);
+  }
+  if (!transient) return answer;
+  yield* T3.sleep(name + "-backoff", "15 seconds");
+  return yield* T3.agent.try(name + "-retry", options);
+});

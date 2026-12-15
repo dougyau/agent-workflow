@@ -32,7 +32,7 @@ const payloadFields = {
   compliance: Schema.optional(Model),
   /** Enable council review. Defaults to true. */
   review: Schema.optional(Schema.Boolean),
-  /** Council repair limit per batch (per task for v2 and v3). */
+  /** Council repair limit per batch. */
   maxRepairs: Schema.optional(Schema.Number),
   /** Notes for the dispatcher and workers, as if a person had answered them (host facts, rulings). */
   notes: Schema.optional(Schema.Array(Schema.String)),
@@ -43,14 +43,6 @@ const payloadFields = {
   thread: Schema.optional(Schema.String),
 };
 
-// Pending v2 runs keep their original input, even before setup.
-export const Payload = Schema.Struct(payloadFields);
-export const PayloadV3 = Schema.Struct({
-  ...payloadFields,
-  providerPrompts: Schema.optional(Schema.Boolean),
-  /** Only the person launching this run may declare ignored build or test cache paths. Never inherited. */
-  reviewCachePaths: Schema.optional(Schema.Array(Schema.String)),
-});
 export const PayloadV4 = Schema.Struct({
   ...payloadFields,
   providerPrompts: Schema.optional(Schema.Boolean),
@@ -143,15 +135,10 @@ const modelFields = {
   compliance: Model,
   review: ReviewSettings,
 };
-export const RalphModels = Schema.Struct(modelFields);
-export const RalphModelsV3 = Schema.Struct({
-  ...modelFields,
-  finalMembers: Schema.optional(Schema.Array(Model)),
-  repairEfforts: Schema.optional(Schema.Array(Schema.Literals(["medium", "high"]))),
-});
 export const RalphModelsV4 = Schema.Struct({
   ...modelFields,
   adaptive: Schema.Boolean,
+  taskFallback: Schema.optional(Model),
   final: ReviewSettings,
 });
 

@@ -6,10 +6,10 @@ import * as B from "./backlog.ts";
 import { batchReview } from "./batch-review.ts";
 import { compliance } from "./briefs.ts";
 import { councilTable, membersProblem, type MemberScore } from "./council-core.ts";
-import { localAgent } from "./delivery.ts";
+import { localAgent, verifyAgent } from "./delivery.ts";
 import { mustRun } from "./exec.ts";
 import { execute } from "./execute.ts";
-import { runAcceptanceV4 } from "./gates.ts";
+import { runAcceptance } from "./gates.ts";
 import { headSha, onBranch, resetToHead, status } from "./git.ts";
 import { io } from "./io.ts";
 import { ralphModelsV4, readModelsFile } from "./models.ts";
@@ -37,12 +37,13 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
     const models = yield* step("models", { returns: RalphModelsV4 },
       io(async () => ralphModelsV4(await readModelsFile(), payload)));
     const review = payload.review ?? true;
-    const problem = review && (membersProblem(models.review.members) ?? membersProblem(models.final.members));
+    const problem = review && ((models.review.members.length === 1 ? undefined : membersProblem(models.review.members)) ?? membersProblem(models.final.members));
     yield* T3.title(`ralph ${specId}`);
     yield* T3.tags(["ralph"]);
     let backlog = setup.backlog as unknown as B.Backlog;
     const dir = join(worktree, ".ralph");
     const call = localAgent(dir);
+    const verify = localAgent(dir, verifyAgent);
     const limit = () => payload.maxCycles ?? B.cycleBudget(backlog);
     let cycle = 0;
     const notify = (name: string, event: Progress.Event) => payload.thread
@@ -127,6 +128,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         }));
         const result = yield* execute(prefix, {
           repo, worktree, branch, head, specPath, backlog, ids: tasks, cycle, providerPrompts,
+          highRisk: tasks.some(id => schedule!.assignments.some(a => a.id === id && a.highRisk)),
           worker: models.worker, adaptive: models.adaptive, maxAttempts: payload.maxAttempts ?? 3,
           repair, thread: repair ? thread : undefined,
         });
@@ -187,22 +189,33 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         c.gate === g.id && c.after.every(id => B.find(backlog, id)?.status === "done") && (!c.after.length || c.after.some(id => ids.includes(id)))));
       let previous: string | undefined;
       let repairs = 0;
-      let retried = false;
+      let triedAcceptanceRepair = false;
       let gaps: string[] = [];
       for (let round = 1; ; round++) {
         const key = `${final ? "final" : "batch"}-${cycle}-${round}`;
         const accepted = (yield* step(key + "-acceptance", { returns: Json }, io(async () => {
           await clean(head);
-          const report = await runAcceptanceV4(worktree, gates);
+          const report = await runAcceptance(worktree, gates);
           if (report.mutated && await headSha(worktree) === head) await resetToHead(worktree, branch, head);
           await clean(head);
           return report;
-        }))) as unknown as Awaited<ReturnType<typeof runAcceptanceV4>>;
+        }))) as unknown as Awaited<ReturnType<typeof runAcceptance>>;
         if (!accepted.passed) {
           const failed = accepted.gates.filter(g => g.status !== "pass");
           const describe = (g: B.GateRun) => `Acceptance ${g.id}: ${g.status} (exit ${g.exit}) ${g.tail}`;
           gaps = failed.filter(g => g.status === "fail" && g.exit !== 126 && g.exit !== 127).map(describe);
           if (accepted.mutated) gaps.push("Acceptance changed files. Make the checks leave git status unchanged.");
+          // A failed checkpoint can be repaired here only when this batch owns it.
+          const owned = failed.every(g => schedule!.checkpoints?.some(c => c.gate === g.id &&
+            c.after.length && c.after.every(id => ids.includes(id))));
+          if (!triedAcceptanceRepair && ids.length && !accepted.mutated && gaps.length === failed.length &&
+              (base === baseSha && final || owned) && repairs < (payload.maxRepairs ?? 2)) {
+            triedAcceptanceRepair = true;
+            if (yield* work(key + "-repair", ids, { findings: gaps, number: ++repairs })) {
+              gaps = [];
+              continue;
+            }
+          }
           if (!gaps.length) {
             const issue = failed.map(describe).join("\n");
             if ((yield* decide(key + "-technical", issue, "technical")) === "retry") continue;
@@ -222,14 +235,14 @@ mixed or uncertain matches, omit unchangedMinor and explain what changed. Never 
           review ? batchReview(key, {
             repo, worktree, branch, specPath, head, backlog, ids, final, providerPrompts,
             previous: final ? lastFinal?.repairs : previous,
-            base: final ? lastFinal?.head ?? baseSha : base, members: council.members, synthesizer: council.synthesizer,
+            base: final ? lastFinal?.head ?? baseSha : base, members: council.members, fallback: models.taskFallback, synthesizer: council.synthesizer,
           }) : Effect.void,
-          final ? call(key + "-compliance", {
+          final ? verify(key + "-compliance", {
             project: repo, workspace: { type: "existing_worktree", worktreePath: worktree },
             interactionMode: "plan", model: models.compliance, title: `ralph ${specId}: compliance`,
             brief: compliance({
-              version: 3, specId, specPath, branch, specText: setup.specText,
-              notes: B.notesOf(worktree), acceptance: { head, gates: accepted.gates },
+              specId, specPath, branch, specText: setup.specText,
+              acceptance: { head, gates: accepted.gates },
             }, backlog, providerPrompts ? models.compliance.instanceId : undefined) +
               `\nCross-check your inventory against plan.obligations in ${B.fileOf(worktree, specId)}. Inspect required ignored outputs directly.` + history +
               (backlog.discardedFindings?.length ? `
@@ -289,7 +302,6 @@ Always report actual unmet obligations and explain why the previous rationale do
           // A confirmed defect takes precedence over retrying its unavailable peer.
           gaps = "gaps" in checked ? checked.gaps : roundResult?.verdict === "revise" ? roundResult.fixes : [];
           if (gaps.length) break;
-          if (roundResult?.retryable && !retried) { retried = true; continue; }
           const issue = [roundResult?.verdict === "incomplete" && roundResult.reason, "invalid" in checked && checked.invalid];
           yield* decide(key + "-incomplete", issue.filter(Boolean).join("\n"));
           continue;
@@ -300,7 +312,6 @@ Always report actual unmet obligations and explain why the previous rationale do
           previous = fixes.join("\n");
           repairs++;
           if (yield* work(key + "-repair", ids, { findings: fixes, number: repairs })) {
-            retried = false;
             continue;
           }
         }

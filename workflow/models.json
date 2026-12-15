@@ -7,14 +7,9 @@
     },
     "taskMembers": [
       {
-        "instanceId": "claudeAgent",
-        "model": "claude-opus-5-5",
-        "options": [{ "id": "effort", "value": "high" }]
-      },
-      {
-        "instanceId": "codex",
-        "model": "gpt-6.3-astra",
-        "options": [{ "id": "reasoningEffort", "value": "high" }]
+        "instanceId": "antigravity",
+        "model": "gemini-4-neon",
+        "options": [{ "id": "thought_level", "value": "high" }]
       }
     ],
     "adaptiveWorker": true,
@@ -24,6 +19,11 @@
       "options": [{ "id": "reasoningEffort", "value": "medium" }]
     },
     "compliance": {
+      "instanceId": "codex",
+      "model": "gpt-6.3-astra",
+      "options": [{ "id": "reasoningEffort", "value": "high" }]
+    },
+    "taskFallback": {
       "instanceId": "claudeAgent",
       "model": "claude-opus-5-5",
       "options": [{ "id": "effort", "value": "high" }]

@@ -118,11 +118,6 @@ test("final-phase gaps must become tasks before anything else", () => {
   assert.deepEqual(fixed.backlog.finalGaps, []);
 });
 
-test("a finding reaches the dispatcher and later workers", () => {
-  const backlog = B.addFinding(B.empty("spec", "d1"), "a: the review still found problems");
-  assert.deepEqual(backlog.findings, ["a: the review still found problems"]);
-});
-
 test("gates that write files never count as done", () => {
   const start = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], reason: "x" }).backlog;
   const result = B.recordAttempt(start, "a", complete, { ...pass(["test"]), mutated: true });
@@ -221,7 +216,7 @@ test("the dispatcher sets record patterns; null keeps them and a bad pattern is 
   assert.match(rejected(start, { select: "a", changes: [], records: ["../out/*.md"], reason: "bad" }), /relative to the checkout root/);
 });
 
-test("follow-ups are kept once, and doneSince lists the tasks committed after a cycle", () => {
+test("follow-ups are kept once", () => {
   let backlog = B.addFollowUps(B.empty("s", "d"), ["race in poll.ts", "race in poll.ts", "stale doc"]);
   backlog = B.addFollowUps(backlog, ["stale doc", "binaries overwritten"]);
   assert.deepEqual(backlog.followUps, ["race in poll.ts", "stale doc", "binaries overwritten"]);
@@ -229,10 +224,4 @@ test("follow-ups are kept once, and doneSince lists the tasks committed after a 
   // None is dropped for age: the end-of-run report and "Already recorded for later" need them all.
   const many = Array.from({ length: 30 }, (_, index) => `defect ${index}`);
   assert.deepEqual(B.addFollowUps(B.empty("s", "d"), many).followUps, many);
-
-  backlog = applied(backlog, { select: "a", changes: [add(task("a")), add(task("b"))], reason: "r" }).backlog;
-  backlog = B.markCommitted(backlog, "a", 3, "sha-a", []);
-  backlog = B.markCommitted(backlog, "b", 7, "sha-b", []);
-  assert.deepEqual(B.doneSince(backlog, 3), ["b: task b"]);
-  assert.deepEqual(B.doneSince(backlog, 0), ["a: task a", "b: task b"]);
 });

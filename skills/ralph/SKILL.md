@@ -7,11 +7,12 @@ description: Start the ralph loop, a durable T3 Code workflow that implements a 
 
 Ralph runs as a durable T3 Code workflow. V4 plans the backlog once,
 selects ready tasks in dependency order and replans on exceptions. Ralph
-commits each worker's change after its gates pass. A council reviews up to
+commits each worker's change after its gates pass. Ralph reviews up to
 three related commits at a time, closing the batch at about 500 changed
-lines. High-risk tasks get their own review. Opus and Astra review ordinary
-batches. Neon joins high-risk and final reviews. After full acceptance,
-the final branch review and independent compliance check run in parallel.
+lines. High-risk tasks get their own review. Neon reviews ordinary batches
+alone. Opus takes over on quota or transient failure. Opus plans, reviews
+high-risk and final changes with Astra and Neon, and synthesizes those reviews. After full acceptance,
+the final branch review and Astra’s independent compliance check run in parallel.
 A single batch needs only the final review. Each run starts final review
 with the whole branch diff. After a repair or replan, the council checks
 the repair delta and integration risks. Acceptance and compliance stay
@@ -61,7 +62,7 @@ t3 workflow start ralph --key <key> --input '<json>'
 - `--key` names the run. Starting again with the same key returns the same run,
   even after it ended. Use `<spec-id>-<n>` and a new `n` for a new run of the same
   spec. If the start command itself has to be repeated, reuse the key.
-- New runs default to v4. Existing v2 and v3 runs keep their version.
+- Only v4 is available. Continue an older backlog with a new run on the same worktree.
 - Input (JSON):
 
   | Field | Required | Meaning |
@@ -73,8 +74,8 @@ t3 workflow start ralph --key <key> --input '<json>'
   | `maxCycles` | no | A fixed limit of cycles for this run. Default: 2 per task in the backlog, plus 3, recounted each cycle. |
   | `maxAttempts` | no | Worker attempts per task per cycle. Default 3. |
   | `review` | no | Council reviews of batches and of the final branch. Default `true`. Acceptance and compliance run either way. |
-  | `providerPrompts` | no | Role-specific prompts for Claude, Codex and Antigravity. Defaults to `true` in v4 and `false` in v3. |
-  | `maxRepairs` | no | Council repairs per batch before replanning. Default 2. |
+  | `providerPrompts` | no | Role-specific prompts for Claude, Codex and Antigravity. Defaults to `true`. |
+  | `maxRepairs` | no | Repairs per batch before replanning. Default 2. |
   | `notes` | no | Notes for the dispatcher, workers and checks, ranked like a person's answers: host facts, rulings, what an earlier attempt learned. Added to the backlog once. |
   | `thread` | no | This thread's id, from `$T3CODE_THREAD_ID`. Receives batch progress, questions and the final result. |
   | `dispatcher`, `worker`, `compliance` | no | Models for this run only, as `{ "instanceId", "model", "options": [{ "id", "value" }] }`. |
@@ -87,8 +88,8 @@ t3 workflow start ralph --key <key> --input '<json>'
   file (`readlink -f ~/.t3/workflows/ralph.ts`). Change models there unless
   the user asks for this run only.
 
-The default v4 worker uses medium effort through the first council repair,
-then high for the second. Gate retries keep the current effort. An explicit
+The default v4 worker uses medium effort through the first repair,
+then high for the second. High-risk tasks start at high. Gate retries keep the current effort. An explicit
 worker keeps its own settings. If an effort step pauses, check that the
 server has T3 0.1.16 or later with `t3 thread configure` before resuming.
 
@@ -164,11 +165,6 @@ choices. Use the exact question name and choices shown by T3.
   Offer `replan` with a reason to fix them, `accept` with a reason for this
   commit only, or `stop`. Never infer acceptance from a prior deferral.
 - For an incomplete review or compliance check, offer `retry` or `stop`.
-
-Existing v2 and v3 journals can offer different choices, including `admit`,
-`discard` or `accept`. Describe what would be skipped before relaying an
-override. In v3, only pass `reviewCachePaths` explicitly declared by the
-person at launch. Never infer or inherit cache exclusions.
 
 The user can answer on the Workflows page. If they answer in this thread
 instead, send their answer for them:
