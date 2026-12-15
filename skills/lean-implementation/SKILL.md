@@ -10,11 +10,17 @@ guarantees. Follow local patterns. Add an abstraction, option or fallback only
 when a current caller, requirement or concrete failure needs it. Fix the cause
 of a bug across affected paths without generalizing for hypothetical uses.
 
-Before adding a permanent test, identify what could break while existing checks
-still pass. Reuse or extend the closest behavioral test. Keep a representative
-case for each distinct risk worth protecting. Check variations temporarily
-when they exercise the same behavior. For example, if several malformed dates
-reach the same error path, one case showing the correct row is usually enough.
+Before adding or retaining a test in the change, name a realistic product
+failure it would expose while the other tests stay green. Trace how the
+production code would produce the wrong result and which assertion would fail.
+Skip checks that only echo a mock, freeze a constant or retest a framework
+default. For example, test whether redirected output wrongly opens the TUI,
+not every line of generated help unless that output is a product contract.
+
+Reuse or extend the closest behavioral test. Keep the smallest set that catches
+distinct failures. If the value is unclear, check temporarily and leave the
+case out of the suite. Remove redundant cases within scope and leave unrelated
+tests alone.
 
 Honor explicit test requirements and project gates. A rare but credible risk
 such as data loss, a security breach or irreversible corruption can justify

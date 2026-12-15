@@ -36,8 +36,9 @@ SKILL.md files where available.
 > Apply ponytail at full level, lean-implementation, scope-discipline and
 > verify-behavior. Reuse skills already active at the requested level.
 > If unavailable, use the simplest complete change, reuse coverage and verify
-> the requested behavior. Keep permanent tests for explicit requirements or
-> distinct material risks. Run focused checks and report files changed,
+> the requested behavior. Unless explicitly required, keep a permanent test
+> only if it catches a realistic product bug other checks miss. When in doubt,
+> verify temporarily. Run focused checks and report files changed,
 > evidence for each assigned outcome, limitations and any missing skills.
 > Do not delegate, commit, push or start workflows.
 
@@ -49,6 +50,8 @@ Use the child's ponytail name and include its provider guidance.
 ## Verify and hand off
 
 Check the integrated diff against the original outcomes with verify-behavior.
+Across delegates, consolidate tests that catch the same product failure.
+Drop new cases with no clear additional value unless explicitly required.
 Run the project's required gates, following GATES.md when present, and
 `git diff --check`. Fix in-scope failures and recheck affected behavior.
 Report what changed, evidence, gate results and anything still blocked.

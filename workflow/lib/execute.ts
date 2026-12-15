@@ -31,7 +31,9 @@ Read the relevant specRefs and exclusions from ${specPath} (SHA-256 ${backlog.sp
 ${JSON.stringify(scope)}
 ${[backlog.guide, ...backlog.human, ...backlog.findings].filter(Boolean).join("\n")}
 Do not delegate, commit, push, change branches or edit workflow state. Use the simplest complete change. Reuse coverage.
-Keep permanent tests only for required behavior or a distinct material risk. Run focused checks. Ralph runs the gates.
+Before adding a permanent test, identify a realistic product bug it would catch that existing checks miss.
+Extend the closest test. If the added value is unclear, verify temporarily. Honor explicitly required tests.
+Run focused checks. Ralph runs the gates.
 Report work with checkable evidence, remaining items and status (complete, continue, gaps if no progress possible, blocked for a human decision).
 Include a concise commitMessage on completion and any useful findings or handoff.
 ${investigation("worker", provider)}${skills([["ponytail", "keep the change small"], ["verify-behavior", "verify the task"]], provider)}`;

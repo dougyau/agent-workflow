@@ -300,6 +300,10 @@ const earlierRounds = (prior: Prior | undefined, instructions: string) => {
   return section("Earlier rounds", typeof prior === "string" ? `${prior}\n\n${instructions}` : prior.taskHistory);
 };
 
+export const testValueReview = `For new and existing tests of changed behavior, ask what product bug each catches that others miss.
+Flag checks of mocks alone, framework defaults, fixed values and duplicate cases when they protect
+no distinct product contract. Show what can go and where any required behavior remains covered.`;
+
 export const performanceReview = `Report material, avoidable performance costs introduced by this diff in normal use as major defects,
 even without an explicit budget. Include test and gate runtime. Cite measurements or trace
 excess work at realistic scale. Explain the saving. Skip speculative micro-optimizations.`;
@@ -352,7 +356,7 @@ ${skills([
   ["scope-discipline", "whether a demand traces to the brief before you raise it"],
 ], provider)}\
 ${input.target.kind === "diff" && provider === "antigravity"
-  ? "Look for avoidable work, excessive data loading and redundant tests. Show a simpler path that preserves behavior and coverage.\n" : ""}\
+  ? `Look for avoidable work and excessive data loading. Show a simpler equivalent. ${testValueReview}\n` : ""}\
 ${input.target.kind === "diff" ? performanceReview + "\n\n" : ""}\
 Return { scores, summary, findings }:
 - scores: { completeness, correctness, scope }, each out of 10. 10 = nothing to fix on that

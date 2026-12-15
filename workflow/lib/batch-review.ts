@@ -52,7 +52,7 @@ can cite new evidence, a relevant code change since that commit or demonstrably 
 A later review phase alone changes nothing. Explain any reopening in evidence and the synthesis reason.
 Check deferredMinors in the backlog. Keep prior minor decisions unless new evidence or changes since
 the recorded commit increase the impact. Cite what changed when reopening. Always report majors and blockers.
-Ask for tests only for explicit requirements or distinct credible risks missed by existing checks.
+Request a permanent test only if explicitly required or if you can name a realistic product bug existing checks miss.
 Prefer existing evidence and focused checks. Avoid heavy builds and shared writes. Check disk space before building.
 Use private disk-backed scratch outside the checkout, never /tmp, and clean it on exit. Report sandbox limits.`;
 }
@@ -85,8 +85,8 @@ export const batchReview = (prefix: string, input: Batch) =>
         const message = `Review the committed diff ${range} independently. Do not edit files or delegate.
 ${brief(input)}
 ${taskHistory}
-Check for speculative abstractions, duplicate logic, unnecessary work and redundant tests.
-Cite the location, the simpler alternative and how behavior and required coverage survive.
+Check for speculative abstractions, duplicate logic and unnecessary work. Cite the location and a simpler equivalent.
+${Core.testValueReview}
 ${Core.performanceReview}
 Keep other simplifications in followUps unless they fix a defect or requirement violation.
 Return blocked with a reason if you cannot verify the change. Otherwise report only concrete
