@@ -1522,3 +1522,47 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
   assert.doesNotMatch(run.journal.get("batch-3-2-prepare"), /\+hello/);
   assert.equal(git("-C", worktree, "rev-list", "--count", "main..HEAD"), "4");
 });
+
+test("Ralph 4 keeps discarded findings and reviews only the repair after a final replan and replay", async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting and help");
+  const plan = (next: typeof task) => () => {
+    writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+      changes: [{ kind: "add", reason: "Greeting", task: next }],
+      acceptance: task.gates, guide: null, reason: "Greeting", select: next.id,
+      obligations: [{ requirement: "Greeting and help", source: "Spec", tasks: [next.id] }],
+      assignments: [{ id: next.id, component: "cli", highRisk: false }],
+    }));
+    return { summary: "ready" };
+  };
+  const write = (file: string) => () => {
+    writeFileSync(join(worktree, file), "hello\n");
+    return { status: "complete", work: file, remaining: [] };
+  };
+  const help = { requirement: "Help", source: "Spec", status: "gap", evidence: "Missing help file" };
+  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
+    "planner-1": plan(task), "task-1-worker-1": write("message"),
+    ...council("final-1-1"),
+    "final-1-1-member-1": { scores, summary: "Suggestion", findings: [
+      { severity: "minor", dimension: "scope", claim: "Use uppercase", evidence: "Lowercase greeting" },
+    ] },
+    "final-1-1-compliance": { verdict: "gaps", summary: "Missing help", obligations: [help] },
+    "planner-2": plan({ ...task, id: "help", gates: [{ id: "help", command: "test -f help" }] }),
+    "task-2-worker-1": write("help"),
+    ...council("final-2-1"),
+    "final-2-1-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
+      { ...help, status: "fulfilled", evidence: "help exists" },
+    ] },
+  });
+  await run.run({ before: "planner-2" });
+  const saved = JSON.parse(readFileSync(B.fileOf(worktree, "hello"), "utf8"));
+  assert.equal(saved.discardedFindings[0].reason, "The requested greeting is lowercase");
+  assert.equal(saved.discardedFindings[0].head, git("rev-parse", "greeting"));
+  assert.equal((await run.run()).outcome, "complete");
+  assert.match(run.journal.get("final-1-1-prepare"), /b\/message/);
+  assert.match(run.journal.get("final-2-1-prepare"), /b\/help/);
+  assert.doesNotMatch(run.journal.get("final-2-1-prepare"), /b\/message/);
+  assert.match(run.trace.find(e => e.name === "final-2-1-member-1").brief, /Missing help file/);
+});

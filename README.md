@@ -185,9 +185,20 @@ t3 workflow start ralph --key <spec-id> \
    the council the repair diff to check.
 4. At the end Ralph runs all acceptance commands, then reviews branch
    integration and checks spec compliance independently in parallel.
+   The first final council reviews the entire branch diff. After repairs,
+   including those assigned by a replan, it checks the delta from the last
+   completed final review, affected callers and integration risks. It can
+   inspect the full range as needed. Retries retain the original range.
+   Journal replay restores the range. A fresh run starts with the full diff.
+   Acceptance and compliance still cover the entire spec at each closure.
    A single batch uses that final review once. For multi-batch work, the
    planner routes integration findings to tasks with the relevant gates.
    Confirmed gaps survive a failure of the other verification.
+   The backlog keeps discarded findings with their evidence, rationale and
+   commit, even without a follow-up. Reviewers, synthesis, compliance and the
+   planner must cite new evidence, relevant code changes or demonstrably
+   greater impact to reopen them. A discard cannot waive a requirement.
+   Changing the spec clears these decisions.
    Ralph records minor deviations that synthesis explicitly defers, including
    the requirement, commit and rationale. Reviewers need new evidence or
    increased impact to reopen them. Compliance still checks every requirement.
