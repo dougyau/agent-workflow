@@ -15,8 +15,9 @@ the final branch review and independent compliance check run in parallel.
 A single batch needs only the final review. Each run starts final review
 with the whole branch diff. After a repair or replan, the council checks
 the repair delta and integration risks. Acceptance and compliance stay
-complete. Respect recorded discards unless new evidence, relevant changes
-or increased impact justify reopening them. They never waive requirements.
+complete. Respect final review discards unless new evidence, relevant
+changes or increased impact justify reopening them. They never waive
+requirements.
 
 You start the run, report it, and help the user with it. Do not implement the
 spec yourself.

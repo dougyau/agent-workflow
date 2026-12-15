@@ -1488,11 +1488,13 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
     "batch-3-1-member-1": { scores, summary: "incorrect", findings: [
       { severity: "major", dimension: "correctness", claim: "incorrect output", evidence: "last" },
       { severity: "major", dimension: "completeness", claim: "Missing hint", evidence: "last" },
+      { severity: "minor", dimension: "scope", claim: "Check integration", evidence: "second and last" },
     ] },
     "batch-3-1-synthesis": { summary: "fix", conflict: null, dispositions: [
       { id: "m1-1", decision: "include", classification: "scoped-defect", requirement: "Greeting", reason: "wrong output" },
       { id: "m1-2", decision: "discard", classification: "scoped-defect", requirement: "Show hint",
         reason: "Already visible in help", followUp: "Missing hint", deferredMinor: true },
+      { id: "m1-3", decision: "discard", classification: "out-of-scope", requirement: null, reason: "Outside this batch" },
     ] },
     "batch-3-1-member-3": { scores, summary: "ok", findings: [] },
     "batch-3-1-repair-worker-1": worker("last", "good"),
@@ -1506,6 +1508,7 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
   assert.deepEqual(await run.run({ after: "final-4-1-deviations" }), { paused: { after: "final-4-1-deviations" } });
   assert.match(run.trace.find(e => e.kind === "ask").data.reason, /Missing hint.*Already visible in help/);
   const result = await run.run();
+  assert.equal(JSON.parse(readFileSync(B.fileOf(worktree, "hello"), "utf8")).discardedFindings, undefined);
   assert.match(result.final.acceptedBy, /Help is sufficient/);
   assert.equal(result.final.compliance.verdict, "gaps");
   assert.equal(result.outcome, "complete");

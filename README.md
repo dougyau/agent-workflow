@@ -194,8 +194,9 @@ t3 workflow start ralph --key <spec-id> \
    A single batch uses that final review once. For multi-batch work, the
    planner routes integration findings to tasks with the relevant gates.
    Confirmed gaps survive a failure of the other verification.
-   The backlog keeps discarded findings with their evidence, rationale and
-   commit, even without a follow-up. Reviewers, synthesis, compliance and the
+   The backlog keeps final review discards with their evidence, rationale
+   and commit, even without a follow-up. Batch scope decisions cannot
+   exclude findings from integration review. Reviewers, synthesis, compliance and the
    planner must cite new evidence, relevant code changes or demonstrably
    greater impact to reopen them. A discard cannot waive a requirement.
    Changing the spec clears these decisions.

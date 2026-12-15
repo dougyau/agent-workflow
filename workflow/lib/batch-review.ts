@@ -79,7 +79,8 @@ export const batchReview = (prefix: string, input: Batch) =>
       reason: result.reason,
       fixes: Core.includedFindings(result),
       followUps: Core.followUps(result),
-      discarded: Core.withDecision(result, "discard").flatMap(({ finding, disposition: d }) => {
+      // A batch can discard integration work solely because it belongs to a later task.
+      discarded: !input.final ? [] : Core.withDecision(result, "discard").flatMap(({ finding, disposition: d }) => {
         if (/^duplicate of /i.test(d.reason) || !d.reason.trim()) return [];
         if (d.deferredMinor && d.classification === "scoped-defect" && d.requirement?.trim() && d.followUp?.trim()) return [];
         const { claim, file, evidence } = finding;
