@@ -1,6 +1,6 @@
 ---
 name: ralph
-description: Start the ralph loop, a durable T3 Code workflow that implements a spec one task at a time (planner, worker, gates, commit, batch review) in the thread's worktree or on its own branch and worktree. Use when the user requests Ralph or asks to run a spec through the Ralph loop. Also use to check on, answer or resume a ralph run.
+description: Start the ralph loop, a durable T3 Code workflow that implements a spec one task at a time (planner, worker, gates, commit, batch review) in the thread's worktree or on its own branch and worktree. Use when the user requests Ralph or asks to run a spec through the Ralph loop. Also use to check on a run, pass it notes or findings, answer questions or resume it.
 ---
 
 # Ralph
@@ -43,7 +43,7 @@ spec yourself.
    commits on its branch, and the thread shows the work. It must be on a branch
    with nothing uncommitted. If dirty, preserve unfinished work and agree
    on a clean starting point or use a new worktree. Tell the user to leave
-   the worktree exclusively to Ralph while the run is active. In the main
+   the worktree to Ralph except for the notes described below. In the main
    checkout, leave `worktree` out: the run makes its own worktree on branch
    `ralph/<spec-id>`, starting from `base` (default: the repository's HEAD).
 5. Ask the user whether there are notes the agents need from the first cycle
@@ -109,10 +109,29 @@ existing journal instead when it can resume.
 ## After starting
 
 Report the run id, the branch and the worktree, then end your turn. A run takes
-minutes to hours. Do not poll it in a loop and do not edit, commit or check out
-anything in its worktree while it runs. Never start a second run in the same
+minutes to hours. Do not poll it in a loop. While it runs, leave its worktree
+untouched except for requested notes. Never start a second run in the same
 worktree while one is active. Keep intermediate commits local until the
 final check passes.
+
+## Pass notes to an active run
+
+When the user asks you to pass findings, advice or host facts to Ralph,
+confirm the worktree from the run's startup report or
+`t3 workflow show <run> --json`. Read
+`.ralph/notes.md` there if present. Append only new information, creating
+the file if needed. Preserve other entries, label hypotheses and name the
+relevant task or gate. Verify the addition and report the file path.
+
+Ralph 4 instructs each worker and the planner to read this file when they
+start. An agent already running may miss the update. The council does
+not automatically receive notes. Pass notes without restarting Ralph.
+If a finding needs a new task, tell the user it must wait for the planner
+to run again. Adding a note does not trigger replanning.
+
+The file stays outside Git and can inform later runs in the same worktree.
+Leave the spec and backlog unchanged. For a pending question,
+use the signal procedure below to relay the user's decision.
 
 ## Progress in this thread
 
