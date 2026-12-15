@@ -63,28 +63,26 @@ unlink_ours() {
   done
 }
 
-# Codex reads the shared directory directly. Keep existing agent directories intact.
+# Codex and Antigravity read the shared directory directly.
 retire_codex=false
 if [ ${#skill_dirs[@]} -eq 0 ]; then
   retire_codex=true
   shared="$HOME/.agents/skills"
   skill_dirs=("$shared")
-  agents=("$HOME/.claude/skills" "$HOME/.gemini/config/skills")
+  claude="$HOME/.claude/skills"
   if $uninstall; then
     skill_dirs+=("$HOME/.codex/skills")
   else
     mkdir -p "$shared"
   fi
-  for dir in "${agents[@]}"; do
-    if [ -d "$dir" ]; then
-      if ! [ "$dir" -ef "$shared" ]; then skill_dirs+=("$dir"); fi
-    elif ! $uninstall && [ -L "$dir" ]; then
-      echo "skip   $dir (link does not resolve to a directory)" >&2
-      problems=$((problems + 1))
-    elif ! $uninstall; then
-      link "$shared" "$dir"
-    fi
-  done
+  if [ -d "$claude" ]; then
+    if ! [ "$claude" -ef "$shared" ]; then skill_dirs+=("$claude"); fi
+  elif ! $uninstall && [ -L "$claude" ]; then
+    echo "skip   $claude (link does not resolve to a directory)" >&2
+    problems=$((problems + 1))
+  elif ! $uninstall; then
+    link "$shared" "$claude"
+  fi
 fi
 
 if $uninstall; then

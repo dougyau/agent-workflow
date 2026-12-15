@@ -31,11 +31,11 @@ Rerun `scripts/install.sh` to link new skills, workflows or agent directories.
 
    It links every `workflow/*.ts` into `~/.t3/workflows/` (or
    `$T3CODE_WORKFLOWS`) and every skill in `skills/` into
-   `~/.agents/skills/`, which Codex reads directly. When absent,
-   `~/.claude/skills/` and [Antigravity's global skills directory](https://antigravity.google/docs/skills/)
-   (`~/.gemini/config/skills/`) become links to that shared directory.
-   Skills added there are visible to all agents using it. Existing agent
-   directories keep their own contents and receive individual skill links.
+   `~/.agents/skills/`. Codex and [Antigravity](https://antigravity.google/docs/skills/)
+   read this directory directly. Antigravity gives its own skills in
+   `~/.gemini/config/skills/` priority over shared skills with the same name.
+   If `~/.claude/skills/` is absent, the installer links it to the shared
+   directory. Existing Claude directories receive individual skill links.
    A successful update removes matching old links in `~/.codex/skills/`.
 
    The installer never replaces a real file or
@@ -50,7 +50,7 @@ Rerun `scripts/install.sh` to link new skills, workflows or agent directories.
      `architecture.ts` pointing here.
    - T3 loads them without restarting. If it rejects a file, the Workflows page
      (command palette: **Open workflows**) shows the error under Definitions.
-   - `ls -l ~/.agents/skills/ ~/.claude/skills/ ~/.gemini/config/skills/` shows
+   - `ls -l ~/.agents/skills/ ~/.claude/skills/` shows
      the skills, including `ralph`, `plan` and `pre-pr`.
      New agent sessions pick them up; running ones may not.
    - Optional: `node --test workflow/test/` (Node 22.18 or later) runs the
