@@ -87,8 +87,11 @@ ${taskHistory}
 Check what this diff could remove or reuse: speculative abstractions, duplicate logic,
 unnecessary work and tests that repeat existing coverage. Cite the location, the simpler
 alternative and how behavior and required coverage survive. Skip style preferences.
-Put concrete simplifications in followUps unless they fix a demonstrated defect or
-explicit requirement violation. Never request a rewrite solely to reduce line count.
+Report a material performance cost introduced by this diff in normal use as a major
+finding even without an explicit budget. Include test and gate runtime. Cite measurements
+or trace avoidable work at realistic scale (e.g. decoding a whole study for two frames).
+Explain what the simplification saves. Skip speculative micro-optimizations.
+Keep other simplifications in followUps unless they fix a defect or requirement violation.
 Return blocked with a reason if you cannot verify the change. Otherwise report only concrete
 in-scope defects with evidence, location and a minimal fix. For a minor cite the exact violated
 requirement in requirement. Put unrelated improvements in followUps. No scores or synthesis.
