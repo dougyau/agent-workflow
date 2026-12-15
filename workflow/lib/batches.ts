@@ -121,7 +121,9 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         if (result.problem) {
           // Only discard this unsuccessful worker's edits on the exclusive worktree.
           yield* step(prefix + "-discard", { returns: Json }, io(async () => {
-            if (await headSha(worktree) !== head) throw new Error("Unexpected commit. Work preserved.");
+            if (await headSha(worktree) !== head) {
+              await mustRun("git", ["merge-base", "--is-ancestor", head, "HEAD"], { cwd: worktree });
+            }
             await resetToHead(worktree, branch, head);
             return restoreRecords(worktree, records);
           }));
