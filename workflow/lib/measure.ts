@@ -3,7 +3,7 @@ import type { Backlog } from "./backlog.ts";
 import * as Core from "./council-core.ts";
 
 type Entry = { totalTokens?: number; kind: string; name?: string; options?: { brief?: string }; brief?: string; result?: any };
-type Journal = { version: 2 | 3; runId: string; entries: Entry[] };
+type Journal = { version: 2 | 3 | 4; runId: string; entries: Entry[] };
 
 function event(entry?: Entry) {
   const brief = entry?.options?.brief ?? entry?.brief;
@@ -201,7 +201,8 @@ const fallbackReasons = new Set([
 function usage(entries: Entry[]) {
   const groups = Map.groupBy(entries.filter(e => e.kind === "agent"), ({ name = "" }) => {
     if (name.startsWith("progress-") || name.endsWith("-notice")) return "progress";
-    if (name.startsWith("worker-")) return "worker";
+    if (name.startsWith("worker-") || name.includes("-worker-")) return "worker";
+    if (name.startsWith("planner-")) return "planner";
     if (name.startsWith("dispatcher-")) return "dispatcher";
     if (name.endsWith("-compliance")) return "compliance";
     if (name.endsWith("-synthesis")) return "synthesis";
@@ -217,7 +218,7 @@ function usage(entries: Entry[]) {
 }
 
 export function measure({ version, runId, entries }: Journal) {
-  if (![2, 3].includes(version) || !runId || !Array.isArray(entries)) throw new Error("Expected version, runId and entries");
+  if (![2, 3, 4].includes(version) || !runId || !Array.isArray(entries)) throw new Error("Expected version, runId and entries");
   const steps = new Map<string, Entry>();
   const ids = new Set<number>();
   for (const entry of entries) {
@@ -232,6 +233,11 @@ export function measure({ version, runId, entries }: Journal) {
   const counts = cycles.flatMap(c => c.repairs === null ? [] : [c.repairs]);
   const reviews = cycles.flatMap(c => c.rounds);
   return {
+    ...(version === 4 ? { batches: {
+      committedTasks: ordered.filter(e => /^task-\d+-commit$/.test(e.name!)).length,
+      reviewRounds: ordered.filter(e => /^(batch|final)-\d+-\d+-prepare$/.test(e.name!)).length,
+      completedRepairs: ordered.filter(e => e.name!.endsWith("-repair-commit")).length,
+    } } : {}),
     version, cycles, usage: usage(ordered), coveredCycles: counts.length,
     coverage: {
       prepares: reviews.length, unchecked: reviews.filter(r => !r.checked).length,

@@ -1,4 +1,5 @@
-// Ralph loop, ported from Pitako's /execute. Each cycle:
+// Ralph 4 shares setup, then runs committed batches in lib/batches.ts.
+// Legacy v2/v3 loop, ported from Pitako's /execute. Each cycle:
 //   dispatcher (changes no code; writes its answer to .ralph/) keeps the backlog and selects ONE task
 //   → worker implements it → the workflow runs the task's gates
 //   → the council reviews it for completeness, correctness and scope → the workflow commits it.
@@ -13,6 +14,7 @@ import { existsSync } from "node:fs";
 import { readFile, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { batches } from "./lib/batches.ts";
 import * as B from "./lib/backlog.ts";
 import * as Brief from "./lib/briefs.ts";
 import { commitTree, readGit } from "./lib/capture.ts";
@@ -40,7 +42,7 @@ import { ralphModels, readModelsFile } from "./lib/models.ts";
 import { canRetryReview, checkoutState, differs, taskRound, type CheckoutState, type Repair } from "./lib/task-review.ts";
 import * as Progress from "./lib/progress.ts";
 import { restoreRecords, saveRecords } from "./lib/records.ts";
-import { Compliance, DispatchDone, Json, Payload, PayloadV3, RalphModels, RalphModelsV3, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
+import { Compliance, DispatchDone, Json, Payload, PayloadV3, PayloadV4, RalphModels, RalphModelsV3, Selection, Setup, WorkerResult } from "./lib/schemas.ts";
 
 const { workflow, step, agent, ask, stop, title, tags } = T3;
 
@@ -69,11 +71,11 @@ const complianceGaps = (report: ComplianceReport): { gaps: string[] } | { invali
 
 // ---- workflow ------------------------------------------------------------------------------
 
-const ralph = (version: 2 | 3) => workflow(
+const ralph = (version: 2 | 3 | 4) => workflow(
   "ralph",
   {
     version,
-    payload: version === 2 ? Payload : PayloadV3,
+    payload: version === 4 ? PayloadV4 : version === 2 ? Payload : PayloadV3,
     asks: {
       blocked: "Worker blocked",
       "dispatcher-failed": "Dispatcher could not run",
@@ -128,6 +130,7 @@ const ralph = (version: 2 | 3) => workflow(
         };
       }),
     );
+    if (version === 4) return yield* batches(payload, setup, complianceGaps);
     const models = yield* step(
       "models",
       { returns: version === 3 ? RalphModelsV3 : RalphModels },
@@ -1021,4 +1024,4 @@ const ralph = (version: 2 | 3) => workflow(
   }),
 );
 
-export default [ralph(2), ralph(3)];
+export default [ralph(2), ralph(3), ralph(4)];

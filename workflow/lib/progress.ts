@@ -40,6 +40,7 @@ export interface TaskOutcome {
 }
 
 export type Event =
+  | { readonly kind: "batch"; readonly tasks: string[]; readonly head: string; readonly repairs: number; readonly review: string }
   /** The dispatcher picked a task; the worker starts on it. */
   | { readonly kind: "selected"; readonly task: { readonly id: string; readonly title: string; readonly gates: ReadonlyArray<string> } }
   /** An attempt's gates, and what the run does next: review, commit, retry, stall or end. */

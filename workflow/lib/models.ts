@@ -44,6 +44,7 @@ export interface ModelsFile {
     readonly dispatcher?: ModelChoice;
     readonly worker?: ModelChoice;
     readonly taskMembers?: ReadonlyArray<ModelChoice>;
+    readonly taskSynthesizer?: ModelChoice;
     readonly adaptiveWorker?: boolean;
     /** Checks the finished branch against every obligation of the spec. */
     readonly compliance?: ModelChoice;
@@ -73,25 +74,52 @@ export const readModelsFile = async (path = MODELS_FILE): Promise<ModelsFile> =>
   }
 };
 
-/** ralph's agents, and the council (from models.json's `review`) it reviews each task with. */
-export const ralphModels = (
-  file: ModelsFile,
-  payload: { readonly dispatcher?: ModelChoice; readonly worker?: ModelChoice; readonly review?: boolean; readonly compliance?: ModelChoice },
-  version: 2 | 3 = 2,
-) => {
-  const review = reviewSettings(file, {});
-  const taskMembers = file.ralph?.taskMembers ?? file.review?.members ?? TASK_MEMBERS;
+type RalphOverrides = {
+  readonly dispatcher?: ModelChoice;
+  readonly worker?: ModelChoice;
+  readonly review?: boolean;
+  readonly compliance?: ModelChoice;
+};
+
+const roles = (file: ModelsFile, payload: RalphOverrides) => {
   const worker = payload.worker ?? file.ralph?.worker ?? DEFAULTS.ralph.worker;
-  // Explicit selections stay fixed. Old journals never gain a new step on replay.
-  const adaptive = version === 3 && !payload.worker && payload.review !== false &&
+  // Explicit worker selections stay fixed.
+  const adaptive = !payload.worker && payload.review !== false &&
     (file.ralph?.adaptiveWorker ?? !file.ralph?.worker) &&
     worker.instanceId === "codex" && worker.model === ASTRA.model &&
     worker.options?.length === 1 && worker.options[0].id === "reasoningEffort" && worker.options[0].value === "medium";
   return {
     dispatcher: payload.dispatcher ?? file.ralph?.dispatcher ?? DEFAULTS.ralph.dispatcher,
+    worker,
+    adaptive,
+    compliance: payload.compliance ?? file.ralph?.compliance ?? DEFAULTS.ralph.compliance,
+  };
+};
+
+export const ralphModelsV4 = (file: ModelsFile, payload: RalphOverrides) => {
+  const review = reviewSettings(file, {});
+  return {
+    ...roles(file, payload),
+    review: {
+      members: file.ralph?.taskMembers ?? TASK_MEMBERS,
+      synthesizer: file.ralph?.taskSynthesizer ?? OPUS,
+      threshold: review.threshold,
+    },
+    final: { ...review, synthesizer: review.synthesizer ?? OPUS },
+  };
+};
+
+/** Legacy journals retain their original settings and worker effort schedule. */
+export const ralphModels = (file: ModelsFile, payload: RalphOverrides, version: 2 | 3 = 2) => {
+  const review = reviewSettings(file, {});
+  const taskMembers = file.ralph?.taskMembers ?? file.review?.members ?? TASK_MEMBERS;
+  const { dispatcher, worker, compliance, adaptive: enabled } = roles(file, payload);
+  const adaptive = version === 3 && enabled;
+  return {
+    dispatcher,
     worker: adaptive ? { ...worker, options: [{ id: "reasoningEffort", value: "low" }] } : worker,
     ...(adaptive ? { repairEfforts: ["medium", "high"] } : {}),
-    compliance: payload.compliance ?? file.ralph?.compliance ?? DEFAULTS.ralph.compliance,
+    compliance,
     review: { ...review, members: taskMembers },
     ...(version === 3 ? { finalMembers: review.members } : {}),
   };

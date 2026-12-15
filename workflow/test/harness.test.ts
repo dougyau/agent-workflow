@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { measure } from "../lib/measure.ts";
 import { ralphModels } from "../lib/models.ts";
 import * as B from "../lib/backlog.ts";
 import { treeDelta } from "../lib/capture.ts";
@@ -140,9 +141,9 @@ for (const until of [undefined, { before: "setup" }, { after: "review-1-1-member
   });
 }
 
-test("implicit Ralph starts accept optional cache paths only in v3", async () => {
+test("Ralph v3 accepts optional cache paths", async () => {
   const v2 = await loadWorkflow("../ralph.ts", 2);
-  const current = await loadWorkflow("../ralph.ts");
+  const current = await loadWorkflow("../ralph.ts", 3);
   assert.equal(current.version, 3);
   const input = { repo: "/repo", spec: "hello.md" };
   assert.ok("properties" in v2.payload && typeof v2.payload.properties === "object");
@@ -155,7 +156,7 @@ test("implicit Ralph starts accept optional cache paths only in v3", async () =>
   assert.deepEqual(await run.run({ before: "setup" }), { paused: { before: "setup" } });
 });
 
-test("v2 and implicit v3 setup preserve v1 history, progress and stall eligibility", async (t) => {
+test("v2, v3 and implicit v4 setup preserve v1 history, progress and stall eligibility", async (t) => {
   const { root, repo, git } = checkout(t);
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
@@ -168,7 +169,7 @@ test("v2 and implicit v3 setup preserve v1 history, progress and stall eligibili
   assert.ok(added.ok);
   const stalled = B.endCycle(added.backlog, task.id, 1, "stall", "No progress");
   await B.save(worktree, stalled);
-  for (const version of [2, undefined]) {
+  for (const version of [2, 3, undefined]) {
     const run = harness(await loadWorkflow("../ralph.ts", version), { repo, worktree, spec: "hello.md" }, {});
     await run.run({ after: "setup" });
     const loaded = run.trace.at(-1).result.backlog;
@@ -298,7 +299,7 @@ test("v3 carries sourced criteria and current author evidence through repair and
   const initial = "grep found hello, line count pending";
   const updated = "wc -l message returned 1";
   const complete = (work: string) => ({ status: "complete", work, remaining: [], commitMessage: "Greet readers" });
-  const run = harness(await loadWorkflow("../ralph.ts"), {
+  const run = harness(await loadWorkflow("../ralph.ts", 3), {
     repo, worktree, spec: "hello.md", maxCycles: 1,
     notes: ["Greeting uses lowercase", "Billing uses USD", "Example only: add emoji…"],
   }, {
@@ -423,7 +424,7 @@ for (const failure of ["member", "synthesis", "mutation", "member then confirmed
     const discard = { id: "m1-1", decision: "discard", classification: "out-of-scope",
       requirement: null, reason: "Already on base", followUp };
     const synthesis = { dispositions: [discard], conflict: null, summary: "Outside this task" };
-    const run = harness(await loadWorkflow("../ralph.ts"), { repo, spec: "hello.md", maxCycles: 1 }, {
+    const run = harness(await loadWorkflow("../ralph.ts", 3), { repo, spec: "hello.md", maxCycles: 1 }, {
       "dispatcher-1": ({ workspace }) => {
         worktree = workspace!.worktreePath;
         writeFileSync(join(worktree, ".ralph/hello.dispatch.json"), JSON.stringify({
@@ -532,7 +533,7 @@ async function taskReview(t: TestContext, duringReview?: (worktree: string) => v
     },
     "review-decide-1-1": { choice: "stop" },
   };
-  const run = harness(await loadWorkflow("../ralph.ts"), {
+  const run = harness(await loadWorkflow("../ralph.ts", 3), {
     repo, worktree, spec: "hello.md", maxCycles: 1, review, ...options,
   }, script);
   return { ...run, script, root, git, worktree, prepared: () => run.trace.find(e => e.name === "review-1-1-prepare").result };
@@ -964,7 +965,7 @@ test("a conflict, new run, discard and reselection keep the first and closing re
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
   writeFileSync(join(repo, "hello.md"), "Write hello");
-  const workflow = await loadWorkflow("../ralph.ts");
+  const workflow = await loadWorkflow("../ralph.ts", 3);
   const input = { repo, worktree, spec: "hello.md" };
   const dispatch = (select: string | null, changes: object[] = []) => () => {
     writeFileSync(join(worktree, ".ralph/hello.dispatch.json"), JSON.stringify({
@@ -1441,3 +1442,63 @@ for (const after of ["final-1-compliance", "final-1-check"]) {
     assert.equal(problems.some(p => p.includes("ignored files changed")), after === "final-1-compliance");
   });
 }
+
+test("Ralph 4 plans once, commits in dependency order, reviews batches and replays the final repair", async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const tasks = [
+    { ...task, id: "second", dependsOn: ["hello"], gates: [{ id: "file", command: "test -f second" }] },
+    task,
+    { ...task, id: "last", dependsOn: ["second"], gates: [{ id: "file", command: "test -f last" }] },
+  ];
+  const ids = tasks.map(t => t.id);
+  const worker = (file: string, text: string) => () => {
+    writeFileSync(join(worktree, file), text);
+    return { status: "complete", work: file, remaining: [] };
+  };
+  const verified = { verdict: "fulfilled", summary: "ok", obligations: [
+    { requirement: "Greeting", source: "Greeting", status: "fulfilled", evidence: "message" },
+  ] };
+  const current = await loadWorkflow("../ralph.ts");
+  assert.equal(current.version, 4);
+  const run = harness(current, { repo, worktree, spec: "hello.md" }, {
+    "planner-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+        changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
+        acceptance: [...task.gates, ...tasks[2].gates], guide: null, reason: "Greeting", select: "hello",
+        obligations: [{ requirement: "Greeting", source: "Greeting", tasks: ids }],
+        assignments: ids.map(id => ({ id, component: "cli", highRisk: id === "last" })),
+        checkpoints: [{ gate: "text", after: ["hello"] }],
+      }));
+      return { summary: "ready" };
+    },
+    "task-1-worker-1": worker("message", "hello\n"),
+    "task-2-worker-1": worker("second", "ok"),
+    ...council("batch-2-1"),
+    "task-3-worker-1": worker("last", "bad"),
+    ...council("final-3-1"),
+    "final-3-1-member-1": { scores, summary: "incorrect", findings: [
+      { severity: "major", dimension: "correctness", claim: "incorrect output", evidence: "last" },
+    ] },
+    "final-3-1-synthesis": { summary: "fix", conflict: null, dispositions: [
+      { id: "m1-1", decision: "include", classification: "scoped-defect", requirement: "Greeting", reason: "wrong output" },
+    ] },
+    "final-3-1-compliance": verified,
+    "final-3-1-repair-worker-1": worker("last", "good"),
+    ...council("final-3-2"),
+    "final-3-2-compliance": verified,
+  });
+  await run.run({ after: "final-3-1-repair-commit" });
+  assert.equal((await run.run()).outcome, "complete");
+  const metrics = measure({ version: 4, runId: "test", entries: run.trace });
+  assert.deepEqual(metrics.batches, { committedTasks: 3, reviewRounds: 3, completedRepairs: 1 });
+  assert.equal(metrics.usage.find(g => g.role === "worker")?.steps, 4);
+  assert.equal(run.journal.has("batch-2-1-synthesis"), false);
+  assert.deepEqual(run.journal.get("batch-2-1-acceptance").gates.map(g => g.id), ["text"]);
+  assert.equal(run.trace.find(e => e.name === "final-3-1-repair-worker-1").thread.threadId, "task-3-worker-1");
+  assert.match(run.journal.get("final-3-2-prepare"), /\+good/);
+  assert.doesNotMatch(run.journal.get("final-3-2-prepare"), /\+hello/);
+  assert.equal(git("-C", worktree, "rev-list", "--count", "main..HEAD"), "4");
+});

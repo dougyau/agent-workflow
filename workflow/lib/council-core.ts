@@ -109,7 +109,8 @@ export const decide = (input: {
   readonly dispositions: ReadonlyArray<Disposition> | null;
   /** The synthesis's `conflict`, when it ran. */
   readonly conflict?: string | null;
-  readonly threshold: number;
+  /** null for Ralph batches: scores are diagnostic and minor fixes need an explicit requirement. */
+  readonly threshold: number | null;
   readonly mutated: boolean;
   readonly synthesisError?: string;
 }): Decision => {
@@ -122,6 +123,10 @@ export const decide = (input: {
     const found = given.get(finding.id);
     if (!found) {
       return { id: finding.id, decision: "uncertain", classification: "uncertain", requirement: null, reason: "no disposition" };
+    }
+    if (input.threshold === null && finding.severity === "minor" && found.decision === "include"
+      && found.classification === "scoped-defect" && !found.requirement?.trim()) {
+      return { ...found, decision: "discard", followUp: found.followUp?.trim() || finding.claim + where(finding) };
     }
     // Only an in-scope defect that is not a nit can be included.
     const includable = found.classification === "scoped-defect" && finding.severity !== "nit";
@@ -151,9 +156,11 @@ export const decide = (input: {
   if (included.length > 0) {
     return { verdict: "revise", reason: `${included.length} finding(s) to fix: ${included.map((d) => d.id).join(", ")}`, dispositions };
   }
+  const threshold = input.threshold;
+  if (threshold === null) return { verdict: "admit", reason: "no finding requires a repair", dispositions };
   const low = answered.filter((score) => {
     const min = lowest(score.scores);
-    return min === null || min < input.threshold;
+    return min === null || min < threshold;
   });
   if (low.length > 0) {
     return {
@@ -341,6 +348,7 @@ ${section("Brief", input.brief)}\
 ${targetSection(input.target, input.material)}`;
 
 export const synthesisBrief = (input: {
+  readonly batch?: boolean;
   readonly target: Target;
   readonly material: string;
   readonly brief: string;
@@ -371,8 +379,10 @@ Return { dispositions, conflict, summary }:
     purpose, not normal use by a person or an agent) is discarded, unless the damage would be grave
     and unrecoverable, such as lost data.
   - Duplicates: include or keep one, discard the rest with reason "duplicate of <id>".
-  - followUp: null, unless you discard a finding that the evidence confirms as a real defect outside
-    this target's scope (it is already on the base, or it belongs to other work). Then one or two
+  - followUp: ${input.batch ? `discard confirmed minors without an explicit requirement and keep them as follow-ups.
+    For an included minor, cite the explicit obligation in requirement. Also keep real defects outside
+    this target's scope as follow-ups. Otherwise use null. Give one or two` : `null, unless you discard a finding that the evidence confirms as a real defect outside
+    this target's scope (it is already on the base, or it belongs to other work). Then one or two`}
     sentences that later work can act on: what is wrong, where, and the consequence. A defect the
     brief already records for later gets no followUp.
 - conflict: null, unless the brief cannot be met as written: meeting one of its requirements would

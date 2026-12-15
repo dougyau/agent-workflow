@@ -68,6 +68,13 @@ const git = async (cwd: string, args: string[]) => {
   return result.stdout;
 };
 
+/** The committed range is also enough to retrieve the patch when it won't fit inline. */
+export const committedDiff = async (checkout: string, range: string) => {
+  const args = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", range, "--"];
+  const diff = await git(checkout, args);
+  return diff.length > MAX_DIFF ? `Read the full patch with git ${args.join(" ")}` : `\`\`\`diff\n${diff}\n\`\`\``;
+};
+
 /**
  * The diff of the checkout against `base`, untracked files listed, or a stat when it is too big.
  * With `ignoredSince`, also the ignored files that changed since then: work kept out of git.
@@ -99,7 +106,8 @@ export interface RoundInput {
   readonly brief: string;
   readonly members: ReadonlyArray<Core.ModelChoice>;
   readonly synthesizer?: Core.ModelChoice;
-  readonly threshold: number;
+  /** Committed Ralph batches use findings alone, with diagnostic scores. */
+  readonly threshold: number | null;
   /** For a round after fixes: what earlier rounds admitted, discarded and what changed since. */
   readonly prior?: Core.Prior;
 }
@@ -188,7 +196,7 @@ export const consult = (
     answers.forEach((answer, index) => {
       if (answer.thread) threads[labels[index]] = answer.thread.threadId;
     });
-    const findings = Core.numberFindings(reports);
+    const findings = Core.numberFindings(reports).filter(f => input.threshold !== null || f.severity !== "nit");
     // agent.try exposes a reason string, not a failure code. Match the T3 deadline
     // exactly: cancellations, provider errors and mentions of timeouts are not retries.
     const deadline = "the agent's turn was stopped: it was not done after 1h";
@@ -201,7 +209,7 @@ export const consult = (
     if (findings.length > 0) {
       const model = input.synthesizer ?? input.members[0];
       const compose = (material: string) =>
-        Core.synthesisBrief({ target, material, brief: input.brief, reports, findings, prior: input.prior },
+        Core.synthesisBrief({ target, material, brief: input.brief, reports, findings, prior: input.prior, batch: input.threshold === null },
           input.providerPrompts ? model.instanceId : undefined);
       let brief = compose(material);
       if (synthesisBudget && brief.length > synthesisBudget.limit) brief = compose(synthesisBudget.description);
