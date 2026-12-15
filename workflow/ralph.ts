@@ -14,13 +14,27 @@ const SPEC_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 type ComplianceReport = typeof Compliance.Type;
 
 /** The obligations a compliance report leaves open, or why the report cannot be trusted. */
-const complianceGaps = (report: ComplianceReport): { gaps: string[] } | { invalid: string } => {
+const complianceGaps = (report: ComplianceReport, planned: number): { gaps: string[] } | { invalid: string } => {
   if (report.verdict === "blocked") return { invalid: `compliance could not check: ${report.summary}` };
   if (report.obligations.length === 0) return { invalid: "compliance returned no obligations" };
   if (report.obligations.every((item) => item.status === "not-applicable")) {
     return { invalid: "compliance found every obligation not applicable" };
   }
-  // The obligations decide, not the verdict the agent wrote.
+  const covered = new Set<number>();
+  for (const row of report.obligations) {
+    if (!row.requirement.trim() || !row.source.trim() || !row.evidence.trim()) {
+      return { invalid: "Every spec obligation needs a requirement, source and evidence." };
+    }
+    for (const ref of row.planRefs) {
+      if (!Number.isInteger(ref) || ref < 1 || ref > planned) return { invalid: "Invalid plan obligation reference" };
+      covered.add(ref);
+    }
+  }
+  if (covered.size !== planned) return { invalid: "Missing coverage of planned obligations" };
+  if (report.verdict === "gaps" && !report.obligations.some(row => row.status === "gap")) {
+    return { invalid: "Compliance reported gaps without identifying them" };
+  }
+  // A gap in the inventory always blocks automatic completion.
   return {
     gaps: report.obligations
       .filter((item) => item.status === "gap")

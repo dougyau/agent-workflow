@@ -52,13 +52,13 @@ test("standalone and Ralph reviews use high reasoning effort with or without mod
     assert.deepEqual(reviewSettings(file, {}).members, batch.final.members);
     assert.deepEqual(batch.review.synthesizer, null);
     assert.deepEqual(batch.taskFallback, opus);
-    assert.deepEqual(batch.compliance, astra);
-    assert.deepEqual(batch.final.synthesizer, DEFAULTS.ralph.dispatcher);
+    assert.deepEqual(batch.compliance, opus);
+    assert.deepEqual(batch.final.synthesizer, astra);
   }
 });
 
 test("v4 batch models can change independently of final review and an explicit worker stays fixed", () => {
-  const [opus, astra, neon] = DEFAULTS.review.members;
+  const [, astra, neon] = DEFAULTS.review.members;
   const models = ralphModelsV4({
     ralph: { taskMembers: [astra, neon], taskSynthesizer: neon, compliance: neon },
   }, { worker: DEFAULTS.ralph.worker });
@@ -66,6 +66,6 @@ test("v4 batch models can change independently of final review and an explicit w
   assert.deepEqual(models.review.members, [astra, neon]);
   assert.equal(models.review.synthesizer, neon);
   assert.equal(models.compliance, neon);
-  assert.equal(models.final.synthesizer, opus);
+  assert.equal(models.final.synthesizer, astra);
   assert.deepEqual(models.final.members, DEFAULTS.review.members);
 });

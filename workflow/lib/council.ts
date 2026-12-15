@@ -1,5 +1,6 @@
 // One council round as workflow primitives: members in parallel, then a synthesis.
 // Call it from a workflow body with a unique `prefix` per round; it names its steps after it.
+import { Compliance } from "./schemas.ts";
 import * as Core from "./council-core.ts";
 import { deliver, messageLimit, verifyAgent } from "./delivery.ts";
 import { runCommand } from "./exec.ts";
@@ -8,7 +9,7 @@ import { io } from "./io.ts";
 
 const { agent, step } = T3;
 
-const Finding = Schema.Struct({
+const findingFields = {
   dimension: Schema.Literals(["completeness", "correctness", "scope"]),
   severity: Schema.Literals(["blocker", "major", "minor", "nit"]),
   file: Schema.optional(Schema.String),
@@ -16,7 +17,7 @@ const Finding = Schema.Struct({
   claim: Schema.String,
   evidence: Schema.String,
   fix: Schema.optional(Schema.String),
-});
+};
 
 export const Scores = Schema.Struct({
   completeness: Schema.Number,
@@ -24,11 +25,17 @@ export const Scores = Schema.Struct({
   scope: Schema.Number,
 });
 
-export const MemberReport = Schema.Struct({
+const memberFields = {
   scores: Schema.NullOr(Scores),
   summary: Schema.String,
-  findings: Schema.Array(Finding),
-});
+  findings: Schema.Array(Schema.Struct(findingFields)),
+};
+export const MemberReport = Schema.Struct(memberFields);
+const finalFields = { ...memberFields, findings: Schema.Array(Schema.Struct({
+  ...findingFields, requirement: Schema.NullOr(Schema.String), reproduction: Schema.NullOr(Schema.String),
+})) };
+const FinalMember = Schema.Struct(finalFields);
+const FinalReviewer = Schema.Struct({ ...finalFields, compliance: Compliance });
 
 const synthesisSchema = (batch: boolean) => Schema.Struct({
   dispositions: Schema.Array(
@@ -99,6 +106,7 @@ const diffMaterial = async (checkout: string, base: string, ignoredSince?: numbe
 };
 
 export interface RoundInput {
+  readonly audit?: { index: number; brief: string };
   readonly providerPrompts?: boolean;
   /** Registered T3 project (id or folder) the agents run in. */
   readonly project: string;
@@ -116,6 +124,9 @@ export interface RoundInput {
 }
 
 export interface RoundResult {
+  readonly confirmed?: string[];
+  readonly compliance?: typeof Compliance.Type;
+  readonly auditError?: string;
   readonly verdict: Core.Verdict;
   readonly reason: string;
   readonly scores: ReadonlyArray<Core.MemberScore>;
@@ -159,9 +170,19 @@ export const consult = (
     const messages: string[] = [];
     for (const [index, member] of input.members.entries()) {
       // Generic rounds share a single delivery step, including on replay.
-      if (!input.providerPrompts && index > 0) break;
-      const message = memberMessage(input, material, member);
-      const name = input.providerPrompts ? `${prefix}-member-${index + 1}` : prefix;
+      if (!input.providerPrompts && !input.audit && index > 0) break;
+      let message = memberMessage(input, material, member);
+      if (input.audit) message += `
+For each finding set requirement to the exact violated requirement or null if none.
+Set reproduction only for an in-scope major or blocker you independently reproduced at the cited
+file and line. Give the exact command or input and observed failure, without variable timing or paths.
+Use null for unverified, disputed or previously discarded issues. Do not run extra builds to fill it.`;
+      if (index === input.audit?.index) {
+        message += `\n\nAdditional mandatory assignment. Return the following report in the compliance field
+alongside scores, summary and findings. Record spec gaps in compliance even if outside the review delta.
+${input.audit.brief}`;
+      }
+      const name = input.providerPrompts || input.audit ? `${prefix}-member-${index + 1}` : prefix;
       if (!input.briefDir && message.length > messageLimit) {
         return yield* T3.stop(`Review member ${index + 1} exceeds ${messageLimit} characters. Reference checkout paths instead of pasting content into the brief or target.material.`);
       }
@@ -177,13 +198,15 @@ export const consult = (
           interactionMode: "plan",
           title: `council ${prefix}: ${labels[index]}`,
           brief: messages[index] ?? messages[0],
-          returns: MemberReport,
+          returns: input.audit?.index === index ? FinalReviewer : input.audit ? FinalMember : MemberReport,
           timeout: "1 hour",
         }),
       ),
       { concurrency: input.members.length },
     );
 
+    const auditor = input.audit && answers[input.audit.index];
+    const compliance = auditor?.outcome === "done" ? (auditor.value as typeof FinalReviewer.Type).compliance : undefined;
     const reports = answers.map((answer, index) => ({
       member: labels[index],
       report: answer.outcome === "done" ? (answer.value as Core.MemberReport) : null,
@@ -199,14 +222,21 @@ export const consult = (
     });
     const findings = Core.numberFindings(reports).filter(f => input.threshold !== null || f.severity !== "nit");
 
-    let dispositions: ReadonlyArray<Core.Disposition> | null = [];
+    const { direct, pending } = input.audit
+      ? Core.finalDecisions(findings, new Map(input.members.flatMap((m, i) =>
+          scores[i].scores ? [[labels[i], m.instanceId] as const] : [])))
+      : { direct: [], pending: findings };
+    let dispositions: ReadonlyArray<Core.Disposition> | null = direct;
     let conflict: string | null = null;
     let summary = reports.map(({ member, report }) => `${member}: ${report?.summary ?? "did not answer"}`).join("\n");
     let synthesisError: string | undefined;
-    if (findings.length > 0 && (input.threshold !== null || scores.filter(s => s.scores).length >= Core.MIN_PROVIDERS)) {
+    if (pending.length > 0 && (input.threshold !== null || scores.filter(s => s.scores).length >= Core.MIN_PROVIDERS)) {
       const model = input.synthesizer ?? input.members[0];
-      let brief = Core.synthesisBrief({ target, material, brief: input.brief, reports, findings, prior: input.prior, batch: input.threshold === null },
-          input.providerPrompts ? model.instanceId : undefined);
+      const arbitration = !!input.audit;
+      let brief = Core.synthesisBrief({
+        target, arbitration, material: arbitration ? "" : material, brief: input.brief,
+        reports, findings: pending, prior: input.prior, batch: input.threshold === null,
+      }, input.providerPrompts ? model.instanceId : undefined);
       if (input.briefDir) brief = yield* deliver(`${prefix}-synthesis`, input.briefDir, brief);
       else if (brief.length > messageLimit) {
         synthesisError = `Review synthesis exceeds ${messageLimit} characters. Shorten the brief or reference checkout paths and retry.`;
@@ -223,7 +253,7 @@ export const consult = (
       });
       if (synthesis?.outcome === "done") {
         const value = synthesis.value as { dispositions: Core.Disposition[]; conflict: string | null; summary: string };
-        dispositions = value.dispositions;
+        dispositions = [...direct, ...value.dispositions.filter(d => pending.some(f => f.id === d.id))];
         conflict = value.conflict;
         summary = value.summary;
         threads.synthesis = synthesis.thread.threadId;
@@ -248,6 +278,12 @@ export const consult = (
       mutated: checked.mutated,
       synthesisError,
     });
-    const result: RoundResult = { ...decision, scores, findings, summary, threads };
+    const result: RoundResult = {
+      ...decision, scores, findings, summary, threads,
+      ...(decision.verdict === "incomplete" && !checked.mutated && direct.length
+        ? { confirmed: Core.includedFindings({ findings, dispositions: direct, verdict: decision.verdict }) } : {}),
+      ...(compliance ? { compliance } : {}),
+      ...(auditor?.outcome === "failed" ? { auditError: auditor.reason } : {}),
+    };
     return result;
   });

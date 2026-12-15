@@ -117,10 +117,10 @@ Each agent role takes its model from, in order: the run's input, then
 | --- | --- | --- |
 | `ralph` | `dispatcher` (writes only its answer file) | Claude Opus 5.5, high |
 | `ralph` | `worker` (full access) | GPT-6.3 Astra, medium → medium → high in v4 |
-| `ralph` | `compliance` (plan mode, final phase) | GPT-6.3 Astra, high |
+| `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.5, high |
 | `ralph` ordinary batches | `ralph.taskMembers` | Gemini 4 Neon high, with Opus high as `ralph.taskFallback` |
 | Standalone `review`, high-risk batches and final review | `review.members` | Opus and Astra plus Gemini 4 Neon via Antigravity, all high |
-| Ralph v4 | High-risk and final synthesis | Opus high |
+| Ralph v4 | High-risk and final synthesis | Astra high |
 | Standalone `review` | `synthesizer` | `null`: the first member |
 | Standalone `review` | `threshold` (every question) | 10 |
 | `architecture` | `authors` (exactly two) | Claude Opus 5.5, high, and GPT-6.3 Astra, medium |
@@ -189,13 +189,24 @@ t3 workflow start ralph --key <spec-id> \
    accepted findings together. Ralph reruns the affected gates and gives
    the reviewer the repair diff to check.
 4. At the end Ralph runs all acceptance commands, then reviews branch
-   integration and checks spec compliance independently in parallel.
+   integration. Opus also audits the entire original spec in its final
+   council turn. It derives obligations from the spec, including anything
+   the planner missed, then maps evidence back to every planned obligation.
+   An empty backlog only triggers verification. Missing coverage or evidence
+   blocks completion, and synthesis cannot dismiss spec gaps. A custom
+   compliance model takes its provider’s seat or joins if absent.
    The first final council reviews the entire branch diff. After repairs,
    including those assigned by a replan, it checks the delta from the last
    completed final review, affected callers and integration risks. It can
    inspect the full range as needed. Retries retain the original range.
    Journal replay restores the range. A fresh run starts with the full diff.
    Acceptance and compliance still cover the entire spec at each closure.
+   Final technical review sends minors explicitly marked as lacking a requirement
+   to follow-ups. Two providers reporting the same reproduced major or blocker
+   (same location, claim, dimension, severity, requirement and reproduction)
+   trigger one repair. Astra arbitrates remaining findings using the Git range,
+   scope and evidence, without another copy of the patch or member summaries.
+   The original spec audit remains independent of these decisions.
    A single batch uses that final review once. For multi-batch work, the
    planner routes integration findings to tasks with the relevant gates.
    Confirmed gaps survive a failure of the other verification.

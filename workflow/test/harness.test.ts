@@ -234,8 +234,8 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
     return { status: "complete", work: file, remaining: [] };
   };
   const verified = { verdict: "gaps", summary: "Missing hint", obligations: [
-    { requirement: "Greeting", source: "Greeting", status: "fulfilled", evidence: "message" },
-    { requirement: "Show hint", source: "UI", status: "gap", evidence: "No hint", unchangedMinor: 1 },
+    { requirement: "Greeting", planRefs: [1], source: "Greeting", status: "fulfilled", evidence: "message" },
+    { requirement: "Show hint", planRefs: [], source: "UI", status: "gap", evidence: "No hint", unchangedMinor: 1 },
   ] };
   const current = await loadWorkflow("../ralph.ts");
   assert.equal(current.version, 4);
@@ -278,8 +278,8 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
     ...council("batch-3-2"),
     "batch-3-2-member-3": { scores, summary: "ok", findings: [] },
     ...council("final-4-1"),
-    "final-4-1-compliance": { outcome: "failed", reason: "503 temporarily unavailable" },
-    "final-4-1-compliance-retry": verified,
+    "final-4-1-member-1": { outcome: "failed", reason: "503 temporarily unavailable" },
+    "final-4-1-member-1-retry": { scores, summary: "ok", findings: [], compliance: verified },
     "final-4-1-deviations": { choice: "accept", reason: "Help is sufficient" },
   });
   await run.run({ after: "batch-3-1-repair-commit" });
@@ -315,7 +315,7 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
     writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
       changes: [{ kind: "add", reason: "Greeting", task: next }],
       acceptance: task.gates, guide: null, reason: "Greeting", select: next.id,
-      obligations: [{ requirement: "Greeting and help", source: "Spec", tasks: [next.id] }],
+      obligations: [{ requirement: "Greeting", source: "Spec", tasks: [next.id] }],
       assignments: [{ id: next.id, component: "cli", highRisk: false }],
     }));
     return { summary: "ready" };
@@ -324,28 +324,52 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
     writeFileSync(join(worktree, file), "hello\n");
     return { status: "complete", work: file, remaining: [] };
   };
-  const help = { requirement: "Help", source: "Spec", status: "gap", evidence: "Missing help file" };
+  const help = { planRefs: [], requirement: "Help", source: "Spec", status: "gap", evidence: "Missing help file" };
   const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
     "planner-1": plan(task), "task-1-worker-1": write("message"),
     ...council("final-1-1"),
     "final-1-1-member-1": { scores, summary: "Suggestion", findings: [
-      { severity: "minor", dimension: "scope", claim: "Use uppercase", evidence: "Lowercase greeting" },
-    ] },
-    "final-1-1-compliance": { verdict: "gaps", summary: "Missing help", obligations: [help] },
+      { severity: "minor", dimension: "scope", claim: "Use uppercase", evidence: "Lowercase greeting", requirement: "Greeting", reproduction: null },
+    ], compliance: {
+      verdict: "gaps", summary: "Missing help", obligations: [
+        { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" }, help,
+      ],
+    } },
     "planner-2": plan({ ...task, id: "help", gates: [{ id: "help", command: "test -f help" }] }),
     "task-2-worker-1": write("help"),
     ...council("final-2-1"),
-    "final-2-1-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
-      { ...help, status: "fulfilled", evidence: "help exists" },
+    "final-2-1-member-1": { scores, summary: "ok", findings: [], compliance: {
+      verdict: "fulfilled", summary: "ok", obligations: [
+        { ...help, status: "fulfilled", evidence: "help exists" },
+      ],
+    } },
+    "final-2-1-incomplete": { choice: "retry" },
+    ...council("final-2-2"),
+    "final-2-2-member-3": { scores, summary: "optional", findings: [
+      { severity: "minor", dimension: "scope", claim: "Shorten help", evidence: "Verbose", requirement: null, reproduction: null },
     ] },
+    "final-2-2-member-1": { scores, summary: "ok", findings: [], compliance: {
+      verdict: "fulfilled", summary: "ok", obligations: [
+        { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" },
+        { ...help, status: "fulfilled", evidence: "help exists" },
+      ],
+    } },
   });
   await run.run({ before: "planner-2" });
   const saved = JSON.parse(readFileSync(B.fileOf(worktree, "hello"), "utf8"));
   assert.equal(saved.discardedFindings[0].reason, "The requested greeting is lowercase");
   assert.equal(saved.discardedFindings[0].head, git("rev-parse", "greeting"));
   assert.equal((await run.run()).outcome, "complete");
+  assert.match(run.trace.find(e => e.name === "final-2-1-incomplete").data.reason, /Missing coverage/);
+  const arbitration = run.trace.find(e => e.name === "final-1-1-synthesis");
+  assert.equal(arbitration.model.instanceId, "codex");
+  assert.match(arbitration.brief, /Use uppercase/);
+  assert.doesNotMatch(arbitration.brief, /diff --git|Member summaries|Missing help file/);
+  assert.equal(run.journal.has("final-2-2-synthesis"), false);
+  assert.ok(JSON.parse(readFileSync(B.fileOf(worktree, "hello"), "utf8")).followUps.includes("Shorten help"));
+  assert.match(run.trace.find(e => e.name === "final-2-1-member-1").brief, /Greeting and help/);
   assert.match(run.journal.get("final-1-1-prepare"), /b\/message/);
   assert.match(run.journal.get("final-2-1-prepare"), /b\/help/);
   assert.doesNotMatch(run.journal.get("final-2-1-prepare"), /b\/message/);
-  assert.match(run.trace.find(e => e.name === "final-2-1-member-1").brief, /Missing help file/);
+  assert.match(run.trace.find(e => e.name === "final-2-1-member-2").brief, /Missing help file/);
 });

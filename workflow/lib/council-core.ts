@@ -17,6 +17,8 @@ export interface Finding {
   readonly claim: string;
   readonly evidence: string;
   readonly fix?: string;
+  readonly requirement?: string | null;
+  readonly reproduction?: string | null;
 }
 
 export interface MemberReport {
@@ -93,6 +95,31 @@ export const numberFindings = (
   reports.flatMap(({ member, report }, index) =>
     (report?.findings ?? []).map((finding, n) => ({ ...finding, id: `m${index + 1}-${n + 1}`, member })),
   );
+
+export const optionalMinor = (f: Finding) => f.severity === "minor" && !f.requirement?.trim();
+
+/** Only final reviews attest a reproduction or explicitly mark a minor as optional. */
+export function finalDecisions(findings: readonly NumberedFinding[], providers: ReadonlyMap<string, string>) {
+  const direct: Disposition[] = [];
+  const pending: NumberedFinding[] = [];
+  for (const f of findings) {
+    if (optionalMinor(f)) {
+      direct.push({ id: f.id, decision: "discard", classification: "related-improvement",
+        requirement: null, reason: "No explicit requirement", followUp: f.claim + where(f) });
+      continue;
+    }
+    const peers = findings.filter(g => !optionalMinor(g) && g.file === f.file && g.line === f.line);
+    if ((f.severity === "major" || f.severity === "blocker") && f.file?.trim() && f.line && f.line > 0
+      && f.claim.trim() && f.reproduction?.trim() && peers.every(g => g.reproduction === f.reproduction &&
+        g.claim === f.claim && g.requirement === f.requirement && g.dimension === f.dimension && g.severity === f.severity && g.evidence.trim())
+      && new Set(peers.map(g => providers.get(g.member)).filter(Boolean)).size >= MIN_PROVIDERS) {
+      const first = peers[0];
+      direct.push({ id: f.id, decision: first === f ? "include" : "discard", classification: "scoped-defect",
+        requirement: f.requirement ?? null, reason: first === f ? "Independently reproduced: " + f.reproduction : "duplicate of " + first.id });
+    } else pending.push(f);
+  }
+  return { direct, pending };
+}
 
 /**
  * Decide the round. Evidence decides through the dispositions; scores only gate admission.
@@ -346,6 +373,7 @@ ${section("Brief", input.brief)}\
 ${targetSection(input.target, input.material)}`;
 
 export const synthesisBrief = (input: {
+  readonly arbitration?: boolean;
   readonly batch?: boolean;
   readonly target: Target;
   readonly material: string;
@@ -358,6 +386,7 @@ You are the synthesizer of a review council. ${input.reports.length} members fro
 reviewed the same target independently. You are read-only: do not edit files, commit, or delegate.
 
 ${investigation("synthesis", provider)}\
+${input.arbitration ? "Arbitrate only the listed findings. Inspect the referenced Git range and relevant paths as needed. Spec gaps are handled separately.\n" : ""}\
 Check every finding against the code in this checkout yourself. Evidence decides, not how many
 members raised it: two members agreeing is not proof, and a split is not a tie to break by preference.
 
@@ -401,7 +430,7 @@ ${skills([
 ], provider)}\
 ${earlierRounds(input.prior, `Keep the decision an earlier round made on the same claim: what it discarded stays discarded, unless a member brings evidence that round did not have or the changes since made the claim true; say which in reason. What it admitted and the changes fixed is no longer a finding.`)}\
 ${section("Findings", JSON.stringify(input.findings, null, 2))}\
-${section(
+${input.arbitration ? "" : section(
   "Member summaries",
   input.reports
     .map(({ member, report }) => `- ${member}: ${report ? `${scoreText(report.scores)}. ${report.summary}` : "did not answer"}`)

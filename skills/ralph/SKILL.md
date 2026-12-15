@@ -10,9 +10,15 @@ selects ready tasks in dependency order and replans on exceptions. Ralph
 commits each worker's change after its gates pass. Ralph reviews up to
 three related commits at a time, closing the batch at about 500 changed
 lines. High-risk tasks get their own review. Neon reviews ordinary batches
-alone. Opus takes over once if the call fails, except on cancellation or a potentially active turn. Opus plans, reviews
-high-risk and final changes with Astra and Neon, and synthesizes those reviews. After full acceptance,
-the final branch review and Astra’s independent compliance check run in parallel.
+alone. Opus takes over once if the call fails, except on cancellation or a potentially active turn. Opus plans and reviews
+high-risk and final changes with Astra and Neon. Astra synthesizes high-risk
+reviews. At closure, minors without a requirement go to follow-ups. Matching
+major or blocker reproductions from two providers go directly to repair.
+Astra arbitrates only unresolved findings against the checkout.
+After full acceptance, Opus checks every obligation of the original spec in its final council turn.
+An empty backlog only triggers that check. Require evidence for every obligation,
+including any the planner missed, and coverage of every planned requirement.
+With review disabled, this audit still runs separately.
 A single batch needs only the final review. Each run starts final review
 with the whole branch diff. After a repair or replan, the council checks
 the repair delta and integration risks. Acceptance and compliance stay
