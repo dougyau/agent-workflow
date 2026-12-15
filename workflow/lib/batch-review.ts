@@ -84,6 +84,11 @@ export const batchReview = (prefix: string, input: Batch) =>
         const message = `Review the committed diff ${range} independently. Do not edit files or delegate.
 ${brief(input)}
 ${taskHistory}
+Check what this diff could remove or reuse: speculative abstractions, duplicate logic,
+unnecessary work and tests that repeat existing coverage. Cite the location, the simpler
+alternative and how behavior and required coverage survive. Skip style preferences.
+Put concrete simplifications in followUps unless they fix a demonstrated defect or
+explicit requirement violation. Never request a rewrite solely to reduce line count.
 Return blocked with a reason if you cannot verify the change. Otherwise report only concrete
 in-scope defects with evidence, location and a minimal fix. For a minor cite the exact violated
 requirement in requirement. Put unrelated improvements in followUps. No scores or synthesis.
