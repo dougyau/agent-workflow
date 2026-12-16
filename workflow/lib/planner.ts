@@ -15,7 +15,8 @@ const Coverage = Schema.Struct({
   checkpoints: Schema.optional(Schema.Array(Schema.Struct({ gate: Schema.String, after: Schema.Array(Schema.String) }))),
 });
 
-export type Plan = typeof Coverage.Type;
+// Journal the limits with the plan so a replay keeps the original batch boundaries.
+export type Plan = typeof Coverage.Type & { limits?: { tasks: number; lines: number } };
 
 export function nextTask(backlog: B.Backlog) {
   const done = new Set(backlog.tasks.filter(t => t.status === "done").map(t => t.id));
@@ -93,8 +94,11 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
 - obligations: [{requirement, source, tasks: [task IDs]}] for every spec obligation, including work
   already done. Cite the source. Map each to one or more done or pending tasks. Cover every pending task.
 - assignments: [{id, component, highRisk}] exactly once per pending task. Use the same component
-  for related work. Set highRisk to true for security, persistence, migration, concurrency and public API
-  changes, otherwise false.
+  for related work. Reassess every pending task on each plan, including inherited and split tasks.
+  Never copy risk from the component, parent or neighboring tasks. Set highRisk only when the
+  expected production change affects security, persistence, migrations, concurrency or a public API.
+  Auditing tests of those systems, collecting evidence or documenting results alone is ordinary.
+  Honor concrete worker escalations while the sensitive change is still required.
 - checkpoints: optional [{gate, after: [task IDs]}] for acceptance gates useful at batch boundaries.
   Name each by acceptance gate ID once, listing all prerequisite tasks. Leave final-only gates out.
 
@@ -133,7 +137,7 @@ ${investigation("dispatcher", provider)}${skills([
           const raw = JSON.parse(await readFile(file, "utf8"));
           const selection = Schema.decodeUnknownSync(Selection)(raw) as B.Selection;
           const { obligations, assignments, checkpoints } = Schema.decodeUnknownSync(Coverage)(raw);
-          const plan = { obligations, assignments, ...(checkpoints ? { checkpoints } : {}) };
+          const plan = { obligations, assignments, limits: { tasks: 6, lines: 1000 }, ...(checkpoints ? { checkpoints } : {}) };
           const applied = B.applySelection(backlog, selection, specDigest, cycle);
           if (!applied.ok) return { error: applied.reason };
           const error = problem(applied.backlog, plan);
