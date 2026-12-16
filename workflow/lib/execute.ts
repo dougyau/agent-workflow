@@ -86,7 +86,7 @@ export function execute(prefix: string, input: Input) {
       const result = answer.value as B.WorkerResult;
       if (result.status === "escalate") {
         const why = `High risk for ${ids.join(", ")}: ${result.work}`;
-        if (input.highRisk || repair) return problem(why, "gaps");
+        if (input.highRisk && !repair) return problem(why, "gaps");
         return { backlog: input.backlog, head, problem: why, escalate: true } as Result;
       }
       if (result.status === "blocked") return problem(result.remaining.join("\n") || result.work, "blocked");

@@ -142,6 +142,11 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
             await resetToHead(worktree, branch, head);
             return restoreRecords(worktree, records);
           }));
+          if (result.escalate && repair) {
+            // Carry the diagnosis into finalGaps even when this is the last cycle.
+            repair.findings.push(result.problem);
+            return false;
+          }
           if (result.escalate) {
             const id = tasks[0];
             schedule = { ...schedule!, assignments: schedule!.assignments.map(a =>
@@ -320,7 +325,7 @@ Always report actual unmet obligations and explain why the previous rationale do
           yield* decide(key + "-incomplete", issue.filter(Boolean).join("\n"));
           continue;
         }
-        const fixes = roundResult?.fixes ?? [];
+        const fixes = [...(roundResult?.fixes ?? [])];
         if (localRepair && fixes.length && !checked.gaps.length && ids.length && repairs < (payload.maxRepairs ?? 2)) {
           base = head;
           previous = fixes.join("\n");
