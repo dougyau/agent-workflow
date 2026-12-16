@@ -174,8 +174,16 @@ t3 workflow start ralph --key <spec-id> \
    in backlog order. A blocked task, exhausted repairs or a final gap
    can bring the planner back.
 2. A worker implements one task. Ralph runs its gates and commits passing
-   work. It groups up to three tasks in one component, closing the batch at
-   about 500 changed lines. High-risk tasks get a separate review.
+   work. New plans group up to six tasks in one component. A batch closes
+   after a commit brings the cumulative diff to 1,000 changed lines or more.
+   Replays keep the limits recorded at planning time.
+   The planner reassesses each pending task by its expected changes. Tests of
+   sensitive code alone are ordinary. Changes to security, persistence,
+   migrations, concurrency or public APIs get an isolated review.
+   Before making such a change, an ordinary worker can return `escalate`.
+   Ralph discards the attempt, reviews any preceding batch and retries the
+   task separately with the reason and adaptive high effort. Escalating a
+   batch repair sends the findings and reason back to planning.
 3. At a batch boundary Ralph runs applicable acceptance commands and the
    reviewer checks the committed range. A single reviewer sends scoped
    blockers, majors and minors with a cited requirement straight to repair.

@@ -14,7 +14,7 @@ import { investigation, skills } from "./skills.ts";
 import { configureEffort } from "./worker-effort.ts";
 
 type Thread = { threadId: string };
-type Result = { backlog: B.Backlog; head: string; thread?: Thread; problem?: string; blocked?: boolean; stalled?: boolean };
+type Result = { backlog: B.Backlog; head: string; thread?: Thread; problem?: string; escalate?: boolean; blocked?: boolean; stalled?: boolean };
 type Input = {
   repo: string; worktree: string; branch: string; head: string; specPath: string; backlog: B.Backlog;
   ids: readonly string[]; cycle: number; worker: ModelChoice; providerPrompts: boolean; maxAttempts: number;
@@ -35,6 +35,9 @@ Before adding a permanent test, identify a realistic product bug it would catch 
 Extend the closest test. If the added value is unclear, verify temporarily. Honor explicitly required tests.
 Run focused checks. Ralph runs the gates.
 Report work with checkable evidence, remaining items and status (complete, continue, gaps if no progress possible, blocked for a human decision).
+${input.highRisk ? "Already high risk. Proceed within scope." : `Before changing security, persistence, migration, concurrency or public API behavior, stop and return
+status "escalate" with the specific change and reason in work. Uncommitted edits will be discarded.
+Auditing or testing those paths alone does not require escalation.`}
 Include a concise commitMessage on completion and any useful findings or handoff.
 ${investigation("worker", provider)}${skills([["ponytail", "keep the change small"], ["verify-behavior", "verify the task"]], provider)}`;
 }
@@ -81,6 +84,11 @@ export function execute(prefix: string, input: Input) {
       if (answer.outcome === "failed") return problem(answer.reason);
       thread = answer.thread;
       const result = answer.value as B.WorkerResult;
+      if (result.status === "escalate") {
+        const why = `High risk for ${ids.join(", ")}: ${result.work}`;
+        if (input.highRisk && !repair) return problem(why, "gaps");
+        return { backlog: input.backlog, head, problem: why, escalate: true } as Result;
+      }
       if (result.status === "blocked") return problem(result.remaining.join("\n") || result.work, "blocked");
       const checked = (yield* T3.step(`${prefix}-gates-${attempt}`, { returns: Json }, io(async () => {
         // Recover a worker's own commits without moving a divergent branch.

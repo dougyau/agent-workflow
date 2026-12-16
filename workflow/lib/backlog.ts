@@ -132,7 +132,7 @@ export interface Selection {
 
 export interface WorkerResult {
   readonly work: string;
-  readonly status: "complete" | "continue" | "gaps" | "blocked";
+  readonly status: "complete" | "continue" | "gaps" | "blocked" | "escalate";
   readonly remaining: ReadonlyArray<string>;
   readonly findings?: ReadonlyArray<string>;
   readonly handoff?: string;

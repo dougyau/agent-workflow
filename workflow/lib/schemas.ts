@@ -102,7 +102,7 @@ export const DispatchDone = Schema.Struct({ summary: Schema.String });
 
 export const WorkerResult = Schema.Struct({
   work: Schema.String,
-  status: Schema.Literals(["complete", "continue", "gaps", "blocked"]),
+  status: Schema.Literals(["complete", "continue", "gaps", "blocked", "escalate"]),
   remaining: Schema.Array(Schema.String),
   findings: Schema.optional(Schema.Array(Schema.String)),
   handoff: Schema.optional(Schema.String),

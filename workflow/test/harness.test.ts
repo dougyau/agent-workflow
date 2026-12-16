@@ -373,3 +373,51 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
   assert.doesNotMatch(run.journal.get("final-2-1-prepare"), /b\/message/);
   assert.match(run.trace.find(e => e.name === "final-2-1-member-2").brief, /Missing help file/);
 });
+
+test("Ralph closes at 1,000 lines or six tasks and isolates a worker escalation across replay", async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const ids = Array.from({ length: 9 }, (_, i) => "part-" + (i + 1));
+  const write = (id: string, lines: number) => () => {
+    writeFileSync(join(worktree, id), "hello\n".repeat(lines));
+    return { status: "complete", work: id, remaining: [] };
+  };
+  const solo = { blocked: false, summary: "OK", findings: [], followUps: [] };
+  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
+    "planner-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+        changes: ids.map(id => ({ kind: "add", reason: "Greeting", task: { ...task, id,
+          gates: [{ id: "text", command: "grep -x hello " + id }] } })),
+        acceptance: [{ id: "all", command: "test ! -e draft && test -f part-9" }],
+        guide: null, reason: "Greeting", select: ids[0],
+        obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
+        assignments: ids.map(id => ({ id, component: "cli", highRisk: false })),
+      }));
+      return { summary: "ready" };
+    },
+    ...Object.fromEntries(ids.slice(0, 8).map((id, i) => [`task-${i + 1}-worker-1`, write(id, i ? 150 : 1000)])),
+    "batch-1-1-member-1": solo, "batch-7-1-member-1": solo, "batch-9-1-member-1": solo,
+    "task-9-worker-1": () => {
+      writeFileSync(join(worktree, "draft"), "partial");
+      return { status: "escalate", work: "Change public greeting signature", remaining: [] };
+    },
+    "task-10-worker-1": write("part-9", 1),
+    ...council("batch-10-1"), "batch-10-1-member-3": { scores, summary: "ok", findings: [] },
+    ...council("final-11-1"),
+    "final-11-1-member-1": { scores, summary: "ok", findings: [], compliance: {
+      verdict: "fulfilled", summary: "ok", obligations: [
+        { requirement: "Greeting", source: "Spec", planRefs: [1], status: "fulfilled", evidence: "all parts" },
+      ],
+    } },
+  });
+  await run.run({ after: "task-9-discard" });
+  assert.equal((await run.run()).outcome, "complete");
+  const retry = run.trace.find(e => e.name === "task-10-worker-1");
+  assert.match(retry.brief, /Change public greeting signature/);
+  assert.equal(retry.model.options[0].value, "high");
+  assert.deepEqual(run.trace.filter(e => /^batch-\d+-1-member-1$/.test(e.name)).map(e => e.name),
+    [1, 7, 9, 10].map(n => `batch-${n}-1-member-1`));
+  assert.doesNotMatch(run.journal.get("batch-10-1-prepare"), /part-8/);
+});

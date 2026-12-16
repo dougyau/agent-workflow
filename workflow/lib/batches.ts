@@ -142,6 +142,19 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
             await resetToHead(worktree, branch, head);
             return restoreRecords(worktree, records);
           }));
+          if (result.escalate && repair) {
+            // Carry the diagnosis into finalGaps even when this is the last cycle.
+            repair.findings.push(result.problem);
+            return false;
+          }
+          if (result.escalate) {
+            const id = tasks[0];
+            schedule = { ...schedule!, assignments: schedule!.assignments.map(a =>
+              a.id === id ? { ...a, highRisk: true } : a) };
+            backlog = { ...backlog, plan: schedule, handoffs: { ...backlog.handoffs,
+              [id]: [backlog.handoffs[id], result.problem].filter(Boolean).join("\n") } };
+            return false;
+          }
           reason = result.problem;
           const stalled = result.stalled && B.find(backlog, tasks[0])!.progress.stalls >= B.DECIDE_AFTER_STALLS;
           if (result.blocked || stalled) yield* decide(prefix + "-blocked", reason, "blocked");
@@ -173,10 +186,11 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         } else {
           ids.push(task.id);
           const next = nextTask(backlog);
-          if (cycle < limit() && next && ids.length < 3 && !assignment(task.id).highRisk && !assignment(next.id).highRisk &&
+          const limits = schedule!.limits ?? { tasks: 3, lines: 500 };
+          if (cycle < limit() && next && ids.length < limits.tasks && !assignment(task.id).highRisk && !assignment(next.id).highRisk &&
               assignment(task.id).component === assignment(next.id).component) {
             const lines = yield* step(`lines-${cycle}`, { returns: Schema.Number }, io(() => changedLines(worktree, base, head)));
-            if (lines < 500) continue;
+            if (lines < limits.lines) continue;
           }
         }
       }
@@ -311,7 +325,7 @@ Always report actual unmet obligations and explain why the previous rationale do
           yield* decide(key + "-incomplete", issue.filter(Boolean).join("\n"));
           continue;
         }
-        const fixes = roundResult?.fixes ?? [];
+        const fixes = [...(roundResult?.fixes ?? [])];
         if (localRepair && fixes.length && !checked.gaps.length && ids.length && repairs < (payload.maxRepairs ?? 2)) {
           base = head;
           previous = fixes.join("\n");

@@ -8,8 +8,12 @@ description: Start the ralph loop, a durable T3 Code workflow that implements a 
 Ralph runs as a durable T3 Code workflow. V4 plans the backlog once,
 selects ready tasks in dependency order and replans on exceptions. Ralph
 commits each worker's change after its gates pass. Ralph reviews up to
-three related commits at a time, closing the batch at about 500 changed
-lines. High-risk tasks get their own review. Neon reviews ordinary batches
+six related tasks at a time, closing the batch at about 1,000 changed
+lines. Each plan reassesses pending tasks by the behavior they will change.
+An ordinary worker can return `escalate` before a sensitive change. Ralph
+discards that attempt and retries the task in isolation after reviewing
+earlier commits. Escalated repairs return to planning. High-risk tasks get
+their own review. Neon reviews ordinary batches
 alone. Opus takes over once if the call fails, except on cancellation or a potentially active turn. Opus plans and reviews
 high-risk and final changes with Astra and Neon. Astra synthesizes high-risk
 reviews. At closure, minors without a requirement go to follow-ups. Matching
