@@ -42,7 +42,7 @@ the delta for concrete risks. For context use git diff ${backlog.base}..${input.
 Read the relevant requirements and exclusions in ${JSON.stringify(input.specPath)}.
 Consult ${JSON.stringify(B.fileOf(input.worktree, backlog.specId))} for task details, gate commands and recorded follow-ups.
 ${backlog.guide ?? ""}
-${backlog.human.join("\n")}
+${B.humanNotes(backlog).join("\n")}
 ${backlog.records?.length ? "Inspect required outputs outside Git: " + backlog.records.join(", ") : ""}
 
 Scores are diagnostic. Require repairs for concrete scoped blockers and majors, including scope regressions.

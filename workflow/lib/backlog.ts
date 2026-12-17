@@ -472,14 +472,33 @@ export const recordFinalGaps = (backlog: Backlog, gaps: ReadonlyArray<string>): 
   finalGaps: gaps.map((gap) => clip(gap)),
 });
 
+// Human notes carry rulings the planner must follow word for word, so they are never clipped.
 export const addHuman = (backlog: Backlog, note: string): Backlog => ({
   ...backlog,
-  human: [...backlog.human, clip(note)],
+  human: [...backlog.human, note],
 });
+
+const HUMAN_INLINE = 4_096;
+// Headers as recordAttempt and acceptance write them; gate ids may contain spaces.
+const GATE_HEADER = /^(?:(?:gate|Acceptance) .+?: \S+ \(exit [^)]*\)|metric: .*|gates did not run)/;
+
+/** Gate output bounded for a human note, keeping every failed gate's header so an answer can still name it. */
+export const boundGateOutput = (text: string, max = 500) => {
+  if (text.length <= max) return text;
+  const kept = clip(text, max);
+  const headers = text.split("\n").map((line) => line.match(GATE_HEADER)?.[0])
+    .filter((header): header is string => !!header && !kept.includes(header)).map((header) => clip(header, 200));
+  return [kept, ...new Set(headers)].join("\n");
+};
+
+/** Human notes for a brief: inline while short, otherwise a pointer so every prompt does not repeat them. */
+export const humanNotes = (backlog: Backlog): ReadonlyArray<string> =>
+  backlog.human.join("\n").length <= HUMAN_INLINE ? backlog.human
+    : [`Human notes are binding rulings. Read every entry of "human" in .ralph/${backlog.specId}.backlog.json and follow them.`];
 
 /** Notes given when a run starts; a note the backlog already has is not added again. */
 export const addNotes = (backlog: Backlog, notes: ReadonlyArray<string>): Backlog =>
-  notes.reduce((next, note) => (next.human.includes(clip(note)) ? next : addHuman(next, note)), backlog);
+  notes.reduce((next, note) => (next.human.includes(note) ? next : addHuman(next, note)), backlog);
 
 export const summary = (backlog: Backlog) => ({
   done: backlog.tasks.filter((task) => task.status === "done").map((task) => task.id),

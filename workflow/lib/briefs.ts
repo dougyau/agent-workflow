@@ -1,5 +1,5 @@
 // Briefs for the ralph loop's agents. An agent sees only its brief and its checkout.
-import type { Backlog, GateRun, WorkerResult } from "./backlog.ts";
+import { humanNotes, type Backlog, type GateRun, type WorkerResult } from "./backlog.ts";
 import { investigation, skills } from "./skills.ts";
 
 const section = (heading: string, body: string) => (body.trim() ? `## ${heading}\n\n${body.trim()}\n\n` : "");
@@ -108,7 +108,7 @@ Return { obligations, verdict, summary }:
 ${acceptanceEvidence(context, backlog)}\
 ${reviewResources}\
 ${section("Done tasks", list(doneTasks(backlog)))}\
-${section("Human notes", list(backlog.human))}\
+${section("Human notes", list(humanNotes(backlog)))}\
 ${investigation("compliance", provider)}\
 ${skills([["verify-behavior", "mode verify, to judge whether the evidence shows each obligation"]], provider)}\
 ${spec(context)}`;

@@ -83,8 +83,8 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       }
       return sha;
     }));
-    const decide = (name: string, reason: string, mode: "blocked" | "technical" | "deviations" | "incomplete" = "incomplete") => Effect.gen(function* () {
-      const blocked = mode === "blocked";
+    const decide = (name: string, reason: string, mode: "blocked" | "stalled" | "technical" | "deviations" | "incomplete" = "incomplete") => Effect.gen(function* () {
+      const blocked = mode === "blocked" || mode === "stalled";
       const deviations = mode === "deviations";
       const choices = [
         ...(!blocked && !deviations ? [{ value: "retry", description: "Repeat verification on this commit" }] : []),
@@ -107,7 +107,8 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         backlog = B.addHuman(backlog, `Accepted at ${head} only: ${justification}\n${reason}`);
         return { acceptedBy: `a person: ${justification}` };
       }
-      backlog = B.addHuman(backlog, deviations ? `Repair listed deviations: ${answer.value.reason}\n${reason}` : `${reason}: ${answer.value.reason}`);
+      // Gate output (technical failures, stall diagnoses) is bounded; a question or review conflict stays whole for the answer to refer to.
+      backlog = B.addHuman(backlog, deviations ? `Repair listed deviations: ${answer.value.reason}\n${reason}` : `${mode === "technical" || mode === "stalled" ? B.boundGateOutput(reason) : reason}: ${answer.value.reason}`);
       return "replan";
     });
 
@@ -157,7 +158,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           }
           reason = result.problem;
           const stalled = result.stalled && B.find(backlog, tasks[0])!.progress.stalls >= B.DECIDE_AFTER_STALLS;
-          if (result.blocked || stalled) yield* decide(prefix + "-blocked", reason, "blocked");
+          if (result.blocked || stalled) yield* decide(prefix + "-blocked", reason, result.blocked ? "blocked" : "stalled");
           return false;
         }
         head = result.head;
@@ -250,7 +251,8 @@ mixed or uncertain matches, omit unchangedMinor and explain what changed. Never 
           brief: compliance({
             specId, specPath, branch, specText: setup.specText,
             acceptance: { head, gates: accepted.gates },
-          }, backlog, providerPrompts ? models.compliance.instanceId : undefined) +
+          // The review brief already carries the human notes; the standalone check needs its own copy.
+          }, review ? { ...backlog, human: [] } : backlog, providerPrompts ? models.compliance.instanceId : undefined) +
             `\nRead the plan in ${B.fileOf(worktree, specId)}. Inspect required ignored outputs directly.` + history +
             (backlog.discardedFindings?.length ? `
 Compare potential gaps with discardedFindings. A related improvement is not a requirement.
