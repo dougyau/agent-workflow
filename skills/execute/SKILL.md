@@ -22,9 +22,12 @@ Respect the user's route. Never launch another workflow on this advice.
 
 Work in this thread's checkout. Check the existing diff and preserve unrelated
 work. Apply ponytail at full level, lean-implementation, scope-discipline and
-verify-behavior yourself. Delegate independent parts with distinct file
-ownership when available. Keep overlapping edits sequential and handle small
-changes directly. Integrate the results and resolve conflicts here.
+verify-behavior yourself.
+
+Delegate by default: split the work and hand it to implementation delegates,
+in parallel where the parts are independent. This thread coordinates,
+integrates, resolves conflicts and verifies. Implement here only when the change
+is too small to be worth delegating.
 
 Give **every implementation delegate** the relevant decisions, exclusions,
 owned files, acceptance criteria and focused checks. Include these instructions
@@ -36,7 +39,8 @@ SKILL.md files where available.
 > Apply ponytail at full level, lean-implementation, scope-discipline and
 > verify-behavior. Reuse skills already active at the requested level.
 > If unavailable, use the simplest complete change, reuse coverage and verify
-> the requested behavior. Unless explicitly required, keep a permanent test
+> the requested behavior. Add no code, abstraction, parsing, configurability or
+> defensive handling that no requirement needs. Unless explicitly required, keep a permanent test
 > only if it catches a realistic product bug other checks miss. When in doubt,
 > verify temporarily. Run focused checks and report files changed,
 > evidence for each assigned outcome, limitations and any missing skills.
@@ -50,10 +54,15 @@ Use the child's ponytail name and include its provider guidance.
 ## Verify and hand off
 
 Check the integrated diff against the original outcomes with verify-behavior.
-Across delegates, consolidate tests that catch the same product failure.
-Drop new cases with no clear additional value unless explicitly required.
+Then judge its simplicity the way the council will: code, abstraction, parsing,
+configurability, defensive handling or tests that no requirement needs, or that
+a smaller equivalent already covers. Simplify each one while every required
+behavior stays covered. Across delegates, consolidate tests that catch the same
+product failure. Drop new cases with no clear additional value unless
+explicitly required.
 Run the project's required gates, following GATES.md when present, and
 `git diff --check`. Fix in-scope failures and recheck affected behavior.
-Report what changed, evidence, gate results and anything still blocked.
+Report what changed, which parts were delegated, evidence, gate results and
+anything still blocked.
 Leave the diff uncommitted. Independent council review belongs to pre-pr.
 Only continue to pre-pr or publication on separate user authorization.
