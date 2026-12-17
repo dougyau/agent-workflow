@@ -194,6 +194,11 @@ test("start notes are added once", () => {
   assert.equal(B.addNotes(twice, []), twice);
 });
 
+test("a long human ruling is kept whole", () => {
+  const ruling = "Clamp warm_order to the window. ".repeat(200);
+  assert.equal(B.addHuman(B.empty("spec", "d1"), ruling).human[0], ruling);
+});
+
 test("the guide is set once and kept until replaced", () => {
   const start = B.empty("spec", "d1");
   const set = applied(start, { select: "a", changes: [add(task("a"))], guide: "Records go in audit/<crate>.md.", reason: "x" });

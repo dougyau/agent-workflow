@@ -472,14 +472,15 @@ export const recordFinalGaps = (backlog: Backlog, gaps: ReadonlyArray<string>): 
   finalGaps: gaps.map((gap) => clip(gap)),
 });
 
+// Human notes carry rulings the planner must follow word for word, so they are never clipped.
 export const addHuman = (backlog: Backlog, note: string): Backlog => ({
   ...backlog,
-  human: [...backlog.human, clip(note)],
+  human: [...backlog.human, note],
 });
 
 /** Notes given when a run starts; a note the backlog already has is not added again. */
 export const addNotes = (backlog: Backlog, notes: ReadonlyArray<string>): Backlog =>
-  notes.reduce((next, note) => (next.human.includes(clip(note)) ? next : addHuman(next, note)), backlog);
+  notes.reduce((next, note) => (next.human.includes(note) ? next : addHuman(next, note)), backlog);
 
 export const summary = (backlog: Backlog) => ({
   done: backlog.tasks.filter((task) => task.status === "done").map((task) => task.id),
