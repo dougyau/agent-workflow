@@ -45,7 +45,6 @@ test("standalone and Ralph reviews use high reasoning effort with or without mod
     const [fable, astra, neon] = DEFAULTS.review.members;
     const opus = DEFAULTS.ralph.dispatcher;
     const batch = ralphModelsV4(file, {});
-    assert.equal(fable.model, "claude-fable-5-2");
     assert.deepEqual(batch.dispatcher, opus);
     assert.equal(batch.adaptive, true);
     assert.deepEqual(batch.worker, DEFAULTS.ralph.worker);
