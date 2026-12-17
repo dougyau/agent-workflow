@@ -280,6 +280,7 @@ ${input.audit.brief}`;
       dispositions,
       conflict,
       threshold: input.threshold,
+      requireSimplicity: true,
       mutated: checked.mutated,
       synthesisError,
     });

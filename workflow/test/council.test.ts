@@ -65,9 +65,10 @@ test("every question must reach the threshold", () => {
   assert.equal(decision.verdict, "contested");
   assert.match(decision.reason, /m2 gave completeness 10, correctness 10, scope 9, simplicity 10/);
   assert.equal(C.decide({ ...base, scores: scores(10, 10) }).verdict, "admit");
-  // A fresh review that leaves out simplicity is not admitted on the other three.
+  // A live review that leaves out simplicity is not admitted; an old journal keeps its verdict.
   const noSimplicity = { completeness: 10, correctness: 10, scope: 10 };
-  assert.equal(C.decide({ ...base, scores: scores(10, noSimplicity) }).verdict, "contested");
+  assert.equal(C.decide({ ...base, requireSimplicity: true, scores: scores(10, noSimplicity) }).verdict, "contested");
+  assert.equal(C.decide({ ...base, scores: scores(10, noSimplicity) }).verdict, "admit");
 });
 
 test("a conflict in the brief outranks the findings to fix", () => {

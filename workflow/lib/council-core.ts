@@ -142,6 +142,8 @@ export const decide = (input: {
   readonly conflict?: string | null;
   /** null for Ralph batches: scores are diagnostic and minor fixes need an explicit requirement. */
   readonly threshold: number | null;
+  /** A live round needs every score; measuring old journals keeps the three-score verdicts they had. */
+  readonly requireSimplicity?: boolean;
   readonly mutated: boolean;
   readonly synthesisError?: string;
 }): Decision => {
@@ -192,10 +194,9 @@ export const decide = (input: {
   }
   const threshold = input.threshold;
   if (threshold === null) return { verdict: "admit", reason: "no finding requires a repair", dispositions };
-  // Only replayed pre-simplicity reports lack the score; a fresh review must give it to be admitted.
   const low = answered.filter((score) => {
     const min = lowest(score.scores);
-    return min === null || min < threshold || score.scores?.simplicity === undefined;
+    return min === null || min < threshold || (input.requireSimplicity === true && score.scores?.simplicity === undefined);
   });
   if (low.length > 0) {
     return {
