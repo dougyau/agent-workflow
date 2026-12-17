@@ -20,7 +20,7 @@
     },
     "compliance": {
       "instanceId": "claudeAgent",
-      "model": "claude-opus-5-5",
+      "model": "claude-fable-5-2",
       "options": [{ "id": "effort", "value": "high" }]
     },
     "taskFallback": {
@@ -33,7 +33,7 @@
     "members": [
       {
         "instanceId": "claudeAgent",
-        "model": "claude-opus-5-5",
+        "model": "claude-fable-5-2",
         "options": [{ "id": "effort", "value": "high" }]
       },
       {

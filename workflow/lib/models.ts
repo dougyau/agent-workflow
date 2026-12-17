@@ -11,6 +11,12 @@ const OPUS: ModelChoice = {
   model: "claude-opus-5-5",
   options: [{ id: "effort", value: "high" }],
 };
+// Council member and spec auditor: the depth pays off where reviews are few and decisive.
+const FABLE: ModelChoice = {
+  instanceId: "claudeAgent",
+  model: "claude-fable-5-2",
+  options: [{ id: "effort", value: "high" }],
+};
 const ASTRA: ModelChoice = {
   instanceId: "codex",
   model: "gpt-6.3-astra",
@@ -34,8 +40,8 @@ const NEON: ModelChoice = {
  * server default may be a provider without plan mode (Pi), or one that waits on approvals.
  */
 export const DEFAULTS = {
-  ralph: { dispatcher: OPUS, worker: ASTRA, compliance: OPUS },
-  review: { members: [OPUS, ASTRA_REVIEW, NEON] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
+  ralph: { dispatcher: OPUS, worker: ASTRA, compliance: FABLE },
+  review: { members: [FABLE, ASTRA_REVIEW, NEON] as ReadonlyArray<ModelChoice>, synthesizer: null, threshold: 10 },
   architecture: { authors: [OPUS, ASTRA] as ReadonlyArray<ModelChoice>, judge: ASTRA },
 } as const;
 
