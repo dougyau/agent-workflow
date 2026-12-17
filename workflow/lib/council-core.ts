@@ -1,13 +1,16 @@
 // Council review: the pure parts (verdict, score table, briefs). No T3 globals, so it is testable
 // with plain `node --test`. Adapted from tstack's council skill (MIT, see THIRD_PARTY.md) for two
-// providers, with Pitako's three review questions (completeness, correctness, scope) and its
+// providers, with Pitako's review questions (completeness, correctness, scope), a simplicity question, and its
 // per-finding dispositions as the synthesis.
 import { investigation, skills } from "./skills.ts";
 
-/** The three questions every member answers, each scored out of 10. */
-export const DIMENSIONS = ["completeness", "correctness", "scope"] as const;
+/** The questions every member answers, each scored out of 10. */
+export const DIMENSIONS = ["completeness", "correctness", "scope", "simplicity"] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
-export type Scores = Readonly<Record<Dimension, number>>;
+// Reports journaled before simplicity existed lack it; a missing score neither lowers nor shows.
+export type Scores = Readonly<Record<Exclude<Dimension, "simplicity">, number>> & { readonly simplicity?: number };
+const given = (scores: Scores) => DIMENSIONS.flatMap((dimension) =>
+  scores[dimension] === undefined ? [] : [[dimension, scores[dimension]] as const]);
 
 export interface Finding {
   readonly dimension: Dimension;
@@ -71,9 +74,9 @@ export interface MemberScore {
   readonly failed?: string;
 }
 
-/** The lowest of a member's three scores, or null when it gave none. */
+/** The lowest of a member's scores, or null when it gave none. */
 export const lowest = (scores: Scores | null) =>
-  scores === null ? null : Math.min(...DIMENSIONS.map((dimension) => scores[dimension]));
+  scores === null ? null : Math.min(...given(scores).map(([, score]) => score));
 
 export interface NumberedFinding extends Finding {
   readonly id: string;
@@ -139,6 +142,8 @@ export const decide = (input: {
   readonly conflict?: string | null;
   /** null for Ralph batches: scores are diagnostic and minor fixes need an explicit requirement. */
   readonly threshold: number | null;
+  /** A live round needs every score; measuring old journals keeps the three-score verdicts they had. */
+  readonly requireSimplicity?: boolean;
   readonly mutated: boolean;
   readonly synthesisError?: string;
 }): Decision => {
@@ -191,7 +196,7 @@ export const decide = (input: {
   if (threshold === null) return { verdict: "admit", reason: "no finding requires a repair", dispositions };
   const low = answered.filter((score) => {
     const min = lowest(score.scores);
-    return min === null || min < threshold;
+    return min === null || min < threshold || (input.requireSimplicity === true && score.scores?.simplicity === undefined);
   });
   if (low.length > 0) {
     return {
@@ -210,9 +215,9 @@ export interface RoundSummary {
   readonly dispositions: ReadonlyArray<Disposition>;
 }
 
-/** "completeness 10, correctness 9, scope 10", or "no scores". */
+/** "completeness 10, correctness 9, scope 10, simplicity 8", or "no scores". */
 export const scoreText = (scores: Scores | null) =>
-  scores === null ? "no scores" : DIMENSIONS.map((dimension) => `${dimension} ${scores[dimension]}`).join(", ");
+  scores === null ? "no scores" : given(scores).map(([dimension, score]) => `${dimension} ${score}`).join(", ");
 
 const where = (finding: Finding) =>
   finding.file ? ` (${finding.file}${finding.line !== undefined ? `:${finding.line}` : ""})` : "";
@@ -274,12 +279,12 @@ export const councilTable = (rounds: ReadonlyArray<ReadonlyArray<Pick<MemberScor
   const members = [...new Set(rounds.flatMap((round) => round.map((score) => score.member)))];
   const cell = (round: ReadonlyArray<Pick<MemberScore, "member" | "scores">>, member: string) => {
     const scores = round.find((entry) => entry.member === member)?.scores;
-    return scores == null ? "no scores" : DIMENSIONS.map((dimension) => scores[dimension]).join(" · ");
+    return scores == null ? "no scores" : DIMENSIONS.map((dimension) => scores[dimension] ?? "–").join(" · ");
   };
   return [
     "## Council review",
     "",
-    `Rounds: ${rounds.length}. Scores out of 10: completeness · correctness · scope.`,
+    `Rounds: ${rounds.length}. Scores out of 10: completeness · correctness · scope · simplicity.`,
     "",
     `| Delegate | ${rounds.map((_, index) => `Round ${index + 1}`).join(" | ")} |`,
     `| --- | ${rounds.map(() => "---").join(" | ")} |`,
@@ -322,7 +327,7 @@ You are read-only: do not edit files, commit, or delegate. Read anything in this
 commands that write nothing (tests are fine if they only write ignored build output).
 
 ${investigation("reviewer", provider)}\
-Answer three questions about the target, against the brief. The brief's requirements define the scope.
+Answer four questions about the target, against the brief. The brief's requirements define the scope.
 - completeness: does the target do everything the brief requires? A requirement it misses or only
   half meets is a finding.
 - correctness: does what it does work, without breaking an existing guarantee or introducing a
@@ -330,6 +335,12 @@ Answer three questions about the target, against the brief. The brief's requirem
 - scope: does it stay inside the brief? Work the brief did not ask for (an unrequested feature,
   refactor, rename, dependency or cleanup), work that belongs to another part of a larger plan, or
   anything the brief excludes is a finding; its fix is to remove it.
+- simplicity: is it the simplest complete way to meet the brief? Code, abstraction, parsing,
+  configurability, defensive handling or tests that no requirement needs, or that a smaller
+  equivalent already covers, is a finding. Its fix names the simpler equivalent and where each
+  required behavior stays covered. "major" when the simpler version keeps every required behavior
+  and removes a notable amount of code, tests or gate time; otherwise a "nit" that does not lower
+  the score.
 
 How to review:
 - Report only problems you can reach: a concrete input or path, a file and line, a failing command.
@@ -355,11 +366,12 @@ ${skills([
   ["verify-behavior", "mode review-diff: whether the evidence shows the behavior the brief requires"],
   ["scope-discipline", "whether a demand traces to the brief before you raise it"],
 ], provider)}\
+${input.target.kind === "diff" ? testValueReview + "\n" : ""}\
 ${input.target.kind === "diff" && provider === "antigravity"
-  ? `Look for avoidable work and excessive data loading. Show a simpler equivalent. ${testValueReview}\n` : ""}\
+  ? "Look especially for avoidable work and excessive data loading. Show a simpler equivalent.\n" : ""}\
 ${input.target.kind === "diff" ? performanceReview + "\n\n" : ""}\
 Return { scores, summary, findings }:
-- scores: { completeness, correctness, scope }, each out of 10. 10 = nothing to fix on that
+- scores: { completeness, correctness, scope, simplicity }, each out of 10. 10 = nothing to fix on that
   question. Any score below 10 needs at least one finding of that dimension that explains it.
   null only if you could not review.
 - findings: { dimension, severity, file?, line?, claim, evidence, fix? }. dimension is the question
@@ -400,12 +412,15 @@ Return { dispositions, conflict, summary }:
     classification: "scoped-defect" | "related-improvement" | "out-of-scope" | "uncertain",
     requirement, reason, followUp${input.batch ? ", deferredMinor" : ""} }
   - scoped-defect: the target misses a requirement of the brief, breaks a requirement or an existing
-    guarantee, or does work outside the brief's scope. Cite the requirement, scope or exclusion in
+    guarantee, does work outside the brief's scope, or adds complexity a simpler equivalent avoids
+    while keeping every required behavior (simplicity). Cite the requirement, scope or exclusion in
     requirement (null otherwise). Only a scoped-defect can be "include", and never a nit.
 ${input.target.kind === "diff" ? `  - Include a confirmed material, avoidable performance cost introduced by the diff in normal
     use as a scoped-defect, even without a budget. Verify measurements or trace the excess work
     at realistic scale, including tests and gates. Discard speculative micro-optimizations.
 ` : ""}\
+  - Include a confirmed simplicity finding only after checking that the simpler version keeps every
+    required behavior and that each distinct product failure stays caught.
   - related-improvement / out-of-scope: a suggestion beyond what the brief asks. Never include.
   - A claim you could not confirm or refute is uncertain, never include.
   - Weigh the consequence the member names, not only whether the claim is true. A true claim whose

@@ -88,7 +88,8 @@ ${taskHistory}
 Check for speculative abstractions, duplicate logic and unnecessary work. Cite the location and a simpler equivalent.
 ${Core.testValueReview}
 ${Core.performanceReview}
-Keep other simplifications in followUps unless they fix a defect or requirement violation.
+Report complexity whose simpler equivalent keeps every required behavior and removes notable code,
+tests or gate time as an in-scope major defect. Keep smaller simplifications in followUps.
 Return blocked with a reason if you cannot verify the change. Otherwise report only concrete
 in-scope defects with evidence, location and a minimal fix. For a minor cite the exact violated
 requirement in requirement. Put unrelated improvements in followUps. No scores or synthesis.

@@ -10,7 +10,7 @@ const finding = (severity: C.Finding["severity"], dimension: C.Dimension = "corr
   claim: "c",
   evidence: "e",
 });
-const all = (value: number): C.Scores => ({ completeness: value, correctness: value, scope: value });
+const all = (value: number): C.Scores => ({ completeness: value, correctness: value, scope: value, simplicity: value });
 const report = (score: number | null, findings: C.Finding[] = []): C.MemberReport => ({
   scores: score === null ? null : all(score),
   summary: "s",
@@ -60,11 +60,15 @@ test("a member that gave no scores did not review, so one 10 is not enough", () 
 
 test("every question must reach the threshold", () => {
   const base = { findings: [], dispositions: [], threshold: 10, mutated: false };
-  const lowScope = { completeness: 10, correctness: 10, scope: 9 };
+  const lowScope = { completeness: 10, correctness: 10, scope: 9, simplicity: 10 };
   const decision = C.decide({ ...base, scores: scores(10, lowScope) });
   assert.equal(decision.verdict, "contested");
-  assert.match(decision.reason, /m2 gave completeness 10, correctness 10, scope 9/);
+  assert.match(decision.reason, /m2 gave completeness 10, correctness 10, scope 9, simplicity 10/);
   assert.equal(C.decide({ ...base, scores: scores(10, 10) }).verdict, "admit");
+  // A live review that leaves out simplicity is not admitted; an old journal keeps its verdict.
+  const noSimplicity = { completeness: 10, correctness: 10, scope: 10 };
+  assert.equal(C.decide({ ...base, requireSimplicity: true, scores: scores(10, noSimplicity) }).verdict, "contested");
+  assert.equal(C.decide({ ...base, scores: scores(10, noSimplicity) }).verdict, "admit");
 });
 
 test("a conflict in the brief outranks the findings to fix", () => {
@@ -116,9 +120,10 @@ test("incomplete when a member fails, the synthesis is missing, or the checkout 
 
 test("renders the council table with one column per round", () => {
   const table = C.councilTable([scores(7, { completeness: 10, correctness: 8, scope: 9 }), scores(10, null)]);
-  assert.match(table, /Rounds: 2\. Scores out of 10: completeness · correctness · scope\./);
-  assert.match(table, /\| m1 \| 7 · 7 · 7 \| 10 · 10 · 10 \|/);
-  assert.match(table, /\| m2 \| 10 · 8 · 9 \| no scores \|/);
+  assert.match(table, /Rounds: 2\. Scores out of 10: completeness · correctness · scope · simplicity\./);
+  assert.match(table, /\| m1 \| 7 · 7 · 7 · 7 \| 10 · 10 · 10 · 10 \|/);
+  // A report journaled before simplicity existed shows a dash, not an invented score.
+  assert.match(table, /\| m2 \| 10 · 8 · 9 · – \| no scores \|/);
 });
 
 test("repair and prior texts carry only what the synthesis decided", () => {

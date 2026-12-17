@@ -71,7 +71,8 @@ guarantee it breaks, its source, the consequence of leaving it, and the
 smallest fix. A finding whose trigger needs a contrived setup (the `council`
 skill says which) goes in the report as a note and is not fixed here, unless
 the damage would be grave and unrecoverable, such as lost data: then it is
-material. Improvements and out-of-scope observations do not block readiness
+material. A council simplicity major counts as material: the simpler version
+keeps every required behavior, so fix it. Other improvements and out-of-scope observations do not block readiness
 just because they are real; a grave out-of-scope risk (data loss, security) can
 block it, but does not authorize an out-of-scope fix. Ask the user before adding
 a product guarantee.
