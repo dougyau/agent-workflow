@@ -88,9 +88,11 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
   Keep deferredMinors out of the plan unless finalGaps requests repair or new evidence changes their impact.
 - select: any ready task ID, or null if no pending tasks. The scheduler picks the first ready task
   in backlog order. Titles are at most 80 characters. Each task needs focused bash gates that leave
-  git status unchanged. Validate any required ignored outputs explicitly.
+  git status unchanged. Omit a gate's cwd to run it from the checkout root; never set it to null.
+  Validate any required ignored outputs explicitly.
 - acceptance: full project checks that leave git status unchanged. guide: shared constraints. records: patterns for required outputs
-  outside git, relative to the checkout. Use null to keep existing values. Acceptance is required now.
+  outside git, relative to the checkout and never under .ralph/ or .git/. Use null to keep existing values.
+  Acceptance is required now.
 - obligations: [{requirement, source, tasks: [task IDs]}] for every spec obligation, including work
   already done. Cite the source. Map each to one or more done or pending tasks. Cover every pending task.
 - assignments: [{id, component, highRisk}] exactly once per pending task. Use the same component
