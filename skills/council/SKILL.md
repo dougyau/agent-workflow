@@ -34,13 +34,22 @@ late result as feedback and do not record its score.
 Decide each finding on the evidence in the code. A majority vote cannot
 establish a defect or dismiss one raised by a single reviewer.
 
-For a code review, ask each delegate for a score out of 10.
+For a code review, ask each delegate for a score out of 10 and for a separate
+simplicity score out of 10: is this the simplest complete change? Code,
+abstraction, parsing, configurability, defensive handling or tests that no
+requirement needs, or that a smaller equivalent already covers, lower it. Each
+such finding names the simpler equivalent and where every required behavior
+stays covered. It is major when the simpler version keeps every required
+behavior and removes a notable amount of code, tests or gate time. A simplicity
+score below 10 blocks like any other: fix the finding or show why the simpler
+version loses a required behavior.
 Tell code-review delegates not to deduct points for missing permanent tests on
 narrow fixes, UI polish, or exotic edges when the author provides verification
 proof, and to flag low-value or redundant new tests in the diff.
 
 For code reviews, give each member a focus without limiting what they may report.
-Ask Neon to find unnecessary work and excessive data loading. For new and
+Ask every member to judge simplicity, and Neon especially to find unnecessary
+work and excessive data loading. For new and
 existing tests of changed behavior, ask which product bug each uniquely catches.
 Flag checks of mocks alone, framework defaults or constants without a product
 contract. At final review, look across batches for duplicate logic and tests
@@ -49,8 +58,7 @@ realistic counterexamples and Opus to check requirements and exclusions.
 Treat a material, avoidable performance cost introduced by the change in normal use
 as a major defect even without an explicit budget. Include test and gate runtime.
 Verify measurements or trace the excess work at realistic scale. Skip speculative
-micro-optimizations. Other simplifications are optional unless they fix a defect
-or a requirement violation.
+micro-optimizations. Cosmetic simplifications that remove little are optional.
 
 Tell code-review delegates that a finding must name a trigger that happens in
 normal use: something a person does following the documentation, or something
@@ -75,9 +83,9 @@ Rounds: 2
 
 | Delegate | Round 1 | Round 2 |
 | --- | --- | --- |
-| Claude Opus | 7/10 | 9/10 |
-| GPT Astra | 8/10 | 10/10 |
-| Gemini Neon | 9/10 | 10/10 |
+| Claude Opus | 7/10 · simplicity 8/10 | 9/10 · simplicity 10/10 |
+| GPT Astra | 8/10 · simplicity 9/10 | 10/10 · simplicity 10/10 |
+| Gemini Neon | 9/10 · simplicity 7/10 | 10/10 · simplicity 10/10 |
 ```
 
 If a delegate gives no score, write `no score`. Do not invent one.

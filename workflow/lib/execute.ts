@@ -30,7 +30,8 @@ function instructions(input: Input, tasks: B.Task[]) {
 Read the relevant specRefs and exclusions from ${specPath} (SHA-256 ${backlog.specDigest}). Read ${B.notesOf(worktree)} if present.
 ${JSON.stringify(scope)}
 ${[backlog.guide, ...B.humanNotes(backlog), ...backlog.findings].filter(Boolean).join("\n")}
-Do not delegate, commit, push, change branches or edit workflow state. Use the simplest complete change. Reuse coverage.
+Do not delegate, commit, push, change branches or edit workflow state. Use the simplest complete change: no code, abstraction, parsing, configurability or defensive
+handling that no requirement needs. Reuse coverage.
 Before adding a permanent test, identify a realistic product bug it would catch that existing checks miss.
 Extend the closest test. If the added value is unclear, verify temporarily. Honor explicitly required tests.
 Run focused checks. Ralph runs the gates.

@@ -304,8 +304,9 @@ comparing runs. No new runs or savings threshold are required.
 The council skill (below) as a workflow, for automated use: members from at
 least two providers (see [Models](#models))
 review the same target in parallel, in plan mode, without seeing each other.
-Each scores three questions out of 10 (completeness, correctness, scope against
-the brief) and returns findings; a score below 10 needs a finding. If there are
+Each scores four questions out of 10 (completeness, correctness, scope against
+the brief, and simplicity: whether a smaller equivalent would meet it) and
+returns findings; a score below 10 needs a finding. If there are
 findings, a synthesizer checks each one against the code and gives it a
 disposition (`include` / `discard` / `uncertain`); evidence decides, not
 agreement. One run is one round:

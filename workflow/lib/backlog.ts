@@ -66,7 +66,7 @@ export interface Task extends NewTask {
 
 export interface ReviewScore {
   readonly member: string;
-  readonly scores: { readonly completeness: number; readonly correctness: number; readonly scope: number } | null;
+  readonly scores: { readonly completeness: number; readonly correctness: number; readonly scope: number; readonly simplicity?: number } | null;
 }
 
 export interface Backlog {

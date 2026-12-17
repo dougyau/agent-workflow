@@ -10,7 +10,7 @@ import { io } from "./io.ts";
 const { agent, step } = T3;
 
 const findingFields = {
-  dimension: Schema.Literals(["completeness", "correctness", "scope"]),
+  dimension: Schema.Literals(["completeness", "correctness", "scope", "simplicity"]),
   severity: Schema.Literals(["blocker", "major", "minor", "nit"]),
   file: Schema.optional(Schema.String),
   line: Schema.optional(Schema.Number),
@@ -23,6 +23,8 @@ export const Scores = Schema.Struct({
   completeness: Schema.Number,
   correctness: Schema.Number,
   scope: Schema.Number,
+  // Optional only so reports journaled before simplicity existed still decode on replay.
+  simplicity: Schema.optional(Schema.Number),
 });
 
 const memberFields = {
@@ -175,7 +177,7 @@ export const consult = (
       if (input.audit) message += `
 Within the review range, check for logic or tests duplicated across batches or interfaces.
 Suggest a shared implementation or the smallest set of tests that catches each distinct product failure.
-Keep cleanup optional unless it fixes a defect, material performance cost or requirement violation.
+Report duplication whose removal keeps every distinct product failure caught as a simplicity finding.
 For each finding set requirement to the exact violated requirement or null if none.
 Set reproduction only for an in-scope major or blocker you independently reproduced at the cited
 file and line. Give the exact command or input and observed failure, without variable timing or paths.
