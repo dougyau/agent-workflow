@@ -196,7 +196,19 @@ test("start notes are added once", () => {
 
 test("a long human ruling is kept whole", () => {
   const ruling = "Clamp warm_order to the window. ".repeat(200);
-  assert.equal(B.addHuman(B.empty("spec", "d1"), ruling).human[0], ruling);
+  const backlog = B.addHuman(B.addHuman(B.empty("spec", "d1"), "Docker lacks cmake"), ruling);
+  assert.deepEqual(backlog.human, ["Docker lacks cmake", ruling]);
+  // Briefs point to the stored rulings instead of repeating them in every prompt.
+  assert.deepEqual(B.humanNotes(backlog), [`Human notes are binding rulings. Read every entry of "human" in .ralph/spec.backlog.json and follow them.`]);
+  assert.deepEqual(B.humanNotes(B.addHuman(B.empty("spec", "d1"), "Docker lacks cmake")), ["Docker lacks cmake"]);
+});
+
+test("bounded gate output still names every failed gate", () => {
+  const output = `Acceptance clippy: fail (exit 1) ${"x".repeat(900)}\nAcceptance smoke browser: fail (exit 1) timeout`;
+  const note = B.boundGateOutput(output);
+  assert.equal(note.match(/Acceptance clippy: fail \(exit 1\)/g)?.length, 1);
+  assert.match(note, /Acceptance smoke browser: fail \(exit 1\)/);
+  assert.ok(note.length < output.length);
 });
 
 test("the guide is set once and kept until replaced", () => {
