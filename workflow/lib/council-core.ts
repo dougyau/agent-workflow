@@ -192,9 +192,10 @@ export const decide = (input: {
   }
   const threshold = input.threshold;
   if (threshold === null) return { verdict: "admit", reason: "no finding requires a repair", dispositions };
+  // Only replayed pre-simplicity reports lack the score; a fresh review must give it to be admitted.
   const low = answered.filter((score) => {
     const min = lowest(score.scores);
-    return min === null || min < threshold;
+    return min === null || min < threshold || score.scores?.simplicity === undefined;
   });
   if (low.length > 0) {
     return {
@@ -337,7 +338,8 @@ Answer four questions about the target, against the brief. The brief's requireme
   configurability, defensive handling or tests that no requirement needs, or that a smaller
   equivalent already covers, is a finding. Its fix names the simpler equivalent and where each
   required behavior stays covered. "major" when the simpler version keeps every required behavior
-  and removes a notable amount of code, tests or gate time; otherwise "minor" or "nit".
+  and removes a notable amount of code, tests or gate time; otherwise a "nit" that does not lower
+  the score.
 
 How to review:
 - Report only problems you can reach: a concrete input or path, a file and line, a failing command.
@@ -416,7 +418,7 @@ ${input.target.kind === "diff" ? `  - Include a confirmed material, avoidable pe
     use as a scoped-defect, even without a budget. Verify measurements or trace the excess work
     at realistic scale, including tests and gates. Discard speculative micro-optimizations.
 ` : ""}\
-  - Include a confirmed simplicity major only after checking that the simpler version keeps every
+  - Include a confirmed simplicity finding only after checking that the simpler version keeps every
     required behavior and that each distinct product failure stays caught.
   - related-improvement / out-of-scope: a suggestion beyond what the brief asks. Never include.
   - A claim you could not confirm or refute is uncertain, never include.

@@ -34,23 +34,25 @@ late result as feedback and do not record its score.
 Decide each finding on the evidence in the code. A majority vote cannot
 establish a defect or dismiss one raised by a single reviewer.
 
-For a code review, ask each delegate for a score out of 10 and for a separate
-simplicity score out of 10: is this the simplest complete change? Code,
+For a code review, ask each delegate for four scores out of 10: completeness,
+correctness, scope and simplicity. Simplicity asks whether this is the simplest
+complete change. Code,
 abstraction, parsing, configurability, defensive handling or tests that no
 requirement needs, or that a smaller equivalent already covers, lower it. Each
 such finding names the simpler equivalent and where every required behavior
 stays covered. It is major when the simpler version keeps every required
-behavior and removes a notable amount of code, tests or gate time. A simplicity
-score below 10 blocks like any other: fix the finding or show why the simpler
+behavior and removes a notable amount of code, tests or gate time; a cosmetic
+simplification that removes little is a nit and does not lower the score. A
+simplicity score below 10 blocks like any other: fix the finding or show why the simpler
 version loses a required behavior.
 Tell code-review delegates not to deduct points for missing permanent tests on
 narrow fixes, UI polish, or exotic edges when the author provides verification
 proof, and to flag low-value or redundant new tests in the diff.
 
 For code reviews, give each member a focus without limiting what they may report.
-Ask every member to judge simplicity, and Neon especially to find unnecessary
-work and excessive data loading. For new and
-existing tests of changed behavior, ask which product bug each uniquely catches.
+Ask Neon especially to find unnecessary work and excessive data loading. Ask
+every member, for new and existing tests of changed behavior, which product bug
+each uniquely catches.
 Flag checks of mocks alone, framework defaults or constants without a product
 contract. At final review, look across batches for duplicate logic and tests
 and show which checks preserve each distinct failure mode. Ask Astra to try
@@ -58,7 +60,7 @@ realistic counterexamples and Opus to check requirements and exclusions.
 Treat a material, avoidable performance cost introduced by the change in normal use
 as a major defect even without an explicit budget. Include test and gate runtime.
 Verify measurements or trace the excess work at realistic scale. Skip speculative
-micro-optimizations. Cosmetic simplifications that remove little are optional.
+micro-optimizations.
 
 Tell code-review delegates that a finding must name a trigger that happens in
 normal use: something a person does following the documentation, or something
@@ -79,13 +81,13 @@ Put this section before the model and harness line at the end:
 ```markdown
 ## Council review
 
-Rounds: 2
+Rounds: 2. Scores out of 10: completeness · correctness · scope · simplicity.
 
 | Delegate | Round 1 | Round 2 |
 | --- | --- | --- |
-| Claude Opus | 7/10 · simplicity 8/10 | 9/10 · simplicity 10/10 |
-| GPT Astra | 8/10 · simplicity 9/10 | 10/10 · simplicity 10/10 |
-| Gemini Neon | 9/10 · simplicity 7/10 | 10/10 · simplicity 10/10 |
+| Claude Opus | 9 · 7 · 10 · 8 | 10 · 10 · 10 · 10 |
+| GPT Astra | 10 · 8 · 10 · 9 | 10 · 10 · 10 · 10 |
+| Gemini Neon | 9 · 9 · 10 · 7 | 10 · 10 · 10 · 10 |
 ```
 
 If a delegate gives no score, write `no score`. Do not invent one.

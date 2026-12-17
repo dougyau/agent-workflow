@@ -32,7 +32,7 @@ function checkout(t: TestContext) {
   return { root, repo, git };
 }
 
-const scores = { completeness: 10, correctness: 10, scope: 10 };
+const scores = { completeness: 10, correctness: 10, scope: 10, simplicity: 10 };
 function council(prefix: string) {
   return {
     [`${prefix}-member-1`]: {

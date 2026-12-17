@@ -397,9 +397,10 @@ For a standalone consultation, the judge suggests a route and explains why.
 You choose whether to proceed.
 
 - For bounded work, use `/execute` in Claude or `$execute` in Codex with the
-  memo or a clear request. The [execute skill](skills/execute/SKILL.md) coordinates
-  independent edits in this checkout, gives each worker the same implementation
-  and verification guidance, runs project gates and leaves an uncommitted diff.
+  memo or a clear request. The [execute skill](skills/execute/SKILL.md) delegates
+  the work by default, gives each worker the same implementation and
+  verification guidance, simplifies the integrated diff, runs project gates and
+  leaves an uncommitted diff.
 - For long, unattended work, `plan` can reuse the current memo to write the spec.
   Start `ralph` when ready. It records progress across sessions.
 
@@ -410,8 +411,9 @@ writes), gets a `council` review of the final diff, and reports
 
 Ralph and direct implementation keep permanent tests that catch a realistic
 product failure other checks miss or that the project explicitly requires.
-Use temporary checks when the added value is unclear. Neon reviews tests of
-changed behavior, and the final council looks for duplication across batches.
+Use temporary checks when the added value is unclear. Every council member
+scores simplicity and reviews tests of changed behavior, and the final council
+looks for duplication across batches.
 
 The rest are skills an agent loads on its own: investigation (`how`, `why`,
 `blast-radius`, `investigate-first`), design (`architecture-design`), the 20
