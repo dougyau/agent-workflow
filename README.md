@@ -174,12 +174,15 @@ t3 workflow start ralph --key <spec-id> \
    in backlog order. A blocked task, exhausted repairs or a final gap
    can bring the planner back.
 2. A worker implements one task. Ralph runs its gates and commits passing
-   work. New plans group up to six tasks in one component. A batch closes
-   after a commit brings the cumulative diff to 1,000 changed lines or more.
+   work. New plans group up to six ordinary tasks—continuing an open ordinary
+   batch with ready ordinary tasks (preferring the same component) before
+   switching to an independent high-risk task—and close the batch after a commit
+   brings the cumulative diff to 1,000 changed lines or more.
    Replays keep the limits recorded at planning time.
    The planner reassesses each pending task by its expected changes. Tests of
-   sensitive code alone are ordinary. Changes to security, persistence,
-   migrations, concurrency or public APIs get an isolated review.
+   sensitive code alone are ordinary. Changes to security, persistence/storage
+   format, migrations, concurrency or external/public contracts get an isolated
+   review.
    Before making such a change, an ordinary worker can return `escalate`.
    Ralph discards the attempt, reviews any preceding batch and retries the
    task separately with the reason and adaptive high effort. Escalating a

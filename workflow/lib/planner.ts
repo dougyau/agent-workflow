@@ -17,11 +17,16 @@ const Coverage = Schema.Struct({
 });
 
 // Journal the limits with the plan so a replay keeps the original batch boundaries.
-export type Plan = typeof Coverage.Type & { limits?: { tasks: number; lines: number } };
+export type Plan = typeof Coverage.Type & { limits?: { tasks: number; lines: number; crossComponent?: boolean } };
 
-export function nextTask(backlog: B.Backlog) {
+export function nextTask(backlog: B.Backlog, plan?: Plan, ids: readonly string[] = []) {
   const done = new Set(backlog.tasks.filter(t => t.status === "done").map(t => t.id));
-  return backlog.tasks.find(t => t.status === "pending" && t.dependsOn.every(id => done.has(id)));
+  const ready = backlog.tasks.filter(t => t.status === "pending" && t.dependsOn.every(id => done.has(id)));
+  if (!ready.length || !ids.length || !plan?.limits?.crossComponent) return ready[0];
+  const byId = new Map(plan.assignments.map(a => [a.id, a]));
+  const lastComp = byId.get(ids[ids.length - 1])?.component;
+  const ordinary = ready.filter(t => !byId.get(t.id)?.highRisk);
+  return ordinary.find(t => byId.get(t.id)?.component === lastComp) ?? ordinary[0] ?? ready[0];
 }
 
 /** Adds every problem of the plan to `problems`. */
@@ -79,7 +84,7 @@ export function applyPlan(backlog: B.Backlog, raw: any, specDigest: string, cycl
   };
   const selection = decode(Selection) as B.Selection;
   const { obligations, assignments, checkpoints } = decode(Coverage) as Plan;
-  const plan = { obligations, assignments, limits: { tasks: 6, lines: 1000 }, ...(checkpoints ? { checkpoints } : {}) };
+  const plan = { obligations, assignments, limits: { tasks: 6, lines: 1000, crossComponent: true }, ...(checkpoints ? { checkpoints } : {}) };
   const misshapen = problems.length > 0;
   try {
     const next = B.applySelection(backlog, selection, specDigest, cycle, problems);
@@ -118,16 +123,19 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
   changes or increased impact to reopen one. A discard never waives a verified spec gap.
   Keep deferredMinors out of the plan unless finalGaps requests repair or new evidence changes their impact.
 - select: any ready task ID, or null if no pending tasks. The scheduler picks the first ready task
-  in backlog order. Each task needs focused bash gates that leave git status unchanged.
+  in backlog order, continuing an open ordinary batch with ready ordinary tasks (preferring the same
+  component) before switching to a highRisk task. Each task needs focused bash gates that leave git status unchanged.
   Validate any required ignored outputs explicitly.
 - acceptance: full project checks that leave git status unchanged. guide: shared constraints. records: patterns for required outputs
   outside git. Use null to keep existing values. Acceptance is required now.
 - obligations: [{requirement, source, tasks: [task IDs]}] for every spec obligation, including work
   already done. Cite the source. Map each to one or more done or pending tasks. Cover every pending task.
-- assignments: [{id, component, highRisk}] exactly once per pending task. Use the same component
-  for related work. Reassess every pending task on each plan, including inherited and split tasks.
-  Never copy risk from the component, parent or neighboring tasks. Set highRisk only when the
-  expected production change affects security, persistence, migrations, concurrency or a public API.
+- assignments: [{id, component, highRisk}] exactly once per pending task. Use a coarse component name
+  (subsystem or crate, not one per task) for related work. Reassess every pending task on each plan,
+  including inherited and split tasks. Never copy risk from the component, parent or neighboring tasks.
+  Set highRisk only when the expected production change alters security, persistence/storage format,
+  migrations, concurrency, or an external/public contract (wire protocol, CLI, HTTP, RPC, or published
+  library API—not internal crate-to-crate pub helpers or UI wiring).
   Auditing tests of those systems, collecting evidence or documenting results alone is ordinary.
   Honor concrete worker escalations while the sensitive change is still required.
 - checkpoints: optional [{gate, after: [task IDs]}] for acceptance gates useful at batch boundaries.

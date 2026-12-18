@@ -553,3 +553,53 @@ test("solo batch reviews stay static, inline bounded prior decisions, and narrow
   assert.match(repair, /Do NOT run builds, tests, linters/);
   assert.doesNotMatch(repair, /Review only these tasks\./);
 });
+
+test("Ralph finishes ready ordinary tasks across components before switching to high-risk", async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const ids = ["a", "hr", "b", "c"];
+  const write = (file: string) => () => {
+    writeFileSync(join(worktree, file), "hello\n");
+    return { status: "complete", work: file, remaining: [] };
+  };
+  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
+    "planner-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+        changes: ids.map(id => ({ kind: "add", reason: "Greeting", task: { ...task, id,
+          gates: [{ id: "file", command: `test -f ${id}` }] } })),
+        acceptance: ids.map(id => ({ id, command: `test -f ${id}` })),
+        guide: null, reason: "Greeting", select: "a",
+        obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
+        assignments: [
+          { id: "a", component: "web", highRisk: false },
+          { id: "hr", component: "auth", highRisk: true },
+          { id: "b", component: "web", highRisk: false },
+          { id: "c", component: "tui", highRisk: false },
+        ],
+      }));
+      return { summary: "ready" };
+    },
+    "task-1-worker-1": write("a"),
+    "task-2-worker-1": write("b"),
+    "task-3-worker-1": write("c"),
+    "batch-3-1-member-1": { blocked: false, summary: "OK", findings: [], followUps: [] },
+    "task-4-worker-1": write("hr"),
+    ...council("batch-4-1"), "batch-4-1-member-3": { scores, summary: "ok", findings: [] },
+    ...council("final-5-1"),
+    "final-5-1-member-1": { scores, summary: "ok", findings: [], compliance: {
+      verdict: "fulfilled", summary: "ok", obligations: [
+        { requirement: "Greeting", source: "Spec", planRefs: [1], status: "fulfilled", evidence: "all files" },
+      ],
+    } },
+  });
+  assert.equal((await run.run()).outcome, "complete");
+  // Ordinary batch ran a -> b (same component) -> c (cross-component), skipping hr until the batch closed.
+  const order = [1, 2, 3, 4].map(n => JSON.parse(run.trace.find(e => e.name === `task-${n}-worker-1`).brief.match(/\[\{"id":"[^"]+".*\}\]/)[0])[0].id);
+  assert.deepEqual(order, ["a", "b", "c", "hr"]);
+  assert.deepEqual(run.trace.filter(e => /^batch-\d+-1-member-1$/.test(e.name)).map(e => e.name),
+    ["batch-3-1-member-1", "batch-4-1-member-1"]);
+  assert.match(run.journal.get("batch-3-1-prepare"), /b\/a[\s\S]*b\/b[\s\S]*b\/c/);
+  assert.doesNotMatch(run.journal.get("batch-3-1-prepare"), /b\/hr/);
+});
