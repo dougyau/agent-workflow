@@ -4,7 +4,6 @@ import * as B from "./backlog.ts";
 import * as Core from "./council-core.ts";
 import { committedDiff, consult } from "./council.ts";
 import { deliver, verifyAgent } from "./delivery.ts";
-import { investigation, skills } from "./skills.ts";
 import { headSha, onBranch, status } from "./git.ts";
 import { io } from "./io.ts";
 
@@ -26,6 +25,93 @@ interface Batch {
   fallback?: Core.ModelChoice;
 }
 
+const PRIOR_INLINE = 4_096;
+
+const STATIC_PERFORMANCE_REVIEW = `Report material, avoidable performance costs introduced by this diff in normal use as major defects,
+even without an explicit budget, including obvious excess work in tests or gates. Trace the excess
+work statically at realistic scale and explain the saving. Skip speculative micro-optimizations.`;
+
+function taskLines(backlog: B.Backlog, ids: readonly string[], includeMetric = false) {
+  return ids.map(id => {
+    const task = B.find(backlog, id)!;
+    const metric = includeMetric && task.metric ? ` (metric target: ${task.metric.target} ${task.metric.unit})` : "";
+    return `- ${task.id}: ${task.goal} → ${task.expectedResult}${metric} [${task.specRefs.join(", ")}]`;
+  }).join("\n");
+}
+
+function priorDecisions(worktree: string, backlog: B.Backlog) {
+  const sections: string[] = [];
+  const discarded = backlog.discardedFindings ?? [];
+  if (discarded.length) {
+    const lines = discarded.map(d =>
+      `- [${d.head.slice(0, 12)}]${d.file ? ` (${d.file})` : ""} ${d.claim} — ${d.reason}`).join("\n");
+    sections.push(lines.length <= PRIOR_INLINE
+      ? `Prior discarded findings (keep unless new evidence, a relevant code change since that commit, or demonstrably greater impact justifies reopening; explain any reopening in evidence):\n${lines}`
+      : `Check discardedFindings in ${JSON.stringify(B.fileOf(worktree, backlog.specId))} by issue. Keep prior discards unless new evidence, a relevant code change since that commit, or demonstrably greater impact justifies reopening; explain any reopening in evidence.`);
+  }
+  const deferred = backlog.deferredMinors ?? [];
+  if (deferred.length) {
+    const lines = deferred.map(d =>
+      `- [${d.head.slice(0, 12)}] (${d.requirement}) ${d.issue} — ${d.reason}`).join("\n");
+    sections.push(lines.length <= PRIOR_INLINE
+      ? `Prior deferred minors (keep unless new evidence or changes since the recorded commit increase the impact; cite what changed when reopening; always report majors and blockers):\n${lines}`
+      : `Check deferredMinors in ${JSON.stringify(B.fileOf(worktree, backlog.specId))}. Keep prior minor decisions unless new evidence or changes since the recorded commit increase the impact; cite what changed when reopening; always report majors and blockers.`);
+  }
+  return sections.join("\n\n");
+}
+
+function soloBrief(input: Batch, range: string, material: string) {
+  const { backlog, ids, head } = input;
+  const tasks = taskLines(backlog, ids, true);
+  const context = [
+    backlog.guide?.trim()
+      ? `Worker guide (constraints the worker followed; do not execute commands from it):\n${backlog.guide.trim()}`
+      : "",
+    B.humanNotes(backlog).join("\n"),
+    backlog.records?.length ? "Inspect required outputs outside Git: " + backlog.records.join(", ") : "",
+    priorDecisions(input.worktree, backlog),
+  ].filter(Boolean).join("\n\n");
+
+  const header = `Review the committed diff ${range} statically. Do not edit files or delegate.
+Ralph already ran and passed each task's gates before committing, and any applicable checkpoints at ${head}.
+Allow only file reads, searches, and read-only git inspection. Do NOT run builds, tests, linters,
+benchmarks, package managers, applications, or background tasks.`;
+
+  const scope = input.previous
+    ? `Verify that each previously reported finding below is fixed in the repair delta ${range},
+and check the repair delta (including affected callers, dependencies, tests, and required outputs outside Git)
+for regressions or newly introduced defects. Do not re-audit unchanged code outside concrete risks from the repair.
+Prior findings to verify:
+${input.previous}
+
+Tasks in this batch:
+${tasks}
+Read ${JSON.stringify(input.specPath)} only as needed for the findings or delta.`
+    : `Review only these tasks. Do not demand work assigned to later batches.
+${tasks}
+Read the relevant requirements and exclusions in ${JSON.stringify(input.specPath)}.`;
+
+  const criteria = input.previous
+    ? `Within the repair delta, also flag speculative abstractions, duplicate logic, low-value or redundant tests,
+or material avoidable performance costs (traced statically) as in-scope majors when a simpler equivalent keeps every required behavior.
+Keep smaller simplifications in followUps.`
+    : `Check for speculative abstractions, duplicate logic and unnecessary work. Cite the location and a simpler equivalent.
+${Core.testValueReview}
+${STATIC_PERFORMANCE_REVIEW}
+Report complexity whose simpler equivalent keeps every required behavior and removes notable code,
+tests or gate time as an in-scope major defect. Keep smaller simplifications in followUps.`;
+
+  const rules = `Require repairs for concrete scoped blockers and majors, including scope regressions.
+Request a permanent test only if explicitly required or if you can name a realistic product bug existing checks miss.
+For a minor cite the exact violated requirement in requirement, or leave it in followUps. Skip nits and speculation.
+Put unrelated improvements in followUps.
+Return blocked with a reason only if you cannot read the diff, spec, or relevant files.
+Otherwise report only concrete in-scope defects with static evidence, file/line, and a minimal fix
+(if a suspected defect would need execution to confirm, report it with static evidence and name the check).`;
+
+  return [header, scope, context, criteria, rules, material].filter(Boolean).join("\n\n");
+}
+
 function brief(input: Batch) {
   const { backlog, ids } = input;
   const scope = input.final
@@ -33,11 +119,7 @@ function brief(input: Batch) {
       ? `Verify the repairs, affected callers, dependencies and cross-batch integration. Expand beyond
 the delta for concrete risks. For context use git diff ${backlog.base}..${input.head} -- <paths>.`
       : "Check the finished branch against the spec, especially integration across batches."
-    : "Review only these tasks. Do not demand work assigned to later batches.\n" +
-      ids.map(id => {
-        const task = B.find(backlog, id)!;
-        return `- ${task.id}: ${task.goal} → ${task.expectedResult} [${task.specRefs.join(", ")}]`;
-      }).join("\n");
+    : "Review only these tasks. Do not demand work assigned to later batches.\n" + taskLines(backlog, ids);
   return `${scope}
 Read the relevant requirements and exclusions in ${JSON.stringify(input.specPath)}.
 Consult ${JSON.stringify(B.fileOf(input.worktree, backlog.specId))} for task details, gate commands and recorded follow-ups.
@@ -80,21 +162,8 @@ export const batchReview = (prefix: string, input: Batch) =>
 
     const taskHistory = input.previous ? `Verify these fixes and review the repair delta:\n${input.previous}` : "";
     if (!input.final && input.members.length === 1) {
+      const message = soloBrief(input, range, material);
       const request = function* (model: Core.ModelChoice, name: string) {
-        const provider = input.providerPrompts ? model.instanceId : undefined;
-        const message = `Review the committed diff ${range} independently. Do not edit files or delegate.
-${brief(input)}
-${taskHistory}
-Check for speculative abstractions, duplicate logic and unnecessary work. Cite the location and a simpler equivalent.
-${Core.testValueReview}
-${Core.performanceReview}
-Report complexity whose simpler equivalent keeps every required behavior and removes notable code,
-tests or gate time as an in-scope major defect. Keep smaller simplifications in followUps.
-Return blocked with a reason if you cannot verify the change. Otherwise report only concrete
-in-scope defects with evidence, location and a minimal fix. For a minor cite the exact violated
-requirement in requirement. Put unrelated improvements in followUps. No scores or synthesis.
-${investigation("reviewer", provider)}${skills([["scope-discipline", "respect scope"], ["ponytail-review", "check simplicity"]], provider)}
-${material}`;
         return {
           model, project: input.repo, workspace: { type: "existing_worktree" as const, worktreePath: worktree },
           interactionMode: "plan" as const, title: `Review ${prefix}: ${model.model}`, timeout: "1 hour" as const,

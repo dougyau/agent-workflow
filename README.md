@@ -185,7 +185,10 @@ t3 workflow start ralph --key <spec-id> \
    task separately with the reason and adaptive high effort. Escalating a
    batch repair sends the findings and reason back to planning.
 3. At a batch boundary Ralph runs applicable acceptance commands and the
-   reviewer checks the committed range. A single reviewer sends scoped
+   reviewer checks the committed range. Ordinary solo reviews are static:
+   Ralph already ran each task's gates before committing and any applicable
+   checkpoints at HEAD, so solo reviewers inspect the diff, spec and code
+   without running builds or test suites. A single reviewer sends scoped
    blockers, majors and minors with a cited requirement straight to repair.
    Other minors become follow-ups. Only councils use synthesis.
    If the solo call fails, Opus takes over once unless cancelled or still running. Council
