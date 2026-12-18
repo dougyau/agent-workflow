@@ -326,6 +326,13 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
   assert.deepEqual(metrics.batches, { committedTasks: 3, reviewRounds: 4, completedRepairs: 2 });
   assert.equal(metrics.usage.find(g => g.role === "worker" && g.provider === "codex")?.steps, 5);
   assert.equal(run.journal.has("batch-2-2-synthesis"), false);
+  for (const stepName of ["batch-2-2-member-1", "batch-2-2-member-1-fallback"]) {
+    const solo = run.trace.find(e => e.name === stepName).brief;
+    assert.match(solo, /Do NOT run builds, tests, linters/);
+    assert.match(solo, /Review only these tasks\./);
+    assert.doesNotMatch(solo, /Verify that each previously reported finding|Scores are diagnostic|ponytail-review|backlog\.json|Check disk space/);
+  }
+  assert.match(run.trace.find(e => e.name === "batch-3-1-member-1").brief, /Scores are diagnostic/);
   assert.equal(run.trace.find(e => e.name === "batch-2-2-member-1-fallback").model.instanceId, "claudeAgent");
   assert.equal(run.trace.find(e => e.name === "task-3-worker-1").model.options[0].value, "high");
   assert.deepEqual(run.journal.get("batch-2-1-acceptance").gates.map(g => g.id), ["text"]);
@@ -449,4 +456,73 @@ test("Ralph closes at 1,000 lines or six tasks and isolates a worker escalation 
   assert.deepEqual(run.trace.filter(e => /^batch-\d+-1-member-1$/.test(e.name)).map(e => e.name),
     [1, 7, 9, 10].map(n => `batch-${n}-1-member-1`));
   assert.doesNotMatch(run.journal.get("batch-10-1-prepare"), /part-8/);
+});
+
+test("solo batch reviews stay static, inline bounded prior decisions, and narrow repair rounds", async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const digest = B.digest("Greeting");
+  const base = git("-C", worktree, "rev-parse", "HEAD");
+  const seeded = {
+    ...B.empty("hello", digest),
+    base,
+    discardedFindings: [{ head: base, claim: "Use caps", file: "message", evidence: "lowercase", classification: "out-of-scope", reason: "Spec asks for lowercase" }],
+    deferredMinors: [{ head: base, requirement: "Show hint", issue: "x".repeat(4200), reason: "Already shown" }],
+  };
+  await B.save(worktree, seeded);
+  const first = { ...task, id: "first", metric: { command: "echo 42", unit: "ms", target: 50 } };
+  const second = { ...task, id: "second", dependsOn: ["first"], gates: [{ id: "file", command: "test -f second" }] };
+  const write = (file: string, text: string) => () => {
+    writeFileSync(join(worktree, file), text);
+    return { status: "complete", work: file, remaining: [] };
+  };
+  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
+    "planner-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+        changes: [first, second].map(item => ({ kind: "add", reason: "Greeting", task: item })),
+        acceptance: [...first.gates, ...second.gates],
+        guide: "Run `cargo nextest list` before editing.",
+        records: ["reports/*.md"],
+        reason: "Greeting",
+        select: "first",
+        obligations: [{ requirement: "Greeting", source: "Spec", tasks: ["first", "second"] }],
+        assignments: [
+          { id: "first", component: "a", highRisk: false },
+          { id: "second", component: "b", highRisk: false },
+        ],
+      }));
+      return { summary: "ready" };
+    },
+    "task-1-worker-1": write("message", "hello\n".repeat(1000)),
+    "batch-1-1-member-1": { blocked: false, summary: "Fix typo", followUps: [], findings: [
+      { severity: "major", requirement: "Greeting", issue: "Trailing space", evidence: "message:1", fix: "Trim line" },
+    ] },
+    "batch-1-1-repair-worker-1": write("message", "hello\n".repeat(1000)),
+    "batch-1-2-member-1": { blocked: false, summary: "Fixed", followUps: [], findings: [] },
+    "task-2-worker-1": write("second", "ok\n"),
+    ...council("final-2-1"),
+    "final-2-1-member-1": { scores, summary: "ok", findings: [], compliance: {
+      verdict: "fulfilled", summary: "ok", obligations: [
+        { requirement: "Greeting", source: "Spec", planRefs: [1], status: "fulfilled", evidence: "message and second" },
+      ],
+    } },
+  });
+  assert.equal((await run.run()).outcome, "complete");
+  const initial = run.trace.find(e => e.name === "batch-1-1-member-1").brief;
+  assert.match(initial, /Do NOT run builds, tests, linters/);
+  assert.match(initial, /Worker guide \(constraints the worker followed; do not execute commands from it\):\nRun `cargo nextest list`/);
+  assert.match(initial, /metric target: 50 ms/);
+  assert.doesNotMatch(initial, /echo 42|Cite measurements|ponytail-review|Scores are diagnostic/);
+  assert.match(initial, /Inspect required outputs outside Git: reports\/\*\.md/);
+  assert.match(initial, /Prior discarded findings[\s\S]*Use caps — Spec asks for lowercase/);
+  assert.match(initial, /Check deferredMinors in .*hello\.backlog\.json/);
+
+  const repair = run.trace.find(e => e.name === "batch-1-2-member-1").brief;
+  assert.match(repair, /Verify that each previously reported finding below is fixed in the repair delta/);
+  assert.match(repair, /Trailing space/);
+  assert.match(repair, /affected callers/);
+  assert.match(repair, /Do NOT run builds, tests, linters/);
+  assert.doesNotMatch(repair, /Review only these tasks\./);
 });
