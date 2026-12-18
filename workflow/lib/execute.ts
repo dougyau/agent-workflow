@@ -27,14 +27,14 @@ function instructions(input: Input, tasks: B.Task[]) {
   const scope = tasks.map(({ id, goal, expectedResult, specRefs, gates, metric }) =>
     ({ id, goal, expectedResult, specRefs, gates, metric, handoff: backlog.handoffs[id] }));
   return `${repair ? `Fix only these findings in the committed batch. Address the underlying cause and preserve earlier fixes.\n${repair.findings.join("\n")}` : "Implement only the assigned task."}
-Read the relevant specRefs and exclusions from ${specPath} (SHA-256 ${backlog.specDigest}). Read ${B.notesOf(worktree)} if present.
+Read only the needed specRefs, exclusions, and source sections from ${specPath} (SHA-256 ${backlog.specDigest}) and the checkout; if .codegraph/ exists, use codegraph_explore (or \`codegraph explore\`) first to locate code and callers instead of dumping whole files. Read ${B.notesOf(worktree)} if present.
 ${JSON.stringify(scope)}
 ${[backlog.guide, ...B.humanNotes(backlog), ...backlog.findings].filter(Boolean).join("\n")}
 Do not delegate, commit, push, change branches or edit workflow state. Use the simplest complete change: no code, abstraction, parsing, configurability or defensive
 handling that no requirement needs. Reuse coverage.
 Before adding a permanent test, identify a realistic product bug it would catch that existing checks miss.
 Extend the closest test. If the added value is unclear, verify temporarily. Honor explicitly required tests.
-Run focused checks. Ralph runs the gates.
+Run focused checks with compact output (e.g. -q or bounded tail) so verbose logs do not bloat context. Avoid repeating full gates, clippy, or fmt between intermediate edits; Ralph runs the gates.
 Report work with checkable evidence, remaining items and status (complete, continue, gaps if no progress possible, blocked for a human decision).
 ${input.highRisk ? "Already high risk. Proceed within scope." : `Before changing security, persistence, migration, concurrency or public API behavior, stop and return
 status "escalate" with the specific change and reason in work. Uncommitted edits will be discarded.

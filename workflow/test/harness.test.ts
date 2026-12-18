@@ -358,6 +358,10 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
   }
   assert.equal(run.trace.find(e => e.name === "batch-2-2-member-1-fallback").model.instanceId, "claudeAgent");
   assert.equal(run.trace.find(e => e.name === "task-3-worker-1").model.options[0].value, "high");
+  const workerBrief = run.trace.find(e => e.name === "task-1-worker-1").brief;
+  assert.match(workerBrief, /codegraph_explore/);
+  assert.match(workerBrief, /compact output/);
+  assert.match(workerBrief, /Avoid repeating full gates/);
   assert.deepEqual(run.journal.get("batch-2-1-acceptance").gates.map(g => g.id), ["text"]);
   assert.equal(run.trace.find(e => e.name === "batch-3-1-repair-worker-1").thread.threadId, "task-3-worker-1");
   assert.match(run.journal.get("batch-3-2-prepare"), /\+good/);
