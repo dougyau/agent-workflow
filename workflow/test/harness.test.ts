@@ -69,19 +69,48 @@ test("Ralph 4 setup preserves v1 history, progress and stall eligibility", async
   writeFileSync(join(repo, "hello.md"), "Greeting");
   const digest = B.digest("Greeting");
   const selection = { select: task.id, acceptance: null, guide: null, reason: "Greeting", changes: [] };
+  const problems: string[] = [];
   const added = B.applySelection(B.empty("hello", digest), {
     ...selection, changes: [{ kind: "add", task, reason: "Greeting" }],
-  }, digest, 1);
-  assert.ok(added.ok);
-  const stalled = B.endCycle(added.backlog, task.id, 1, "stall", "No progress");
+  }, digest, 1, problems);
+  assert.deepEqual(problems, []);
+  const stalled = B.endCycle(added, task.id, 1, "stall", "No progress");
   await B.save(worktree, stalled);
   const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {});
   await run.run({ after: "setup" });
   const loaded = run.trace.at(-1).result.backlog;
   assert.deepEqual(loaded, { ...stalled, base: git("rev-parse", "HEAD") });
-  const result = B.applySelection(loaded, selection, digest, 2);
-  assert.equal(result.ok, false);
-  if (!result.ok) assert.match(result.reason, /without changing its definition/);
+  B.applySelection(loaded, selection, digest, 2, problems);
+  assert.match(problems.join("\n"), /without changing its definition/);
+});
+
+test("the planner's one retry is told every problem, even past a wrong shape", async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const answer = (edit: object, cwd?: null) => () => {
+    writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+      changes: [{ kind: "add", reason: "Greeting", task: { ...task, gates: [{ ...task.gates[0], cwd }] } }],
+      acceptance: task.gates, guide: null, reason: "Greeting", select: task.id,
+      obligations: [{ requirement: "Greeting", source: "Spec", tasks: [task.id] }],
+      assignments: [{ id: task.id, component: "cli", highRisk: false }], ...edit,
+    }));
+    return { summary: "ready" };
+  };
+  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
+    "planner-1": answer({
+      guide: "x".repeat(B.MAX_GUIDE + 1), assignments: [],
+      records: [".ralph/evidence/capacity.md", ...Array.from({ length: 20 }, (_, i) => `out/${i}.md`)],
+    }, null),
+    "planner-1-retry": answer({}),
+  });
+  await run.run({ after: "planner-1-retry-apply" });
+  const { brief } = run.trace.find(e => e.name === "planner-1-retry");
+  for (const expected of [/match schema/, /guide is 16001/, /21 patterns/, /may not name \.ralph/, /Missing assignments: hello/]) {
+    assert.match(brief, expected);
+  }
+  assert.deepEqual(run.journal.get("planner-1-retry-apply").backlog.tasks.map((t: B.Task) => t.id), ["hello"]);
 });
 
 test("standalone review with explicit members matches the original council trace", async (t) => {

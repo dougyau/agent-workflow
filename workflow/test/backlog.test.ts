@@ -23,15 +23,17 @@ const full = (selection: Input): B.Selection => ({ acceptance: null, guide: null
 const suite: B.Gate[] = [{ id: "all", command: "npm test" }];
 
 const applied = (backlog: B.Backlog, selection: Input, cycle = 1) => {
-  const result = B.applySelection(backlog, full(selection), backlog.specDigest, cycle);
-  assert.ok(result.ok, result.ok ? "" : result.reason);
-  return result;
+  const problems: string[] = [];
+  const next = B.applySelection(backlog, full(selection), backlog.specDigest, cycle, problems);
+  assert.deepEqual(problems, []);
+  return { backlog: next };
 };
 
 const rejected = (backlog: B.Backlog, selection: Input) => {
-  const result = B.applySelection(backlog, full(selection), backlog.specDigest, 1);
-  assert.equal(result.ok, false);
-  return result.ok ? "" : result.reason;
+  const problems: string[] = [];
+  B.applySelection(backlog, full(selection), backlog.specDigest, 1, problems);
+  assert.ok(problems.length);
+  return problems.join("\n");
 };
 
 const pass = (ids: string[]): B.GateReport => ({
@@ -57,7 +59,6 @@ test("builds the backlog and selects a task whose dependencies are done", () => 
     changes: [add(task("a")), add(task("b", { dependsOn: ["a"] }))],
     reason: "first",
   });
-  assert.equal(result.select, "a");
   assert.deepEqual(B.summary(result.backlog).pending, ["a", "b"]);
   assert.match(rejected(result.backlog, { select: "b", changes: [], reason: "x" }), /waits on a/);
 });
@@ -88,9 +89,8 @@ test("a passing complete attempt is ready; committing marks it done", () => {
   assert.equal(B.find(done, "a")?.reviews?.[0]?.[0]?.scores?.scope, 9);
   assert.match(rejected(done, { select: null, changes: [], reason: "all done" }), /no acceptance commands/);
   const finished = applied(done, { select: null, changes: [], acceptance: suite, reason: "all done" });
-  assert.equal(finished.select, null);
   assert.deepEqual(finished.backlog.acceptance, suite);
-  assert.equal(applied(finished.backlog, { select: null, changes: [], reason: "still done" }).select, null);
+  applied(finished.backlog, { select: null, changes: [], reason: "still done" });
 });
 
 test("the commit message is the worker's, or the task's title when it wrote none", () => {
@@ -114,7 +114,6 @@ test("final-phase gaps must become tasks before anything else", () => {
   const gapped = B.recordFinalGaps(start, ["Compliance: median of an empty list (spec 2.1). Not handled."]);
   assert.match(rejected(gapped, { select: null, changes: [], reason: "fine as is" }), /final phase found gaps/);
   const fixed = applied(gapped, { select: "empty", changes: [add(task("empty"))], reason: "close the gap" });
-  assert.equal(fixed.select, "empty");
   assert.deepEqual(fixed.backlog.finalGaps, []);
 });
 
@@ -174,8 +173,9 @@ test("split replaces a pending task with children", () => {
 
 test("a changed spec requires at least one change", () => {
   const start = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], reason: "x" }).backlog;
-  const result = B.applySelection(start, full({ select: "a", changes: [], reason: "x" }), "d2", 2);
-  assert.equal(result.ok, false);
+  const problems: string[] = [];
+  B.applySelection(start, full({ select: "a", changes: [], reason: "x" }), "d2", 2, problems);
+  assert.match(problems.join("\n"), /spec changed/);
 });
 
 test("a gate cwd must stay inside the checkout", () => {
@@ -184,7 +184,7 @@ test("a gate cwd must stay inside the checkout", () => {
     rejected(start, { select: "a", changes: [add(task("a", { gates: [{ id: "g", command: "true", cwd }] }))], reason: "x" });
   assert.match(outside("/abs/path"), /cwd must be a folder inside the checkout/);
   assert.match(outside("../sibling"), /cwd must be a folder inside the checkout/);
-  assert.equal(applied(start, { select: "a", changes: [add(task("a", { gates: [{ id: "g", command: "true", cwd: "crates/x" }] }))], reason: "x" }).select, "a");
+  applied(start, { select: "a", changes: [add(task("a", { gates: [{ id: "g", command: "true", cwd: "crates/x" }] }))], reason: "x" });
 });
 
 test("start notes are added once", () => {
@@ -216,7 +216,7 @@ test("the guide is set once and kept until replaced", () => {
   const set = applied(start, { select: "a", changes: [add(task("a"))], guide: "Records go in audit/<crate>.md.", reason: "x" });
   assert.equal(set.backlog.guide, "Records go in audit/<crate>.md.");
   assert.equal(applied(set.backlog, { select: "a", changes: [], reason: "keep" }).backlog.guide, "Records go in audit/<crate>.md.");
-  assert.match(rejected(start, { select: "a", changes: [add(task("a"))], guide: "x".repeat(B.MAX_GUIDE + 1), reason: "x" }), /keep it under/);
+  assert.match(rejected(start, { select: "a", changes: [add(task("a"))], guide: "x".repeat(B.MAX_GUIDE + 1), reason: "x" }), /keep it to at most/);
 });
 
 test("the cycle budget follows the backlog", () => {

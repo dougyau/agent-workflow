@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { matchRecords, patternsProblem, RECORD_MAX_BYTES, restoreRecords, saveRecords } from "../lib/records.ts";
+import { matchRecords, patternsProblems, RECORD_MAX_BYTES, restoreRecords, saveRecords } from "../lib/records.ts";
 
 const tree = (files: Record<string, string>) => {
   const dir = mkdtempSync(join(tmpdir(), "ralph-records-"));
@@ -73,8 +73,8 @@ test("without patterns or a save, nothing is saved or put back", async () => {
 });
 
 test("record patterns stay inside the checkout and out of the run's own state", () => {
-  assert.equal(patternsProblem([".investigations/test-audit/*.md", ".investigations/test-audit/pr/**"]), undefined);
+  assert.deepEqual(patternsProblems([".investigations/test-audit/*.md", ".investigations/test-audit/pr/**"]), []);
   for (const bad of ["/etc/*", "../x/*.md", "a/./b", "a//b", ".ralph/*.json", ".git/config", ""]) {
-    assert.ok(patternsProblem([bad]), bad);
+    assert.equal(patternsProblems([bad]).length, 1, bad);
   }
 });

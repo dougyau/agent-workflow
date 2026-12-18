@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { isAbsolute, join, normalize } from "node:path";
-import { patternsProblem } from "./records.ts";
+import { patternsProblems } from "./records.ts";
 
 export interface Gate {
   readonly id: string;
@@ -163,6 +163,7 @@ const MAX_FINDINGS = 20;
 const MAX_TEXT = 2048;
 const MAX_HISTORY = 8;
 export const MAX_GUIDE = 16_000;
+export const MAX_TITLE = 80;
 /** Without a fixed maxCycles, a run gets this many cycles per task in the backlog, plus the extra. */
 export const CYCLES_PER_TASK = 2;
 export const EXTRA_CYCLES = 3;
@@ -223,101 +224,99 @@ const fresh = (task: NewTask, origin: Task["origin"], parent: string | null): Ta
   history: [],
 });
 
-const gatesProblem = (owner: string, gates: ReadonlyArray<Gate>): string | undefined => {
-  if (gates.length === 0) return `${owner} needs at least one gate`;
-  if (new Set(gates.map((gate) => gate.id)).size !== gates.length) return `${owner} repeats a gate id`;
-  if (gates.some((gate) => !gate.command.trim())) return `${owner} has a gate without a command`;
-  const outside = gates.find(
-    (gate) => gate.cwd !== undefined && (isAbsolute(gate.cwd) || normalize(gate.cwd).split(/[\\/]/)[0] === ".."),
-  );
-  if (outside) return `${owner}: gate ${outside.id} cwd must be a folder inside the checkout, relative to its root`;
-  return undefined;
+const gatesProblems = (owner: string, gates: ReadonlyArray<Gate>): string[] => {
+  if (gates.length === 0) return [`${owner} needs at least one gate`];
+  const found: string[] = [];
+  if (new Set(gates.map((gate) => gate.id)).size !== gates.length) found.push(`${owner} repeats a gate id`);
+  if (gates.some((gate) => !gate.command.trim())) found.push(`${owner} has a gate without a command`);
+  for (const gate of gates) {
+    // An answer of the wrong shape is checked too, and may hold null here.
+    if (gate.cwd != null && (isAbsolute(gate.cwd) || normalize(gate.cwd).split(/[\\/]/)[0] === "..")) {
+      found.push(`${owner}: gate ${gate.id} cwd must be a folder inside the checkout, relative to its root`);
+    }
+  }
+  return found;
 };
 
-const checkNew = (backlog: Backlog, task: NewTask, taken: Set<string>): string | undefined => {
-  if (!ID.test(task.id)) return `task id "${task.id}" must match ${ID}`;
-  if (taken.has(task.id)) return `task id "${task.id}" already exists (ids are never reused)`;
-  if (!task.title || task.title.length > 80) return `task "${task.id}" needs a title of at most 80 characters`;
-  const gates = gatesProblem(`task "${task.id}"`, task.gates);
-  if (gates) return gates;
-  if (task.dependsOn.includes(task.id)) return `task "${task.id}" depends on itself`;
-  return undefined;
-};
+const newProblems = (task: NewTask, taken: Set<string>): string[] => [
+  ...(ID.test(task.id) ? [] : [`task id "${task.id}" must match ${ID}`]),
+  ...(taken.has(task.id) ? [`task id "${task.id}" already exists (ids are never reused)`] : []),
+  ...(!task.title || task.title.length > MAX_TITLE ? [`task "${task.id}" needs a title of at most ${MAX_TITLE} characters`] : []),
+  ...gatesProblems(`task "${task.id}"`, task.gates),
+  ...(task.dependsOn.includes(task.id) ? [`task "${task.id}" depends on itself`] : []),
+];
 
-type Applied =
-  | { readonly ok: true; readonly backlog: Backlog; readonly select: string | null }
-  | { readonly ok: false; readonly reason: string };
-
-/** Validate the dispatcher's output and apply it. Mirrors Pitako's `apply` + `selectTask`. */
+/**
+ * Validate the dispatcher's output and apply it. Mirrors Pitako's `apply` + `selectTask`.
+ * Adds every problem to `problems`, so one correction can fix them all; the backlog it returns is
+ * usable only when there are none.
+ */
 export const applySelection = (
   backlog: Backlog,
   selection: Selection,
   specDigest: string,
   cycle: number,
-): Applied => {
-  const fail = (reason: string): Applied => ({ ok: false, reason });
-  if (!selection.reason.trim()) return fail("selection needs a reason");
+  problems: string[],
+): Backlog => {
+  if (!selection.reason?.trim()) problems.push("selection needs a reason");
   if (backlog.specDigest !== specDigest && backlog.tasks.length > 0 && selection.changes.length === 0) {
-    return fail("the spec changed since the backlog was written; return at least one change");
+    problems.push("the spec changed since the backlog was written; return at least one change");
   }
   const gaps = backlog.finalGaps ?? [];
   if (gaps.length > 0 && !selection.changes.some((change) => change.kind === "add")) {
-    return fail("the final phase found gaps; add at least one task that closes them");
+    problems.push("the final phase found gaps; add at least one task that closes them");
   }
   let next: Backlog = { ...backlog, specDigest, ...(gaps.length > 0 ? { finalGaps: [] } : {}) };
   if (backlog.specDigest !== specDigest && backlog.deferredMinors) next = { ...next, deferredMinors: [] };
   if (backlog.specDigest !== specDigest && backlog.discardedFindings) next = { ...next, discardedFindings: [] };
-  if (selection.guide !== null) {
+  if (selection.guide != null) {
     if (selection.guide.length > MAX_GUIDE) {
-      return fail(`guide is ${selection.guide.length} characters; keep it under ${MAX_GUIDE}`);
+      problems.push(`guide is ${selection.guide.length} characters; keep it to at most ${MAX_GUIDE}`);
     }
     next = { ...next, guide: selection.guide };
   }
   if (selection.records != null) {
-    const problem = patternsProblem(selection.records);
-    if (problem) return fail(problem);
+    problems.push(...patternsProblems(selection.records));
     next = { ...next, records: selection.records };
   }
-  if (selection.acceptance !== null) {
-    const problem = gatesProblem("acceptance", selection.acceptance);
-    if (problem) return fail(problem);
+  if (selection.acceptance != null) {
+    problems.push(...gatesProblems("acceptance", selection.acceptance));
     next = { ...next, acceptance: selection.acceptance };
   }
   const taken = new Set(backlog.tasks.map((task) => task.id));
+  // A task with problems still joins the backlog, so that nothing else is reported as missing it.
+  const added = (task: NewTask, parent: string | null): Task[] => {
+    problems.push(...newProblems(task, taken));
+    if (taken.has(task.id)) return [];
+    taken.add(task.id);
+    return [fresh(task, "dispatcher", parent)];
+  };
   for (const change of selection.changes) {
-    if (!change.reason?.trim()) return fail(`a ${change.kind} change needs a reason`);
+    if (!change.reason?.trim()) problems.push(`a ${change.kind} change needs a reason`);
     if (change.kind === "add") {
-      const problem = checkNew(next, change.task, taken);
-      if (problem) return fail(problem);
-      taken.add(change.task.id);
-      next = { ...next, tasks: [...next.tasks, fresh(change.task, "dispatcher", null)] };
+      next = { ...next, tasks: [...next.tasks, ...added(change.task, null)] };
       continue;
     }
     const target = find(next, change.id);
-    if (!target) return fail(`${change.kind}: no task "${change.id}"`);
-    if (target.status !== "pending") return fail(`${change.kind}: task "${change.id}" is ${target.status}`);
+    if (target?.status !== "pending") {
+      problems.push(target ? `${change.kind}: task "${change.id}" is ${target.status}` : `${change.kind}: no task "${change.id}"`);
+      continue;
+    }
     if (change.kind === "obsolete") {
       next = withTask(next, change.id, (task) =>
         withHistory({ ...task, status: "obsolete" }, { cycle, event: "obsolete", reason: change.reason }),
       );
     } else if (change.kind === "split") {
-      if (change.tasks.length === 0) return fail(`split: "${change.id}" needs at least one task`);
-      const children: Task[] = [];
-      for (const child of change.tasks) {
-        const problem = checkNew(next, child, taken);
-        if (problem) return fail(problem);
-        taken.add(child.id);
-        children.push(fresh(child, "dispatcher", change.id));
-      }
+      if (change.tasks.length === 0) problems.push(`split: "${change.id}" needs at least one task`);
+      const children = change.tasks.flatMap((child) => added(child, change.id));
       next = withTask(next, change.id, (task) =>
         withHistory({ ...task, status: "obsolete" }, { cycle, event: "split", reason: change.reason }),
       );
       next = { ...next, tasks: [...next.tasks, ...children] };
     } else {
       const patched: Task = { ...target, ...change.patch };
-      const gates = gatesProblem(`update: "${change.id}"`, patched.gates);
-      if (gates) return fail(gates);
-      if (patched.title.length > 80) return fail(`update: "${change.id}" title is over 80 characters`);
+      problems.push(...gatesProblems(`update: "${change.id}"`, patched.gates));
+      if (patched.title.length > MAX_TITLE) problems.push(`update: "${change.id}" title is over ${MAX_TITLE} characters`);
       const redefined = definitionOf(patched) !== definitionOf(target);
       next = withTask(next, change.id, () =>
         withHistory(
@@ -330,29 +329,33 @@ export const applySelection = (
     }
   }
   for (const task of next.tasks) {
-    const missing = task.dependsOn.find((dep) => !taken.has(dep));
-    if (missing) return fail(`task "${task.id}" depends on unknown task "${missing}"`);
+    for (const missing of task.dependsOn.filter((dep) => !taken.has(dep))) {
+      problems.push(`task "${task.id}" depends on unknown task "${missing}"`);
+    }
   }
 
   const open = next.tasks.filter((task) => task.status === "pending");
   if (selection.select === null) {
     if (open.length > 0) {
-      return fail(`select is null but ${open.map((task) => task.id).join(", ")} are still pending`);
+      problems.push(`select is null but ${open.map((task) => task.id).join(", ")} are still pending`);
     }
     if ((next.acceptance ?? []).length === 0) {
-      return fail("select is null but the backlog has no acceptance commands for the final phase; set acceptance");
+      problems.push("select is null but the backlog has no acceptance commands for the final phase; set acceptance");
     }
-    return { ok: true, backlog: next, select: null };
+    return next;
   }
   const chosen = find(next, selection.select);
-  if (!chosen || chosen.status !== "pending") return fail(`select: "${selection.select}" is not a pending task`);
+  if (chosen?.status !== "pending") {
+    problems.push(`select: "${selection.select}" is not a pending task`);
+    return next;
+  }
   const blockedBy = chosen.dependsOn.filter((dep) => find(next, dep)?.status !== "done");
-  if (blockedBy.length > 0) return fail(`select: "${chosen.id}" waits on ${blockedBy.join(", ")}`);
+  if (blockedBy.length > 0) problems.push(`select: "${chosen.id}" waits on ${blockedBy.join(", ")}`);
   const lastStall = [...chosen.history].reverse().find((entry) => entry.event === "stall");
   if (lastStall && lastStall.definition === definitionOf(chosen)) {
-    return fail(`select: "${chosen.id}" stalled and was re-selected without changing its definition`);
+    problems.push(`select: "${chosen.id}" stalled and was re-selected without changing its definition`);
   }
-  return { ok: true, backlog: next, select: chosen.id };
+  return next;
 };
 
 export interface Settled {
