@@ -177,7 +177,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         yield* save(`planned-${cycle}`);
         reason = "";
       }
-      const task = nextTask(backlog);
+      const task = nextTask(backlog, schedule!, ids);
       const assignment = (id: string) => schedule!.assignments.find(a => a.id === id)!;
       if (task) {
         if (!ids.length) base = head;
@@ -186,10 +186,10 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           if (!ids.length) continue;
         } else {
           ids.push(task.id);
-          const next = nextTask(backlog);
+          const next = nextTask(backlog, schedule!, ids);
           const limits = schedule!.limits ?? { tasks: 3, lines: 500 };
           if (cycle < limit() && next && ids.length < limits.tasks && !assignment(task.id).highRisk && !assignment(next.id).highRisk &&
-              assignment(task.id).component === assignment(next.id).component) {
+              (limits.crossComponent || assignment(task.id).component === assignment(next.id).component)) {
             const lines = yield* step(`lines-${cycle}`, { returns: Schema.Number }, io(() => changedLines(worktree, base, head)));
             if (lines < limits.lines) continue;
           }
