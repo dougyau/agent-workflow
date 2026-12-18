@@ -123,6 +123,10 @@ export interface RoundInput {
   readonly threshold: number | null;
   /** For a round after fixes: what earlier rounds admitted, discarded and what changed since. */
   readonly prior?: Core.Prior;
+  /** Optional execution restriction for Ralph councils; omitted by standalone review. */
+  readonly execution?: Core.ExecutionPolicy;
+  /** Shared evidence appended only to member briefs (not synthesis). */
+  readonly memberExtra?: string;
 }
 
 export interface RoundResult {
@@ -174,6 +178,7 @@ export const consult = (
       // Generic rounds share a single delivery step, including on replay.
       if (!input.providerPrompts && !input.audit && index > 0) break;
       let message = memberMessage(input, material, member);
+      if (input.memberExtra) message += `\n\n${input.memberExtra.trim()}`;
       if (input.audit) message += `
 Within the review range, check for logic or tests duplicated across batches or interfaces.
 Suggest a shared implementation or the smallest set of tests that catches each distinct product failure.
@@ -181,6 +186,7 @@ Report duplication whose removal keeps every distinct product failure caught as 
 For each finding set requirement to the exact violated requirement or null if none.
 Set reproduction only for an in-scope major or blocker you independently reproduced at the cited
 file and line. Give the exact command or input and observed failure, without variable timing or paths.
+Shared acceptance evidence and predicted failures never qualify as a reproduction.
 Use null for unverified, disputed or previously discarded issues. Do not run extra builds to fill it.`;
       if (index === input.audit?.index) {
         message += `\n\nAdditional mandatory assignment. Return the following report in the compliance field
@@ -241,6 +247,7 @@ ${input.audit.brief}`;
       let brief = Core.synthesisBrief({
         target, arbitration, material: arbitration ? "" : material, brief: input.brief,
         reports, findings: pending, prior: input.prior, batch: input.threshold === null,
+        staticMembers: input.execution === "static",
       }, input.providerPrompts ? model.instanceId : undefined);
       if (input.briefDir) brief = yield* deliver(`${prefix}-synthesis`, input.briefDir, brief);
       else if (brief.length > messageLimit) {

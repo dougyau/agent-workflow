@@ -333,6 +333,29 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
     assert.doesNotMatch(solo, /Verify that each previously reported finding|Scores are diagnostic|ponytail-review|backlog\.json|Check disk space/);
   }
   assert.match(run.trace.find(e => e.name === "batch-3-1-member-1").brief, /Scores are diagnostic/);
+  const hr1 = run.trace.find(e => e.name === "batch-3-1-member-1").brief;
+  assert.match(hr1, /You are read-only and strictly static/);
+  assert.match(hr1, /This rule overrides loaded skills\nand GATES\.md/);
+  assert.doesNotMatch(hr1, /tests are fine|Check disk space|Consult .*backlog\.json/);
+  const hrSynth = run.trace.find(e => e.name === "batch-3-1-synthesis").brief;
+  assert.match(hrSynth, /Members reviewed statically and could not execute commands/);
+  assert.doesNotMatch(hrSynth, /## (?:Acceptance|Checkpoint) evidence/);
+  const hr2 = run.trace.find(e => e.name === "batch-3-2-member-1").brief;
+  assert.match(hr2, /Verify the repairs in this delta and check affected callers/);
+  assert.doesNotMatch(hr2, /Review only these tasks\./);
+  for (const stepName of ["final-4-1-member-1-retry", "final-4-1-member-2", "final-4-1-member-3"]) {
+    const finalBrief = run.trace.find(e => e.name === stepName).brief;
+    assert.match(finalBrief, /You are read-only and static by default/);
+    assert.match(finalBrief, /Shared acceptance evidence and predicted failures never qualify as a reproduction/);
+    assert.equal(finalBrief.match(/## Acceptance evidence/g)?.length ?? 0, 1, stepName);
+    if (stepName === "final-4-1-member-1-retry") {
+      assert.match(finalBrief, /## Compliance evidence rules/);
+      assert.match(finalBrief, /Read the plan in .*hello\.backlog\.json/);
+      assert.doesNotMatch(finalBrief, /## Review resources|Check disk space/);
+    } else {
+      assert.doesNotMatch(finalBrief, /return verdict "blocked"/);
+    }
+  }
   assert.equal(run.trace.find(e => e.name === "batch-2-2-member-1-fallback").model.instanceId, "claudeAgent");
   assert.equal(run.trace.find(e => e.name === "task-3-worker-1").model.options[0].value, "high");
   assert.deepEqual(run.journal.get("batch-2-1-acceptance").gates.map(g => g.id), ["text"]);

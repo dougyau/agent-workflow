@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as B from "../lib/backlog.ts";
+import * as Brief from "../lib/briefs.ts";
 import * as Core from "../lib/council-core.ts";
 
 test("batch scores are diagnostic, but explicit minor requirements and scope regressions still block", () => {
@@ -33,4 +35,26 @@ test("final arbitration keeps lone and conflicting findings but collapses identi
   assert.equal(Core.finalDecisions([a, { ...b, reproduction: null }], providers).pending.length, 2);
   providers.set("b", "codex");
   assert.equal(Core.finalDecisions([a, b], providers).pending.length, 2);
+});
+
+test("gateEvidence matches checkpoint subsets by id and standalone compliance keeps full evidence and resources", () => {
+  const defs: B.Gate[] = [
+    { id: "lint", command: "npm run lint" },
+    { id: "unit", command: "npm test", cwd: "pkg" },
+  ];
+  const runs: B.GateRun[] = [{ id: "unit", status: "pass", exit: 0, ms: 42, tail: "ok" }];
+  const shared = Brief.gateEvidence("abc123", defs, runs, "Checkpoint evidence");
+  assert.match(shared, /## Checkpoint evidence/);
+  assert.match(shared, /"id":"unit".*"cwd":"pkg"/);
+  assert.doesNotMatch(shared, /return verdict "blocked"/);
+
+  const backlog: B.Backlog = { ...B.empty("s", "d"), acceptance: defs };
+  const ctx: Brief.Context = {
+    specId: "s", specPath: "/s.md", specText: "Do X.", branch: "ralph/s",
+    acceptance: { head: "abc123", gates: runs },
+  };
+  const standalone = Brief.compliance(ctx, backlog);
+  assert.match(standalone, /## Acceptance evidence/);
+  assert.match(standalone, /## Review resources/);
+  assert.match(standalone, /return verdict "blocked"/);
 });
