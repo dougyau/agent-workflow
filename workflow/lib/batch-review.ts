@@ -1,6 +1,7 @@
 // Ralph 4 reviews immutable commits. A repair round starts at the previous review's HEAD.
 import { join } from "node:path";
 import * as B from "./backlog.ts";
+import { gateEvidence } from "./briefs.ts";
 import * as Core from "./council-core.ts";
 import { committedDiff, consult } from "./council.ts";
 import { deliver, verifyAgent } from "./delivery.ts";
@@ -21,15 +22,12 @@ interface Batch {
   synthesizer: Core.ModelChoice | null;
   providerPrompts: boolean;
   previous?: string;
+  checkedGates?: { readonly definitions: readonly B.Gate[]; readonly runs: readonly B.GateRun[] };
   audit?: { model: Core.ModelChoice; brief: string };
   fallback?: Core.ModelChoice;
 }
 
 const PRIOR_INLINE = 4_096;
-
-const STATIC_PERFORMANCE_REVIEW = `Report material, avoidable performance costs introduced by this diff in normal use as major defects,
-even without an explicit budget, including obvious excess work in tests or gates. Trace the excess
-work statically at realistic scale and explain the saving. Skip speculative micro-optimizations.`;
 
 function taskLines(backlog: B.Backlog, ids: readonly string[], includeMetric = false) {
   return ids.map(id => {
@@ -39,15 +37,16 @@ function taskLines(backlog: B.Backlog, ids: readonly string[], includeMetric = f
   }).join("\n");
 }
 
-function priorDecisions(worktree: string, backlog: B.Backlog) {
+function priorDecisions(worktree: string, backlog: B.Backlog, council = false) {
   const sections: string[] = [];
+  const synthesisNote = council ? " A later review phase alone changes nothing. Explain any reopening in evidence and the synthesis reason." : " Explain any reopening in evidence.";
   const discarded = backlog.discardedFindings ?? [];
   if (discarded.length) {
     const lines = discarded.map(d =>
       `- [${d.head.slice(0, 12)}]${d.file ? ` (${d.file})` : ""} ${d.claim} — ${d.reason}`).join("\n");
     sections.push(lines.length <= PRIOR_INLINE
-      ? `Prior discarded findings (keep unless new evidence, a relevant code change since that commit, or demonstrably greater impact justifies reopening; explain any reopening in evidence):\n${lines}`
-      : `Check discardedFindings in ${JSON.stringify(B.fileOf(worktree, backlog.specId))} by issue. Keep prior discards unless new evidence, a relevant code change since that commit, or demonstrably greater impact justifies reopening; explain any reopening in evidence.`);
+      ? `Prior discarded findings (keep unless new evidence, a relevant code change since that commit, or demonstrably greater impact justifies reopening.${synthesisNote}):\n${lines}`
+      : `Check discardedFindings in ${JSON.stringify(B.fileOf(worktree, backlog.specId))} by issue, even if reworded. Keep prior discards unless new evidence, a relevant code change since that commit, or demonstrably greater impact justifies reopening.${synthesisNote}`);
   }
   const deferred = backlog.deferredMinors ?? [];
   if (deferred.length) {
@@ -60,17 +59,22 @@ function priorDecisions(worktree: string, backlog: B.Backlog) {
   return sections.join("\n\n");
 }
 
-function soloBrief(input: Batch, range: string, material: string) {
-  const { backlog, ids, head } = input;
-  const tasks = taskLines(backlog, ids, true);
-  const context = [
+function sharedContext(input: Batch, council: boolean) {
+  const { backlog } = input;
+  return [
     backlog.guide?.trim()
       ? `Worker guide (constraints the worker followed; do not execute commands from it):\n${backlog.guide.trim()}`
       : "",
     B.humanNotes(backlog).join("\n"),
     backlog.records?.length ? "Inspect required outputs outside Git: " + backlog.records.join(", ") : "",
-    priorDecisions(input.worktree, backlog),
+    priorDecisions(input.worktree, backlog, council),
   ].filter(Boolean).join("\n\n");
+}
+
+function soloBrief(input: Batch, range: string, material: string) {
+  const { backlog, ids, head } = input;
+  const tasks = taskLines(backlog, ids, true);
+  const context = sharedContext(input, false);
 
   const header = `Review the committed diff ${range} statically. Do not edit files or delegate.
 Ralph already ran and passed each task's gates before committing, and any applicable checkpoints at ${head}.
@@ -97,7 +101,7 @@ or material avoidable performance costs (traced statically) as in-scope majors w
 Keep smaller simplifications in followUps.`
     : `Check for speculative abstractions, duplicate logic and unnecessary work. Cite the location and a simpler equivalent.
 ${Core.testValueReview}
-${STATIC_PERFORMANCE_REVIEW}
+${Core.staticPerformanceReview}
 Report complexity whose simpler equivalent keeps every required behavior and removes notable code,
 tests or gate time as an in-scope major defect. Keep smaller simplifications in followUps.`;
 
@@ -113,30 +117,30 @@ Otherwise report only concrete in-scope defects with static evidence, file/line,
 }
 
 function brief(input: Batch) {
-  const { backlog, ids } = input;
+  const { backlog, ids, head } = input;
+  const tasks = taskLines(backlog, ids, true);
   const scope = input.final
     ? input.previous
       ? `Verify the repairs, affected callers, dependencies and cross-batch integration. Expand beyond
-the delta for concrete risks. For context use git diff ${backlog.base}..${input.head} -- <paths>.`
+the delta for concrete risks. For context use git diff ${backlog.base}..${head} -- <paths>.`
       : "Check the finished branch against the spec, especially integration across batches."
-    : "Review only these tasks. Do not demand work assigned to later batches.\n" + taskLines(backlog, ids);
-  return `${scope}
-Read the relevant requirements and exclusions in ${JSON.stringify(input.specPath)}.
-Consult ${JSON.stringify(B.fileOf(input.worktree, backlog.specId))} for task details, gate commands and recorded follow-ups.
-${backlog.guide ?? ""}
-${B.humanNotes(backlog).join("\n")}
-${backlog.records?.length ? "Inspect required outputs outside Git: " + backlog.records.join(", ") : ""}
-
-Scores are diagnostic. Require repairs for concrete scoped blockers and majors, including scope regressions.
+    : input.previous
+      ? `Verify the repairs in this delta and check affected callers, dependencies, tests, and required outputs outside Git
+for regressions or newly introduced defects. Expand beyond the delta only for concrete risks from the repair.
+Tasks in this batch:
+${tasks}`
+      : `Review only these tasks. Do not demand work assigned to later batches.\n${tasks}`;
+  const specLine = input.previous && !input.final
+    ? `Read ${JSON.stringify(input.specPath)} only as needed for the findings or delta.`
+    : `Read the relevant requirements and exclusions in ${JSON.stringify(input.specPath)}.`;
+  const gatesLine = input.final
+    ? `Ralph already ran and passed all acceptance checks on clean HEAD ${head} (see shared evidence where provided).`
+    : `Ralph already ran and passed each task's gates before committing, and any applicable checkpoints at ${head}.`;
+  const context = sharedContext(input, true);
+  const rules = `Scores are diagnostic. Require repairs for concrete scoped blockers and majors, including scope regressions.
 Cite the explicit requirement a minor violates or leave it for follow-up. Skip nits and speculation.
-Check discardedFindings in the backlog by issue, even if reworded. Keep prior discards unless you
-can cite new evidence, a relevant code change since that commit or demonstrably greater impact.
-A later review phase alone changes nothing. Explain any reopening in evidence and the synthesis reason.
-Check deferredMinors in the backlog. Keep prior minor decisions unless new evidence or changes since
-the recorded commit increase the impact. Cite what changed when reopening. Always report majors and blockers.
-Request a permanent test only if explicitly required or if you can name a realistic product bug existing checks miss.
-Prefer existing evidence and focused checks. Avoid heavy builds and shared writes. Check disk space before building.
-Use private disk-backed scratch outside the checkout, never /tmp, and clean it on exit. Report sandbox limits.`;
+Request a permanent test only if explicitly required or if you can name a realistic product bug existing checks miss.`;
+  return [scope, specLine, gatesLine, context, rules].filter(Boolean).join("\n\n");
 }
 
 const SoloReview = Schema.Struct({
@@ -197,11 +201,17 @@ export const batchReview = (prefix: string, input: Batch) =>
       else members[index] = model;
       audit = { index, brief };
     }
+    const evidence = input.checkedGates
+      ? gateEvidence(head, input.checkedGates.definitions, input.checkedGates.runs,
+          input.final ? "Acceptance evidence" : "Checkpoint evidence")
+      : "";
     const result = yield* consult(prefix, {
       project: input.repo, checkout: worktree, briefDir: join(worktree, ".ralph"),
       target: { kind: "diff", reference: `${input.branch} ${range}` },
       brief: brief(input), members, audit, synthesizer: input.synthesizer ?? undefined,
       providerPrompts: input.providerPrompts, threshold: null,
+      execution: input.final ? "targeted" : "static",
+      memberExtra: evidence || undefined,
       prior: taskHistory ? { taskHistory } : undefined,
     }, material, changed);
     return {

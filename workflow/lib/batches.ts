@@ -250,7 +250,8 @@ mixed or uncertain matches, omit unchangedMinor and explain what changed. Never 
           model: models.compliance,
           brief: compliance({
             specId, specPath, branch, specText: setup.specText,
-            acceptance: { head, gates: accepted.gates },
+            acceptance: review ? undefined : { head, gates: accepted.gates },
+            integrated: review,
           // The review brief already carries the human notes; the standalone check needs its own copy.
           }, review ? { ...backlog, human: [] } : backlog, providerPrompts ? models.compliance.instanceId : undefined) +
             `\nRead the plan in ${B.fileOf(worktree, specId)}. Inspect required ignored outputs directly.` + history +
@@ -261,6 +262,7 @@ Always report actual unmet obligations and explain why the previous rationale do
         } : undefined;
         const roundResult = review ? yield* batchReview(key, {
           repo, worktree, branch, specPath, head, backlog, ids, final, providerPrompts, audit,
+          checkedGates: gates.length ? { definitions: gates, runs: accepted.gates } : undefined,
           previous: final ? lastFinal?.repairs : previous,
           base: final ? lastFinal?.head ?? baseSha : base, members: council.members,
           fallback: models.taskFallback, synthesizer: council.synthesizer,

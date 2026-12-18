@@ -313,18 +313,45 @@ export const performanceReview = `Report material, avoidable performance costs i
 even without an explicit budget. Include test and gate runtime. Cite measurements or trace
 excess work at realistic scale. Explain the saving. Skip speculative micro-optimizations.`;
 
+export const staticPerformanceReview = `Report material, avoidable performance costs introduced by this diff in normal use as major defects,
+even without an explicit budget, including obvious excess work in tests or gates. Cite existing
+measurements or trace the excess work statically at realistic scale and explain the saving. Skip speculative micro-optimizations.`;
+
+export type ExecutionPolicy = "static" | "targeted";
+
+const memberExecutionRule = (execution?: ExecutionPolicy) => {
+  if (execution === "static") {
+    return `You are read-only and strictly static: do not edit files, commit, or delegate. Allow only file reads,
+searches, and read-only git inspection. Do NOT run builds, tests, linters, benchmarks, package
+managers, applications, or background tasks (e.g. manage_task). This rule overrides loaded skills
+and GATES.md. If a suspected defect would need execution to confirm, report it with static evidence
+and the single exact foreground command for synthesis to run.`;
+  }
+  if (execution === "targeted") {
+    return `You are read-only and static by default: do not edit files, commit, or delegate. Allow file reads,
+searches, and read-only git inspection. Do NOT rerun gates, test suites, builds, linters, benchmarks,
+package managers, or background tasks (e.g. manage_task). This rule overrides loaded skills and GATES.md.
+Only after static inspection identifies a specific suspected major or blocker (file, line, input, and
+expected wrong result) that shared evidence cannot resolve, you may run at most one foreground
+reproduction per case (at most three per review) using an existing binary or single isolated test with
+no build; if it does not finish inline, stop and leave reproduction null.`;
+  }
+  return `You are read-only: do not edit files, commit, or delegate. Read anything in this checkout and run
+commands that write nothing (tests are fine if they only write ignored build output).`;
+};
+
 export const memberBrief = (input: {
   readonly members: number;
   readonly target: Target;
   readonly material: string;
   readonly brief: string;
   readonly prior?: Prior;
+  readonly execution?: ExecutionPolicy;
 }, provider?: string) => `\
 You are one of ${input.members} members of a review council. Each member uses a model from a
 different provider and reviews the same target independently; you will not see the others' reports.
 
-You are read-only: do not edit files, commit, or delegate. Read anything in this checkout and run
-commands that write nothing (tests are fine if they only write ignored build output).
+${memberExecutionRule(input.execution)}
 
 ${investigation("reviewer", provider)}\
 Answer four questions about the target, against the brief. The brief's requirements define the scope.
@@ -343,7 +370,7 @@ Answer four questions about the target, against the brief. The brief's requireme
   the score.
 
 How to review:
-- Report only problems you can reach: a concrete input or path, a file and line, a failing command.
+- Report only problems you can reach: a concrete input or path, ${input.execution ? "and a file and line." : "a file and line, a failing command."}
   No speculative guards.
 - Report problems that matter, not every imperfection you can find. Each finding names its
   consequence: what goes wrong if the target ships as it is, and for whom (a user, a caller, the
@@ -369,7 +396,7 @@ ${skills([
 ${input.target.kind === "diff" ? testValueReview + "\n" : ""}\
 ${input.target.kind === "diff" && provider === "antigravity"
   ? "Look especially for avoidable work and excessive data loading. Show a simpler equivalent.\n" : ""}\
-${input.target.kind === "diff" ? performanceReview + "\n\n" : ""}\
+${input.target.kind === "diff" ? (input.execution ? staticPerformanceReview : performanceReview) + "\n\n" : ""}\
 Return { scores, summary, findings }:
 - scores: { completeness, correctness, scope, simplicity }, each out of 10. 10 = nothing to fix on that
   question. Any score below 10 needs at least one finding of that dimension that explains it.
@@ -391,6 +418,7 @@ ${targetSection(input.target, input.material)}`;
 export const synthesisBrief = (input: {
   readonly arbitration?: boolean;
   readonly batch?: boolean;
+  readonly staticMembers?: boolean;
   readonly target: Target;
   readonly material: string;
   readonly brief: string;
@@ -403,6 +431,9 @@ reviewed the same target independently. You are read-only: do not edit files, co
 
 ${investigation("synthesis", provider)}\
 ${input.arbitration ? "Arbitrate only the listed findings. Inspect the referenced Git range and relevant paths as needed. Spec gaps are handled separately.\n" : ""}\
+${input.staticMembers ? `Members reviewed statically and could not execute commands. Prefer static verification; only when static
+inspection cannot resolve a suspected major or blocker, you may run the single specific foreground command
+the member proposed (never suites, builds, linters, or background tasks such as manage_task).\n` : ""}\
 Check every finding against the code in this checkout yourself. Evidence decides, not how many
 members raised it: two members agreeing is not proof, and a split is not a tie to break by preference.
 
@@ -416,7 +447,7 @@ Return { dispositions, conflict, summary }:
     while keeping every required behavior (simplicity). Cite the requirement, scope or exclusion in
     requirement (null otherwise). Only a scoped-defect can be "include", and never a nit.
 ${input.target.kind === "diff" ? `  - Include a confirmed material, avoidable performance cost introduced by the diff in normal
-    use as a scoped-defect, even without a budget. Verify measurements or trace the excess work
+    use as a scoped-defect, even without a budget. ${input.staticMembers ? "Verify existing measurements" : "Verify measurements"} or trace the excess work
     at realistic scale, including tests and gates. Discard speculative micro-optimizations.
 ` : ""}\
   - Include a confirmed simplicity finding only after checking that the simpler version keeps every
