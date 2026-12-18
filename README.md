@@ -403,9 +403,9 @@ You choose whether to proceed.
 
 - For bounded work, use `/execute` in Claude or `$execute` in Codex with the
   memo or a clear request. The [execute skill](skills/execute/SKILL.md) delegates
-  the work by default, gives each worker the same implementation and
-  verification guidance, simplifies the integrated diff, runs project gates and
-  leaves an uncommitted diff.
+  parallel or isolated slices (preferring Codex when available from non-Codex
+  coordinators), implements coupled or single-area work directly, simplifies the
+  integrated diff, runs project gates and leaves an uncommitted diff.
 - For long, unattended work, `plan` can reuse the current memo to write the spec.
   Start `ralph` when ready. It records progress across sessions.
 
