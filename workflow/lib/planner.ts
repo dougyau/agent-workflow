@@ -6,6 +6,7 @@ import type { ModelChoice } from "./council-core.ts";
 import { localAgent } from "./delivery.ts";
 import { headSha, onBranch, status } from "./git.ts";
 import { io } from "./io.ts";
+import { MAX_PATTERNS } from "./records.ts";
 import { DispatchDone, Json, Selection, type Setup } from "./schemas.ts";
 import { investigation, skills } from "./skills.ts";
 
@@ -23,32 +24,33 @@ export function nextTask(backlog: B.Backlog) {
   return backlog.tasks.find(t => t.status === "pending" && t.dependsOn.every(id => done.has(id)));
 }
 
-function problem(backlog: B.Backlog, plan: Plan) {
-  if (!backlog.acceptance?.length) return "Set acceptance commands for the whole spec.";
+/** Adds every problem of the plan to `problems`. */
+function checkPlan(backlog: B.Backlog, plan: Plan, problems: string[]) {
+  if (!backlog.acceptance?.length) problems.push("Set acceptance commands for the whole spec.");
   const active = new Set(backlog.tasks.filter(t => t.status !== "obsolete").map(t => t.id));
   const pending = backlog.tasks.filter(t => t.status === "pending");
   const assigned = new Set(pending.map(t => t.id));
   for (const { id, component } of plan.assignments) {
-    if (!assigned.delete(id) || !component.trim()) return `Invalid or duplicate pending task assignment: ${id}`;
+    if (!assigned.delete(id) || !component.trim()) problems.push(`Invalid or duplicate pending task assignment: ${id}`);
   }
-  if (assigned.size) return `Missing assignments: ${[...assigned].join(", ")}`;
-  if (!plan.obligations.length) return "List the spec obligations and their sources.";
+  if (assigned.size) problems.push(`Missing assignments: ${[...assigned].join(", ")}`);
+  if (!plan.obligations.length) problems.push("List the spec obligations and their sources.");
   const covered = new Set<string>();
   for (const { requirement, source, tasks } of plan.obligations) {
     if (!requirement.trim() || !source.trim() || !tasks.length || tasks.some(id => !active.has(id))) {
-      return `Each obligation needs a source and live task IDs: ${requirement}`;
+      problems.push(`Each obligation needs a source and live task IDs: ${requirement}`);
     }
     for (const id of tasks) covered.add(id);
   }
   for (const task of pending) {
-    if (!task.specRefs.some(ref => ref.trim()) || !task.expectedResult.trim()) return `Missing criteria or spec references for ${task.id}`;
-    if (!covered.has(task.id)) return `No obligation covers ${task.id}`;
+    if (!task.specRefs.some(ref => ref.trim()) || !task.expectedResult.trim()) problems.push(`Missing criteria or spec references for ${task.id}`);
+    if (!covered.has(task.id)) problems.push(`No obligation covers ${task.id}`);
     const stall = task.history.findLast(h => h.event === "stall");
-    if (stall && stall.definition === B.definitionOf(task)) return `Revise the stalled task ${task.id} before retrying.`;
+    if (stall && stall.definition === B.definitionOf(task)) problems.push(`Revise the stalled task ${task.id} before retrying.`);
   }
-  const gates = new Set(backlog.acceptance.map(g => g.id));
+  const gates = new Set(backlog.acceptance?.map(g => g.id));
   for (const { gate, after } of plan.checkpoints ?? []) {
-    if (!gates.delete(gate) || after.some(id => !active.has(id))) return `Invalid or duplicate checkpoint: ${gate}`;
+    if (!gates.delete(gate) || after.some(id => !active.has(id))) problems.push(`Invalid or duplicate checkpoint: ${gate}`);
   }
   // Detect cycles and obsolete dependencies even when some other task is ready.
   const blocked = new Set(pending.map(t => t.id));
@@ -57,8 +59,37 @@ function problem(backlog: B.Backlog, plan: Plan) {
     for (const task of pending) {
       if (task.dependsOn.every(id => active.has(id) && !blocked.has(id))) blocked.delete(task.id);
     }
-    if (count === blocked.size) return `Unresolvable dependencies: ${[...blocked].join(", ")}`;
+    if (count === blocked.size) {
+      problems.push(`Unresolvable dependencies: ${[...blocked].join(", ")}`);
+      return;
+    }
   }
+}
+
+/** Check and apply the planner's answer, or say everything that is wrong with it. */
+export function applyPlan(backlog: B.Backlog, raw: any, specDigest: string, cycle: number): { error: string } | { backlog: B.Backlog; plan: Plan } {
+  const problems: string[] = [];
+  const decode = <S extends Parameters<typeof Schema.decodeUnknownSync>[0]>(schema: S) => {
+    try {
+      return Schema.decodeUnknownSync(schema, { errors: "all" })(raw);
+    } catch (cause) {
+      problems.push(String(cause));
+      return raw;
+    }
+  };
+  const selection = decode(Selection) as B.Selection;
+  const { obligations, assignments, checkpoints } = decode(Coverage) as Plan;
+  const plan = { obligations, assignments, limits: { tasks: 6, lines: 1000 }, ...(checkpoints ? { checkpoints } : {}) };
+  const misshapen = problems.length > 0;
+  try {
+    const next = B.applySelection(backlog, selection, specDigest, cycle, problems);
+    checkPlan(next, plan, problems);
+    if (!problems.length) return { backlog: next, plan };
+  } catch (cause) {
+    // Checks past the first misshapen value may throw; the schema errors already cover it.
+    if (!misshapen) throw cause;
+  }
+  return { error: problems.join("\n") };
 }
 
 export function plan(cycle: number, setup: typeof Setup.Type, specPath: string, head: string, backlog: B.Backlog,
@@ -87,12 +118,10 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
   changes or increased impact to reopen one. A discard never waives a verified spec gap.
   Keep deferredMinors out of the plan unless finalGaps requests repair or new evidence changes their impact.
 - select: any ready task ID, or null if no pending tasks. The scheduler picks the first ready task
-  in backlog order. Titles are at most 80 characters. Each task needs focused bash gates that leave
-  git status unchanged. Omit a gate's cwd to run it from the checkout root; never set it to null.
+  in backlog order. Each task needs focused bash gates that leave git status unchanged.
   Validate any required ignored outputs explicitly.
 - acceptance: full project checks that leave git status unchanged. guide: shared constraints. records: patterns for required outputs
-  outside git, relative to the checkout and never under .ralph/ or .git/. Use null to keep existing values.
-  Acceptance is required now.
+  outside git. Use null to keep existing values. Acceptance is required now.
 - obligations: [{requirement, source, tasks: [task IDs]}] for every spec obligation, including work
   already done. Cite the source. Map each to one or more done or pending tasks. Cover every pending task.
 - assignments: [{id, component, highRisk}] exactly once per pending task. Use the same component
@@ -103,6 +132,19 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
   Honor concrete worker escalations while the sensitive change is still required.
 - checkpoints: optional [{gate, after: [task IDs]}] for acceptance gates useful at batch boundaries.
   Name each by acceptance gate ID once, listing all prerequisite tasks. Leave final-only gates out.
+
+Limits. An answer that breaks any of these is rejected, and a second rejection ends the run:
+- guide: at most ${B.MAX_GUIDE} characters.
+- records: at most ${MAX_PATTERNS} patterns of 1 to 200 characters, relative to the checkout root, without empty,
+  "." or ".." parts and never under .ralph/ or .git/. Combine files with *, ? and ** (any folders).
+- Task IDs: letters, digits, ".", "_" and "-", starting with a letter or digit, at most 128 characters. Never
+  reuse an ID, even of a done or obsolete task. Titles: 1 to ${B.MAX_TITLE} characters.
+- Tasks and acceptance: at least one gate each, with unique gate IDs and nonempty commands. A gate's cwd is a
+  folder inside the checkout, relative to its root. Omit cwd to use the root; never set it to null.
+- Changes: each needs a reason, as does the selection. Only pending tasks can be updated, split or made
+  obsolete. A split needs at least one task. If the spec changed, return at least one change.
+- Every pending task needs an expectedResult and a spec reference. A stalled task needs a changed goal,
+  expectedResult, gates, metric or dependsOn.
 
 ${investigation("dispatcher", provider)}${skills([
       ["ponytail", "keep tasks focused and use existing coverage"],
@@ -119,7 +161,7 @@ ${investigation("dispatcher", provider)}${skills([
     for (const suffix of ["", "-retry"]) {
       const name = `planner-${cycle}${suffix}`;
       const reply = yield* localAgent(dir)(name, thread ? {
-        thread, brief: `Correct the rejected plan at ${file} and return { summary }. ${rejection}`,
+        thread, brief: `Correct every problem below in the rejected plan at ${file}, check it against the limits in your first brief and return { summary }.\n${rejection.slice(0, 16_000)}`,
         returns: DispatchDone, timeout: "2 hours",
       } : {
         project: setup.repo, workspace: { type: "existing_worktree", worktreePath: worktree },
@@ -137,13 +179,7 @@ ${investigation("dispatcher", provider)}${skills([
         if (B.digest(await readFile(specPath, "utf8")) !== specDigest) throw new Error("Spec changed during planning.");
         try {
           const raw = JSON.parse(await readFile(file, "utf8"));
-          const selection = Schema.decodeUnknownSync(Selection)(raw) as B.Selection;
-          const { obligations, assignments, checkpoints } = Schema.decodeUnknownSync(Coverage)(raw);
-          const plan = { obligations, assignments, limits: { tasks: 6, lines: 1000 }, ...(checkpoints ? { checkpoints } : {}) };
-          const applied = B.applySelection(backlog, selection, specDigest, cycle);
-          if (!applied.ok) return { error: applied.reason };
-          const error = problem(applied.backlog, plan);
-          return error ? { error } : JSON.parse(JSON.stringify({ backlog: applied.backlog, plan }));
+          return JSON.parse(JSON.stringify(applyPlan(backlog, raw, specDigest, cycle)));
         } catch (cause) {
           return { error: String(cause).slice(0, 2000) };
         }
@@ -151,6 +187,6 @@ ${investigation("dispatcher", provider)}${skills([
       if (!("error" in answer)) return answer;
       rejection = answer.error;
     }
-    return { error: `Planner answer rejected: ${rejection}` };
+    return { error: `Planner answer rejected: ${rejection.slice(0, 2000)}` };
   });
 }

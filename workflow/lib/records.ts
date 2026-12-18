@@ -6,22 +6,22 @@ import { dirname, join } from "node:path";
 
 /** Larger files (logs, captures) are not saved; a discarded cycle leaves them as they are. */
 export const RECORD_MAX_BYTES = 10_000_000;
-const MAX_PATTERNS = 20;
+export const MAX_PATTERNS = 20;
 const SCAN_MAX = 100_000;
 
-/** Why these patterns cannot be used, or undefined when they can. */
-export const patternsProblem = (patterns: ReadonlyArray<string>) => {
-  if (patterns.length > MAX_PATTERNS) return `records: at most ${MAX_PATTERNS} patterns`;
-  for (const pattern of patterns) {
-    if (pattern.length === 0 || pattern.length > 200) return `records: "${pattern}" must be 1 to 200 characters`;
+/** Why these patterns cannot be used; empty when they can. */
+export const patternsProblems = (patterns: ReadonlyArray<string>): string[] => [
+  ...(patterns.length > MAX_PATTERNS ? [`records: ${patterns.length} patterns; use at most ${MAX_PATTERNS}`] : []),
+  ...patterns.flatMap((pattern) => {
+    if (pattern.length === 0 || pattern.length > 200) return [`records: "${pattern}" must be 1 to 200 characters`];
     const segments = pattern.split("/");
     if (pattern.startsWith("/") || segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
-      return `records: "${pattern}" must be a path relative to the checkout root, without empty, "." or ".." parts`;
+      return [`records: "${pattern}" must be a path relative to the checkout root, without empty, "." or ".." parts`];
     }
-    if (segments[0] === ".ralph" || segments[0] === ".git") return `records: "${pattern}" may not name .ralph/ or .git/`;
-  }
-  return undefined;
-};
+    if (segments[0] === ".ralph" || segments[0] === ".git") return [`records: "${pattern}" may not name .ralph/ or .git/`];
+    return [];
+  }),
+];
 
 const nameRegex = (segment: string) =>
   new RegExp(`^${segment.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")}$`);
