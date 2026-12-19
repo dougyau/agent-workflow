@@ -722,22 +722,25 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
       { ...row, status: "gap", evidence: "missing help" },
     ] },
     "planner-2": plan("help"), "task-2-worker-1": write("regression"),
-    "final-2-1-visual": () => ({ head: git("rev-parse", "greeting"), checks: [
+    "final-2-1-visual": () => ({ head: git("rev-parse", "greeting"), checks: ["home", "details"].map(id =>
+      ({ id, status: "blocked", observation: "Terminal unavailable", artifacts: [] })) }),
+    "final-2-1-visual-blocked": { choice: "retry" },
+    "final-2-2-visual": () => ({ head: git("rev-parse", "greeting"), checks: [
       { id: "home", status: "unchanged", observation: "Same greeting", artifacts: [] },
       { id: "details", status: "unchanged", observation: "Same details", artifacts: [] },
     ] }),
-    "final-2-1-visual-blocked": { choice: "retry" },
-    "final-2-2-visual": screen("details"),
-    "final-2-2-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
+    "final-2-2-visual-blocked": { choice: "retry" },
+    "final-2-3-visual": screen("details"),
+    "final-2-3-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
       { ...row, status: "fulfilled", evidence: "message" },
       { ...row, status: "fulfilled", evidence: "help" },
     ] },
   });
   assert.equal((await run.run()).outcome, "partial");
-  assert.match(run.journal.get("final-2-1-evidence").blocked, /Fresh capture required/);
-  const reused = run.journal.get("final-2-2-evidence").evidence.checks.find(c => c.id === "home");
+  assert.match(run.journal.get("final-2-2-evidence").blocked, /Fresh capture required/);
+  const reused = run.journal.get("final-2-3-evidence").evidence.checks.find(c => c.id === "home");
   assert.equal(reused.capturedAt, run.journal.get("final-1-1-evidence").evidence.head);
   assert.equal(reused.reuseReason, "Same greeting");
-  assert.equal(run.journal.get("final-2-2-delivery").passed, false);
+  assert.equal(run.journal.get("final-2-3-delivery").passed, false);
   assert.match(readFileSync(B.fileOf(worktree, "hello"), "utf8"), /Acceptance other: fail/);
 });

@@ -141,7 +141,9 @@ any uncertainty. Recapture any ID absent from the following eligible evidence.\n
           blocked.push(`${id}: ${String(error)}`);
         }
       }
-      if (blocked.length && !gaps.length) return { blocked: blocked.join("\n"), evidence };
+      if (blocked.length && !gaps.length) {
+        return { blocked: blocked.join("\n"), ...(evidence.checks.length ? { evidence } : {}) };
+      }
       return { evidence, gaps };
     })) as { blocked: string; evidence?: Evidence } | { evidence: Evidence; gaps: string[] };
   });
