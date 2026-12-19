@@ -220,7 +220,8 @@ Read the result with `t3 workflow show <run> --json` (`run.result`):
   and the remaining gaps explicitly. Do not count them as fulfilled.
 
 Summarize what was done and what is left. If the user wants a pull request from
-the branch, write its description for a reviewer who never saw the run: what
+the branch, run pre-pr before publishing and follow its native attachment guidance.
+Write the description for a reviewer who never saw the run: what
 the change does and why, taken from the spec and the diff, then how it was
 verified and what is still open, follow-ups included. Omit cycles, attempts,
 repairs, task ids, per-task council tables and compliance obligations. Put

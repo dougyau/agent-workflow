@@ -439,14 +439,22 @@ You choose whether to proceed.
   memo or a clear request. The [execute skill](skills/execute/SKILL.md) delegates
   parallel or isolated slices (preferring Codex when available from non-Codex
   coordinators), implements coupled or single-area work directly, simplifies the
-  integrated diff, runs project gates and leaves an uncommitted diff.
+  integrated diff and runs project gates. By default the changes stay uncommitted.
 - For long, unattended work, `plan` can reuse the current memo to write the spec.
   Start `ralph` when ready. It records progress across sessions.
 
-`pre-pr` comes after: it pins the branch's base, cleans the diff (Ponytail,
-`verify-behavior`), runs the project's gates (`GATES.md`, which `gates`
-writes), gets a `council` review of the final diff, and reports
-`READY_TO_PUSH`, `READY_WITH_CAVEAT` or `BLOCKED`. It never commits or pushes.
+A request to publish a PR includes `pre-pr`. The skill checks the base,
+cleans the diff, runs project gates and obtains an independent council review.
+A standalone readiness check stops after reporting the verdict.
+
+For agents that select skills automatically, include this rule in their
+always-loaded instructions so short requests also trigger the check.
+
+> Before opening any PR or pushing code for review, run the pre-pr skill
+> for each branch, including drafts, stacks and updates. A request to publish
+> includes this check. Use native GitHub attachments for screenshots and
+> videos (gh pr create/edit/comment --attach where permitted). Never create
+> a repository or commit evidence solely to host attachments.
 
 Ralph and direct implementation keep permanent tests that catch a realistic
 product failure other checks miss or that the project explicitly requires.

@@ -73,5 +73,5 @@ Run the project's required gates, following GATES.md when present, and
 `git diff --check`. Fix in-scope failures and recheck affected behavior.
 Report what changed, which parts were delegated, evidence, gate results and
 anything still blocked.
-Leave the diff uncommitted. Independent council review belongs to pre-pr.
-Only continue to pre-pr or publication on separate user authorization.
+Leave the diff uncommitted unless the user requested a commit or publication.
+For a push or PR request, run pre-pr before publishing. The request covers that check.
