@@ -404,15 +404,22 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
     ...council("final-2-1"),
     "final-2-1-member-1": { scores, summary: "ok", findings: [], compliance: {
       verdict: "fulfilled", summary: "ok", obligations: [
-        { ...help, status: "fulfilled", evidence: "help exists" },
+        { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" },
       ],
     } },
     "final-2-1-incomplete": { choice: "retry" },
     ...council("final-2-2"),
-    "final-2-2-member-3": { scores, summary: "optional", findings: [
+    "final-2-2-member-1": { scores, summary: "ok", findings: [], compliance: {
+      verdict: "fulfilled", summary: "ok", obligations: [
+        { ...help, status: "fulfilled", evidence: "help exists" },
+      ],
+    } },
+    "final-2-2-incomplete": { choice: "retry" },
+    ...council("final-2-3"),
+    "final-2-3-member-3": { scores, summary: "optional", findings: [
       { severity: "minor", dimension: "scope", claim: "Shorten help", evidence: "Verbose", requirement: null, reproduction: null },
     ] },
-    "final-2-2-member-1": { scores, summary: "ok", findings: [], compliance: {
+    "final-2-3-member-1": { scores, summary: "ok", findings: [], compliance: {
       verdict: "fulfilled", summary: "ok", obligations: [
         { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" },
         { ...help, status: "fulfilled", evidence: "help exists" },
@@ -424,18 +431,19 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
   assert.equal(saved.discardedFindings[0].reason, "The requested greeting is lowercase");
   assert.equal(saved.discardedFindings[0].head, git("rev-parse", "greeting"));
   assert.equal((await run.run()).outcome, "complete");
-  assert.match(run.trace.find(e => e.name === "final-2-1-incomplete").data.reason, /Missing coverage/);
+  assert.match(run.trace.find(e => e.name === "final-2-1-incomplete").data.reason, /Missing prior obligation: Help/);
+  assert.match(run.trace.find(e => e.name === "final-2-2-incomplete").data.reason, /Missing coverage/);
   assert.equal(run.journal.get("final-1-1-acceptance").gates.length, 2);
   assert.deepEqual(run.journal.get("final-2-1-acceptance").gates.map(g => g.id), ["text"]);
   assert.equal(run.journal.has("final-2-1-delivery"), false);
-  assert.match(run.trace.find(e => e.name === "final-2-1-member-1").brief, /Missing help file/);
+  assert.match(run.trace.find(e => e.name === "final-2-1-member-1").brief, /"planRefs":\[\],"requirement":"Help"/);
   assert.match(run.trace.find(e => e.name === "final-2-1-member-2").brief, /Pending acceptance gates: other/);
-  assert.deepEqual(run.journal.get("final-2-2-delivery").gates.map(g => g.id), ["other"]);
+  assert.deepEqual(run.journal.get("final-2-2-acceptance").gates.map(g => g.id), ["text", "other"]);
   const arbitration = run.trace.find(e => e.name === "final-1-1-synthesis");
   assert.equal(arbitration.model.instanceId, "codex");
   assert.match(arbitration.brief, /Use uppercase/);
   assert.doesNotMatch(arbitration.brief, /diff --git|Member summaries|Missing help file/);
-  assert.equal(run.journal.has("final-2-2-synthesis"), false);
+  assert.equal(run.journal.has("final-2-3-synthesis"), false);
   assert.ok(JSON.parse(readFileSync(B.fileOf(worktree, "hello"), "utf8")).followUps.includes("Shorten help"));
   assert.match(run.trace.find(e => e.name === "final-2-1-member-1").brief, /Greeting and help/);
   assert.match(run.journal.get("final-1-1-prepare"), /b\/message/);
@@ -624,6 +632,8 @@ test("Ralph requires live visual evidence, repairs a failed screen and rejects d
     const folder = JSON.parse(brief.match(/buffers in (".*")\./)[1]);
     writeFileSync(join(folder, "screen.txt"), status === "fail" ? "          " + ">" : "hello");
     return { head: git("rev-parse", "greeting"), checks: [{
+      id: "details", status: status === "fail" ? "blocked" : "pass", observation: "Details", artifacts: ["screen.txt"],
+    }, {
       id: "home", status, observation: status === "fail" ? "Greeting clipped" : "Greeting in first row",
       artifacts: ["screen.txt"],
     }] };
@@ -638,28 +648,34 @@ test("Ralph requires live visual evidence, repairs a failed screen and rejects d
         acceptance: task.gates, guide: null, reason: "Greeting", select: task.id,
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: [task.id] }],
         assignments: [{ id: task.id, component: "cli", highRisk: false }],
-        visual: [{ id: "home", surface: "tui", scenario: "10 columns", tasks: [task.id] }],
+        visual: [
+          { id: "details", surface: "tui", scenario: "Details", tasks: [task.id] },
+          { id: "home", surface: "tui", scenario: "10 columns", tasks: [task.id] },
+        ],
       }));
       return { summary: "ready" };
     },
     "task-1-worker-1": write("long"),
     "final-1-1-visual": { head: "stale", checks: [] },
     "final-1-1-visual-blocked": { choice: "retry" },
-    "final-1-2-visual": inspect("fail"),
+    "final-1-2-visual": { outcome: "failed", reason: "503 temporarily unavailable" },
+    "final-1-2-visual-retry": inspect("fail"),
     "final-1-2-repair-worker-1": write("short"),
     "final-1-3-visual": inspect("pass"),
-    "final-1-3-compliance": verified,
+    "final-1-3-compliance": { verdict: "blocked", summary: "missing verification", obligations: [] },
     "final-1-3-incomplete": { choice: "retry" },
-    "final-1-4-visual": inspect("pass"),
     "final-1-4-compliance": verified,
+    "final-1-4-incomplete": { choice: "retry" },
+    "final-1-5-visual": inspect("pass"),
+    "final-1-5-compliance": verified,
   });
-  await run.run({ after: "final-1-3-compliance" });
+  await run.run({ after: "final-1-4-compliance" });
   assert.equal(run.journal.has("final-1-2-acceptance"), false);
   assert.match(run.trace.find(e => e.name === "final-1-2-repair-worker-1").brief, /Greeting clipped/);
   assert.match(run.trace.find(e => e.name === "final-1-3-compliance").brief, /Greeting in first row/);
   writeFileSync(join(run.journal.get("final-1-3-captures"), "screen.txt"), "changed");
   const result = await run.run();
-  assert.match(run.journal.get("final-1-3-verify-captures"), /Changed capture/);
+  assert.match(run.journal.get("final-1-4-verify-captures"), /Changed capture/);
   assert.equal(result.final.visual.head, git("rev-parse", "greeting"));
   assert.equal(result.final.visual.checks[0].artifacts[0].sha256, B.digest("hello"));
 });
@@ -673,7 +689,8 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
     writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
       changes: [{ kind: "add", reason: "Greeting", task: { ...task, id } }],
       acceptance: [...task.gates, { id: "other", command: "test ! -e regression" }],
-      guide: null, reason: "Greeting", select: id, deferUntilApproval: ["other"], visual: [],
+      guide: null, reason: "Greeting", select: id, deferUntilApproval: ["other"],
+      visual: [{ id: "home", surface: "tui", scenario: "Greeting", tasks: [id] }],
       obligations: [{ requirement: "Greeting", source: "Spec", tasks: [id] }],
       assignments: [{ id, component: "cli", highRisk: false }],
     }));
@@ -683,21 +700,35 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
     writeFileSync(join(worktree, file), "hello\n");
     return { status: "complete", work: file, remaining: [] };
   };
+  const screen = ({ brief }) => {
+    const folder = JSON.parse(brief.match(/buffers in (".*")\./)[1]);
+    writeFileSync(join(folder, "screen.txt"), "hello");
+    return { head: git("rev-parse", "greeting"), checks: [
+      { id: "home", status: "pass", observation: "Visible", artifacts: ["screen.txt"] },
+    ] };
+  };
   const row = { requirement: "Greeting", source: "Spec", planRefs: [1] };
   const run = harness(await loadWorkflow("../ralph.ts"), {
     repo, worktree, spec: "hello.md", review: false, maxCycles: 2,
   }, {
     "planner-1": plan("hello"), "task-1-worker-1": write("message"),
+    "final-1-1-visual": screen,
     "final-1-1-compliance": { verdict: "gaps", summary: "missing", obligations: [
       { ...row, status: "fulfilled", evidence: "message" },
       { ...row, status: "gap", evidence: "missing help" },
     ] },
     "planner-2": plan("help"), "task-2-worker-1": write("regression"),
-    "final-2-1-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
+    "final-2-1-visual": () => ({ head: git("rev-parse", "greeting"), checks: [
+      { id: "home", status: "unchanged", observation: "Same greeting", artifacts: [] },
+    ] }),
+    "final-2-1-visual-blocked": { choice: "retry" },
+    "final-2-2-visual": screen,
+    "final-2-2-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
       { ...row, status: "fulfilled", evidence: "message" },
     ] },
   });
   assert.equal((await run.run()).outcome, "partial");
-  assert.equal(run.journal.get("final-2-1-delivery").passed, false);
+  assert.match(run.journal.get("final-2-1-evidence").blocked, /Fresh capture required/);
+  assert.equal(run.journal.get("final-2-2-delivery").passed, false);
   assert.match(readFileSync(B.fileOf(worktree, "hello"), "utf8"), /Acceptance other: fail/);
 });

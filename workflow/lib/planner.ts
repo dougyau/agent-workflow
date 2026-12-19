@@ -59,13 +59,13 @@ function checkPlan(backlog: B.Backlog, plan: Plan, problems: string[]) {
     if (stall && stall.definition === B.definitionOf(task)) problems.push(`Revise the stalled task ${task.id} before retrying.`);
   }
   const scenes = new Set<string>();
-  for (const { id, scenario, tasks } of plan.visual ?? []) {
+  if (!Array.isArray(plan.visual)) problems.push("Set visual to an array, empty only for non-UI work.");
+  else for (const { id, scenario, tasks } of plan.visual) {
     if (!id.trim() || scenes.has(id) || !scenario.trim() || !tasks.length || tasks.some(t => !active.has(t))) {
       problems.push(`Invalid or duplicate visual scenario: ${id}`);
     }
     scenes.add(id);
   }
-  if (!Array.isArray(plan.visual)) problems.push("Set visual to an array, empty only for non-UI work.");
   const gates = new Set(backlog.acceptance?.map(g => g.id));
   const deferred = new Set(plan.deferUntilApproval);
   if ([...deferred].some(id => !gates.has(id)) || (deferred.size > 0 && deferred.size === gates.size)) {

@@ -67,7 +67,6 @@ function sharedContext(input: Batch, council: boolean) {
     backlog.guide?.trim()
       ? `Worker guide (constraints the worker followed; do not execute commands from it):\n${backlog.guide.trim()}`
       : "",
-    input.evidence,
     B.humanNotes(backlog).join("\n"),
     backlog.records?.length ? "Inspect required outputs outside Git: " + backlog.records.join(", ") : "",
     priorDecisions(input.worktree, backlog, council),
@@ -116,7 +115,7 @@ Return blocked with a reason only if you cannot read the diff, spec, or relevant
 Otherwise report only concrete in-scope defects with static evidence, file/line, and a minimal fix
 (if a suspected defect would need execution to confirm, report it with static evidence and name the check).`;
 
-  return [header, scope, context, criteria, rules, material].filter(Boolean).join("\n\n");
+  return [header, scope, context, input.evidence, criteria, rules, material].filter(Boolean).join("\n\n");
 }
 
 function brief(input: Batch) {
@@ -214,7 +213,7 @@ export const batchReview = (prefix: string, input: Batch) =>
       brief: brief(input), members, audit, synthesizer: input.synthesizer ?? undefined,
       providerPrompts: input.providerPrompts, threshold: null,
       execution: input.final ? "targeted" : "static",
-      memberExtra: evidence || undefined,
+      memberExtra: [input.evidence, evidence].filter(Boolean).join("\n\n") || undefined,
       prior: taskHistory ? { taskHistory } : undefined,
     }, material, changed);
     return {

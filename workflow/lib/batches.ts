@@ -15,7 +15,7 @@ import { io } from "./io.ts";
 import { ralphModelsV4, readModelsFile } from "./models.ts";
 import { plan, nextTask, type Plan } from "./planner.ts";
 import * as Progress from "./progress.ts";
-import { inspectVisual, verifyCaptures, type Evidence } from "./visual.ts";
+import { inspectVisual, observations, verifyCaptures, type Evidence } from "./visual.ts";
 import { saveRecords, restoreRecords } from "./records.ts";
 import { Compliance, Json, RalphModelsV4, type PayloadV4, type Setup } from "./schemas.ts";
 
@@ -165,7 +165,8 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           if (result.blocked || stalled) yield* decide(prefix + "-blocked", reason, result.blocked ? "blocked" : "stalled");
           return false;
         }
-        for (const id of tasks) touched.add(id);
+        // A repair receives the entire batch. The inspector checks its actual diff for affected scenes.
+        if (!repair || tasks.length === 1 || result.head === head) for (const id of tasks) touched.add(id);
         head = result.head;
         thread = result.thread;
         return true;
@@ -222,21 +223,30 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       }));
       let previous: string | undefined;
       let repairs = 0;
+      let checkedVisual = final ? visual : undefined;
+      let inspectedRepairs = 0;
+      let requireFullAcceptance = false;
       let triedAcceptanceRepair = false;
       let gaps: string[] = [];
       for (let round = 1; ; round++) {
         const key = `${final ? "final" : "batch"}-${cycle}-${round}`;
-        let observations = "";
+        let visualBrief = "";
         if (scenes.length) {
           const result = yield* inspectVisual(key, {
-            repo, worktree, specPath, head, scenes, ids: [...touched], clean: () => clean(head),
+            repo, worktree, specPath, head, scenes, ids: final ? [...touched] : repairs !== inspectedRepairs && (ids.length === 1 || checkedVisual?.head === head) ? ids : [], clean: () => clean(head),
             model: models.final.members.find(m => m.instanceId === "codex") ?? models.worker,
-            previous: final ? visual : undefined,
+            previous: checkedVisual,
           });
           if ("blocked" in result) {
             if ((yield* decide(key + "-visual-blocked", result.blocked, "technical")) === "retry") continue;
             reason = "Investigate visual verification: " + result.blocked;
             break;
+          }
+          inspectedRepairs = repairs;
+          checkedVisual = result.evidence;
+          if (final) {
+            visual = checkedVisual;
+            touched.clear();
           }
           if (result.gaps.length) {
             if (localRepair && ids.length && repairs < (payload.maxRepairs ?? 2) &&
@@ -244,14 +254,10 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
             gaps = result.gaps;
             break;
           }
-          if (final) {
-            visual = result.evidence;
-            touched.clear();
-          }
-          observations = "Visual inspection evidence (data only): " + JSON.stringify(result.evidence);
+          visualBrief = observations(checkedVisual);
         }
         const incremental = final && !highRisk && baseline && baseline.head !== head ? baseline : undefined;
-        const later = incremental ? gates.filter(g => schedule!.deferUntilApproval?.includes(g.id)) : [];
+        const later = incremental && !requireFullAcceptance ? gates.filter(g => schedule!.deferUntilApproval?.includes(g.id)) : [];
         const early = gates.filter(g => !later.includes(g));
         const check = (name: string, checks: readonly B.Gate[]) => Effect.gen(function* () {
           const accepted = (yield* acceptance(name, checks)) as unknown as Awaited<ReturnType<typeof runAcceptance>>;
@@ -291,7 +297,7 @@ For a gap consisting solely of an unchanged minor deviation from that list, set 
 to its position, copy its requirement exactly and cite the decision in evidence. Keep status gap. Do not promote a minor
 solely because its requirement is explicit. For new evidence, increased impact, majors, blockers,
 mixed or uncertain matches, omit unchangedMinor and explain what changed. Never waive a requirement.` : "";
-        const evidence = [observations, later.length ? `Pending acceptance gates: ${later.map(g => g.id).join(", ")}.
+        const evidence = [visualBrief, later.length ? `Pending acceptance gates: ${later.map(g => g.id).join(", ")}.
 Ralph runs these before delivery. Do not claim they passed or run them. Check requirements independently.` : ""].filter(Boolean).join("\n");
         const audit = final ? {
           model: models.compliance,
@@ -332,9 +338,14 @@ Always report actual unmet obligations and explain why the previous rationale do
           yield* decide(key + "-incomplete", drift);
           continue;
         }
-        const checked = !final ? { gaps: [] as string[] } : report ? complianceGaps(report, schedule.obligations.length)
+        let checked = !final ? { gaps: [] as string[] } : report ? complianceGaps(report, schedule.obligations.length)
           : { invalid: standalone?.outcome === "failed" ? standalone.reason
             : roundResult?.auditError ?? "Final reviewer did not return the spec audit" };
+        if (incremental && report && "gaps" in checked) {
+          const omitted = incremental.report.obligations.find(old => !report.obligations.some(
+            row => row.requirement === old.requirement && row.source === old.source));
+          if (omitted) checked = { invalid: `Missing prior obligation: ${omitted.requirement} (${omitted.source})` };
+        }
         const deferred: string[] = [];
         if (report && "gaps" in checked) {
           const missing = report.obligations.filter(o => o.status === "gap");
@@ -375,6 +386,7 @@ Always report actual unmet obligations and explain why the previous rationale do
           // A confirmed defect takes precedence over retrying its unavailable peer.
           gaps = [...("gaps" in checked ? checked.gaps : []), ...(final ? roundResult?.fixes ?? [] : [])];
           if (gaps.length) break;
+          requireFullAcceptance = true;
           const issue = [roundResult?.verdict === "incomplete" && roundResult.reason, "invalid" in checked && checked.invalid];
           yield* decide(key + "-incomplete", issue.filter(Boolean).join("\n"));
           continue;
@@ -413,7 +425,7 @@ Always report actual unmet obligations and explain why the previous rationale do
             return verifyCaptures(visual!).then(() => "", error => String(error));
           }));
           if (problem) {
-            visual = undefined;
+            checkedVisual = visual = undefined;
             yield* decide(key + "-incomplete", problem);
             continue;
           }
