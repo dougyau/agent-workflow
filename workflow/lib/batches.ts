@@ -96,7 +96,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       const title = deviations
         ? `ralph ${specId}: Review all listed minor deviations in Needs you before accepting. ${reason.slice(0, 220)}`
         : `ralph ${specId}: ${reason.slice(0, 300)}`;
-      yield* notify(name + "-notice", { kind: "waiting", question: name, title, choices: choices.map(c => c.value) });
+      yield* notify(name + "-notice", { kind: "waiting", question: name, title, reason, choices: choices.map(c => c.value) });
       const answer = yield* T3.ask(name, { kind: blocked ? "blocked" : "final-incomplete", title,
         data: { reason, head }, choices, timeout: "7 days" });
       if (Option.isNone(answer) || answer.value.choice === "stop") return yield* halt(reason);

@@ -1,6 +1,6 @@
 // The planner owns the dependency graph. Normal scheduling is local and stable in backlog order.
-import { readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, rm, stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import * as B from "./backlog.ts";
 import type { ModelChoice } from "./council-core.ts";
 import { localAgent } from "./delivery.ts";
@@ -15,6 +15,7 @@ const Coverage = Schema.Struct({
   assignments: Schema.Array(Schema.Struct({ id: Schema.String, component: Schema.String, highRisk: Schema.Boolean })),
   visual: Schema.Array(Schema.Struct({
     id: Schema.String, surface: Schema.Literals(["web", "tui", "desktop"]),
+    references: Schema.optional(Schema.Array(Schema.String)),
     scenario: Schema.String, tasks: Schema.Array(Schema.String),
   })),
   deferUntilApproval: Schema.optional(Schema.Array(Schema.String)),
@@ -164,9 +165,14 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
   library API—not internal crate-to-crate pub helpers or UI wiring).
   Auditing tests of those systems, collecting evidence or documenting results alone is ordinary.
   Honor concrete worker escalations while the sensitive change is still required.
-- visual: [{id, surface ("web", "tui" or "desktop"), scenario, tasks: [task IDs]}]. Required. Use [] only when there is no visible UI.
+- visual: [{id, surface ("web", "tui" or "desktop"), scenario, references: [file paths], tasks: [task IDs]}]. Required. Use [] only when there is no visible UI.
   Include existing completed surfaces, one stable ID per reference or distinct user flow. Keep IDs on replan.
-  Specify surface, reference path if any, viewport or terminal size, synthetic fixture, actions, expected
+  Open each reference before requiring a comparison, including inherited ones. List exact local files
+  (absolute or relative to the worktree) in references and name the state each actually shows in scenario.
+  Never infer an open preview from a closed control or a filename. For states without a matching reference,
+  use [] and specify observable behavior and fresh captures. Keep explicit spec comparisons mandatory:
+  if their evidence is missing, identify the missing state and source for the inspector. Never invent a baseline.
+  Specify surface, viewport or terminal size, synthetic fixture, actions, expected
   first screen and degraded states. Link all tasks affecting it, including repairs and shared layout changes.
   Reuse the project's runnable fixtures and capture commands. A document saying pass is not a visual gate.
 - deferUntilApproval: optional list of acceptance gate IDs for localized repairs after a final review.
@@ -221,7 +227,18 @@ ${investigation("dispatcher", provider)}${skills([
         if (B.digest(await readFile(specPath, "utf8")) !== specDigest) throw new Error("Spec changed during planning.");
         try {
           const raw = JSON.parse(await readFile(file, "utf8"));
-          return JSON.parse(JSON.stringify(applyPlan(backlog, raw, specDigest, cycle)));
+          const applied = applyPlan(backlog, raw, specDigest, cycle);
+          if (!("error" in applied)) {
+            for (const scene of applied.plan.visual) {
+              for (const path of scene.references ?? []) {
+                const file = await stat(resolve(worktree, path)).catch(() => null);
+                if (!file?.isFile() || !file.size) {
+                  return { error: `Visual ${scene.id}: missing or empty reference ${path}. List only verified files. Preserve explicit spec requirements.` };
+                }
+              }
+            }
+          }
+          return JSON.parse(JSON.stringify(applied));
         } catch (cause) {
           return { error: String(cause).slice(0, 2000) };
         }

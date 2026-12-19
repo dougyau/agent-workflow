@@ -206,6 +206,11 @@ t3 workflow start ralph --key <spec-id> \
    the reviewer the repair diff to check.
    For UI work the planner maps each reference or interaction to tasks in
    `visual` with a stable ID, surface (`web`, `tui`, `desktop`) and scenario.
+   Ralph checks that listed reference files exist and are nonempty. The planner
+   and inspector check which states they show. For uncovered states the inspector
+   checks fresh captures against observable requirements. Missing comparisons
+   required by the spec or user still block closure. Waiting notifications include
+   the full reason alongside the short title.
    Workers check the affected flow. Once its tasks finish, a separate inspector
    (the Codex council member, otherwise the worker model) exercises it on
    the committed batch with synthetic data. The council shares the result.

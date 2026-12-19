@@ -651,11 +651,19 @@ test("Ralph requires live visual evidence, repairs a failed screen and rejects d
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: [task.id] }],
         assignments: [{ id: task.id, component: "cli", highRisk: false }],
         visual: [
-          { id: "details", surface: "tui", scenario: "Details", tasks: [task.id] },
+          { id: "details", surface: "tui", scenario: "Details", references: ["missing.txt"], tasks: [task.id] },
           { id: "home", surface: "tui", scenario: "10 columns", tasks: [task.id] },
         ],
       }));
       return { summary: "ready" };
+    },
+    "planner-1-retry": ({ brief }) => {
+      assert.match(brief, /details: missing or empty reference missing.txt/);
+      const path = join(worktree, ".ralph/hello.plan.json");
+      const plan = JSON.parse(readFileSync(path, "utf8"));
+      plan.visual[0].references = [];
+      writeFileSync(path, JSON.stringify(plan));
+      return { summary: "Use fresh captures" };
     },
     "task-1-worker-1": write("long"),
     "final-1-1-visual": { head: "stale", checks: [] },
@@ -713,8 +721,10 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
   };
   const row = { requirement: "Greeting", source: "Spec", planRefs: [1] };
   const run = harness(await loadWorkflow("../ralph.ts"), {
-    repo, worktree, spec: "hello.md", review: false, maxCycles: 2,
+    repo, worktree, spec: "hello.md", review: false, maxCycles: 2, thread: "origin",
   }, {
+    "gaps-1-notice": "ok", "gaps-2-notice": "ok", "progress-end": "ok",
+    "final-2-1-visual-blocked-notice": "ok", "final-2-2-visual-blocked-notice": "ok",
     "planner-1": plan("hello"), "task-1-worker-1": write("message"),
     "final-1-1-visual": screen("home", "details"),
     "final-1-1-compliance": { verdict: "gaps", summary: "missing", obligations: [
@@ -723,7 +733,7 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
     ] },
     "planner-2": plan("help"), "task-2-worker-1": write("regression"),
     "final-2-1-visual": () => ({ head: git("rev-parse", "greeting"), checks: ["home", "details"].map(id =>
-      ({ id, status: "blocked", observation: "Terminal unavailable", artifacts: [] })) }),
+      ({ id, status: "blocked", observation: "x".repeat(400) + "Terminal unavailable", artifacts: [] })) }),
     "final-2-1-visual-blocked": { choice: "retry" },
     "final-2-2-visual": () => ({ head: git("rev-parse", "greeting"), checks: [
       { id: "home", status: "unchanged", observation: "Same greeting", artifacts: [] },
@@ -737,6 +747,8 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
     ] },
   });
   assert.equal((await run.run()).outcome, "partial");
+  const notice = run.trace.find(e => e.name === "final-2-1-visual-blocked-notice");
+  assert.ok(notice.brief.includes(JSON.stringify(run.journal.get("final-2-1-evidence").blocked)));
   assert.match(run.journal.get("final-2-2-evidence").blocked, /Fresh capture required/);
   const reused = run.journal.get("final-2-3-evidence").evidence.checks.find(c => c.id === "home");
   assert.equal(reused.capturedAt, run.journal.get("final-1-1-evidence").evidence.head);
