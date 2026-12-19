@@ -396,7 +396,7 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
       { severity: "minor", dimension: "scope", claim: "Use uppercase", evidence: "Lowercase greeting", requirement: "Greeting", reproduction: null },
     ], compliance: {
       verdict: "gaps", summary: "Missing help", obligations: [
-        { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" }, help,
+        { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" }, help, { ...help, evidence: "Missing shortcut" },
       ],
     } },
     "planner-2": plan({ ...task, id: "help", gates: [{ id: "help", command: "test -f help" }] }),
@@ -405,6 +405,7 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
     "final-2-1-member-1": { scores, summary: "ok", findings: [], compliance: {
       verdict: "fulfilled", summary: "ok", obligations: [
         { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" },
+        { ...help, status: "fulfilled", evidence: "help exists" },
       ],
     } },
     "final-2-1-incomplete": { choice: "retry" },
@@ -423,6 +424,7 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
       verdict: "fulfilled", summary: "ok", obligations: [
         { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" },
         { ...help, status: "fulfilled", evidence: "help exists" },
+        { ...help, status: "fulfilled", evidence: "shortcut exists" },
       ],
     } },
   });
@@ -690,7 +692,10 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
       changes: [{ kind: "add", reason: "Greeting", task: { ...task, id } }],
       acceptance: [...task.gates, { id: "other", command: "test ! -e regression" }],
       guide: null, reason: "Greeting", select: id, deferUntilApproval: ["other"],
-      visual: [{ id: "home", surface: "tui", scenario: "Greeting", tasks: [id] }],
+      visual: [
+        { id: "home", surface: "tui", scenario: "Greeting", tasks: ["hello"] },
+        { id: "details", surface: "tui", scenario: "Details", tasks: [id] },
+      ],
       obligations: [{ requirement: "Greeting", source: "Spec", tasks: [id] }],
       assignments: [{ id, component: "cli", highRisk: false }],
     }));
@@ -700,19 +705,18 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
     writeFileSync(join(worktree, file), "hello\n");
     return { status: "complete", work: file, remaining: [] };
   };
-  const screen = ({ brief }) => {
+  const screen = (...ids: string[]) => ({ brief }) => {
     const folder = JSON.parse(brief.match(/buffers in (".*")\./)[1]);
     writeFileSync(join(folder, "screen.txt"), "hello");
-    return { head: git("rev-parse", "greeting"), checks: [
-      { id: "home", status: "pass", observation: "Visible", artifacts: ["screen.txt"] },
-    ] };
+    return { head: git("rev-parse", "greeting"), checks: ids.map(id =>
+      ({ id, status: "pass", observation: "Visible", artifacts: ["screen.txt"] })) };
   };
   const row = { requirement: "Greeting", source: "Spec", planRefs: [1] };
   const run = harness(await loadWorkflow("../ralph.ts"), {
     repo, worktree, spec: "hello.md", review: false, maxCycles: 2,
   }, {
     "planner-1": plan("hello"), "task-1-worker-1": write("message"),
-    "final-1-1-visual": screen,
+    "final-1-1-visual": screen("home", "details"),
     "final-1-1-compliance": { verdict: "gaps", summary: "missing", obligations: [
       { ...row, status: "fulfilled", evidence: "message" },
       { ...row, status: "gap", evidence: "missing help" },
@@ -720,15 +724,20 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
     "planner-2": plan("help"), "task-2-worker-1": write("regression"),
     "final-2-1-visual": () => ({ head: git("rev-parse", "greeting"), checks: [
       { id: "home", status: "unchanged", observation: "Same greeting", artifacts: [] },
+      { id: "details", status: "unchanged", observation: "Same details", artifacts: [] },
     ] }),
     "final-2-1-visual-blocked": { choice: "retry" },
-    "final-2-2-visual": screen,
+    "final-2-2-visual": screen("details"),
     "final-2-2-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
       { ...row, status: "fulfilled", evidence: "message" },
+      { ...row, status: "fulfilled", evidence: "help" },
     ] },
   });
   assert.equal((await run.run()).outcome, "partial");
   assert.match(run.journal.get("final-2-1-evidence").blocked, /Fresh capture required/);
+  const reused = run.journal.get("final-2-2-evidence").evidence.checks.find(c => c.id === "home");
+  assert.equal(reused.capturedAt, run.journal.get("final-1-1-evidence").evidence.head);
+  assert.equal(reused.reuseReason, "Same greeting");
   assert.equal(run.journal.get("final-2-2-delivery").passed, false);
   assert.match(readFileSync(B.fileOf(worktree, "hello"), "utf8"), /Acceptance other: fail/);
 });

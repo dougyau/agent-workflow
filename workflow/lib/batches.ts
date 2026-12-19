@@ -232,21 +232,25 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         const key = `${final ? "final" : "batch"}-${cycle}-${round}`;
         let visualBrief = "";
         if (scenes.length) {
+          const recaptureBatch = repairs !== inspectedRepairs && (ids.length === 1 || checkedVisual?.head === head);
           const result = yield* inspectVisual(key, {
-            repo, worktree, specPath, head, scenes, ids: final ? [...touched] : repairs !== inspectedRepairs && (ids.length === 1 || checkedVisual?.head === head) ? ids : [], clean: () => clean(head),
+            repo, worktree, specPath, head, scenes, clean: () => clean(head),
+            ids: final ? [...touched] : recaptureBatch ? ids : [],
             model: models.final.members.find(m => m.instanceId === "codex") ?? models.worker,
             previous: checkedVisual,
           });
+          if (result.evidence) {
+            inspectedRepairs = repairs;
+            checkedVisual = result.evidence;
+            if (final) {
+              visual = checkedVisual;
+              touched.clear();
+            }
+          }
           if ("blocked" in result) {
             if ((yield* decide(key + "-visual-blocked", result.blocked, "technical")) === "retry") continue;
             reason = "Investigate visual verification: " + result.blocked;
             break;
-          }
-          inspectedRepairs = repairs;
-          checkedVisual = result.evidence;
-          if (final) {
-            visual = checkedVisual;
-            touched.clear();
           }
           if (result.gaps.length) {
             if (localRepair && ids.length && repairs < (payload.maxRepairs ?? 2) &&
@@ -254,7 +258,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
             gaps = result.gaps;
             break;
           }
-          visualBrief = observations(checkedVisual);
+          visualBrief = observations(result.evidence);
         }
         const incremental = final && !highRisk && baseline && baseline.head !== head ? baseline : undefined;
         const later = incremental && !requireFullAcceptance ? gates.filter(g => schedule!.deferUntilApproval?.includes(g.id)) : [];
@@ -342,9 +346,15 @@ Always report actual unmet obligations and explain why the previous rationale do
           : { invalid: standalone?.outcome === "failed" ? standalone.reason
             : roundResult?.auditError ?? "Final reviewer did not return the spec audit" };
         if (incremental && report && "gaps" in checked) {
-          const omitted = incremental.report.obligations.find(old => !report.obligations.some(
-            row => row.requirement === old.requirement && row.source === old.source));
-          if (omitted) checked = { invalid: `Missing prior obligation: ${omitted.requirement} (${omitted.source})` };
+          const unmatched = [...report.obligations];
+          for (const old of incremental.report.obligations) {
+            const index = unmatched.findIndex(row => row.requirement === old.requirement && row.source === old.source);
+            if (index < 0) {
+              checked = { invalid: `Missing prior obligation: ${old.requirement} (${old.source})` };
+              break;
+            }
+            unmatched.splice(index, 1);
+          }
         }
         const deferred: string[] = [];
         if (report && "gaps" in checked) {

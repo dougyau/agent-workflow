@@ -112,7 +112,7 @@ shared dependencies, ignored outputs and visual evidence. Carry forward only dem
 evidence. Never carry a prior gate pass onto HEAD. For shared contracts, broad changes or uncertain
 impact, derive and check the full inventory again. Reconcile with the entire original spec, including
 missed requirements, and remap planRefs to the current plan. Return the complete inventory.
-Keep every prior requirement and source verbatim, including rows with empty planRefs. Update status
+Keep every prior requirement and source verbatim, including repeated rows and rows with empty planRefs. Update status
 and evidence, explaining any row that no longer applies.` :
 `1. Derive the inventory of ALL obligations from the spec below: requirements, acceptance criteria,
    constraints, expected behavior and exclusions, wherever they appear in it. Not the task list: the
