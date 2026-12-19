@@ -21,9 +21,17 @@ In T3 Code, use `orchestrator_capabilities` to resolve the models, then
 the harness's subagent tools. Report any unavailable reviewer. Do not
 substitute another model or present a partial round as unanimous.
 
-Give each delegate the request and relevant context. For review or feedback,
-keep their work read-only. Collect their responses and summarize the useful
-findings, disagreements, and recommended next steps.
+Give each delegate the request, relevant context, and a brief summary of the
+checks you already ran (commands and pass/fail status). For review or feedback,
+keep their work read-only. Tell code-review delegates to review statically by
+default—using file reads, searches, and read-only `git` commands—and not to
+rerun test suites, builds, linters, or background tasks (such as `manage_task`)
+that you already ran. Only when static inspection cannot resolve a concrete
+suspected major or blocker (file, line, and trigger identified) may a delegate
+run a single targeted foreground check without a build; otherwise report the
+suspected defect with static evidence and the exact command to run. Collect
+their responses and summarize the useful findings, disagreements, and
+recommended next steps.
 
 Do not wait idle. When a result arrives, check its findings against the code
 at once and decide what to fix while the other delegates run. Do not edit
@@ -59,8 +67,8 @@ and show which checks preserve each distinct failure mode. Ask Astra to try
 realistic counterexamples and Fable to check requirements and exclusions.
 Treat a material, avoidable performance cost introduced by the change in normal use
 as a major defect even without an explicit budget. Include test and gate runtime.
-Verify measurements or trace the excess work at realistic scale. Skip speculative
-micro-optimizations.
+Verify existing measurements or trace the excess work statically at realistic
+scale. Skip speculative micro-optimizations.
 
 Tell code-review delegates that a finding must name a trigger that happens in
 normal use: something a person does following the documentation, or something
@@ -72,8 +80,20 @@ plausible or rare. A trigger that needs the repository or environment set up on 
 sabotaging the run) is a note, never a defect to fix, unless the damage would
 be grave and unrecoverable, such as lost data. Apply the same test when you
 check their findings.
-Count each full review pass as one round.
-A fresh review after fixes starts a new round.
+Count each review pass as one round; a follow-up review after fixes starts a
+new round. In follow-up rounds, scope each delegate's brief to the delta since
+the previous round, the findings addressed (and any explicitly discarded), the
+updated check summary, and affected callers; tell them not to re-audit
+untouched code from scratch unless the delta calls an earlier assumption into
+question.
+
+When a follow-up fix is narrow and localized—only addressing findings from
+specific delegates without changing shared interfaces or other areas—you may
+run a targeted closing check with only the delegates who scored below 10
+instead of a full-roster round. For broader or cross-cutting fixes, run the
+full roster. In the council table, write `–` for any delegate not consulted in
+a targeted closing round so a partial round is never presented as a full-roster
+pass.
 
 If the work ends in a pull request, put the results in the PR description.
 Put this section before the model and harness line at the end:
@@ -94,9 +114,9 @@ If a delegate gives no score, write `no score`. Do not invent one.
 If the PR is open, edit the description. Do not post a comment for this.
 If there is no PR, put the same results in the final reply only.
 
-If you agree with their recommendations, make the changes and request a fresh
-review after. Continue this process until all delegates are satisfied with the
-outcome.
+If you agree with their recommendations, make the changes, rerun the affected
+checks, and request a follow-up review after. Continue this process until all
+delegates are satisfied with the outcome.
 
 Do not let repeated reviews result in scope creep. It is your job to fight to
 keep scope limited. Never add tests or extract helpers solely to satisfy
