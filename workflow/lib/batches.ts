@@ -15,6 +15,7 @@ import { io } from "./io.ts";
 import { ralphModelsV4, readModelsFile } from "./models.ts";
 import { plan, nextTask, type Plan } from "./planner.ts";
 import * as Progress from "./progress.ts";
+import { inspectVisual, observations, verifyCaptures, type Evidence } from "./visual.ts";
 import { saveRecords, restoreRecords } from "./records.ts";
 import { Compliance, Json, RalphModelsV4, type PayloadV4, type Setup } from "./schemas.ts";
 
@@ -118,6 +119,9 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
     let ids: string[] = [];
     let base = head;
     // Rebuilt on journal replay. A fresh run always reviews the whole branch first.
+    let visual: Evidence | undefined;
+    const touched = new Set<string>();
+    let baseline: { head: string; report: typeof Compliance.Type } | undefined;
     let lastFinal: { head: string; repairs: string } | undefined;
     let thread: { threadId: string } | undefined;
     const records = join(dir, `${specId}.before`);
@@ -161,6 +165,8 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           if (result.blocked || stalled) yield* decide(prefix + "-blocked", reason, result.blocked ? "blocked" : "stalled");
           return false;
         }
+        // A repair receives the entire batch. The inspector checks its actual diff for affected scenes.
+        if (!repair || tasks.length === 1 || result.head === head) for (const id of tasks) touched.add(id);
         head = result.head;
         thread = result.thread;
         return true;
@@ -196,28 +202,74 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         }
       }
       const highRisk = ids.some(id => assignment(id).highRisk);
+      if (highRisk) {
+        baseline = undefined;
+        visual = undefined;
+      }
       const final = !nextTask(backlog) && !(review && highRisk && base !== baseSha);
       const council = final || highRisk ? models.final : models.review;
       // Whole-branch findings may involve any earlier batch and its gates.
       const localRepair = !final || base === baseSha;
       const gates = (backlog.acceptance ?? []).filter(g => final || schedule!.checkpoints?.some(c =>
         c.gate === g.id && c.after.every(id => B.find(backlog, id)?.status === "done") && (!c.after.length || c.after.some(id => ids.includes(id)))));
+      const scenes = (schedule!.visual ?? []).filter(v => final ||
+        v.tasks.some(id => ids.includes(id)) && v.tasks.every(id => B.find(backlog, id)?.status === "done"));
+      const acceptance = (name: string, checks: readonly B.Gate[]) => step(name, { returns: Json }, io(async () => {
+        await clean(head);
+        const report = await runAcceptance(worktree, checks);
+        if (report.mutated && await headSha(worktree) === head) await resetToHead(worktree, branch, head);
+        await clean(head);
+        return report;
+      }));
       let previous: string | undefined;
       let repairs = 0;
+      let checkedVisual = final ? visual : undefined;
+      let inspectedRepairs = 0;
+      let requireFullAcceptance = false;
       let triedAcceptanceRepair = false;
       let gaps: string[] = [];
       for (let round = 1; ; round++) {
         const key = `${final ? "final" : "batch"}-${cycle}-${round}`;
-        const accepted = (yield* step(key + "-acceptance", { returns: Json }, io(async () => {
-          await clean(head);
-          const report = await runAcceptance(worktree, gates);
-          if (report.mutated && await headSha(worktree) === head) await resetToHead(worktree, branch, head);
-          await clean(head);
-          return report;
-        }))) as unknown as Awaited<ReturnType<typeof runAcceptance>>;
-        if (!accepted.passed) {
-          const failed = accepted.gates.filter(g => g.status !== "pass");
+        let visualBrief = "";
+        if (scenes.length) {
+          const recaptureBatch = repairs !== inspectedRepairs && (ids.length === 1 || checkedVisual?.head === head);
+          const result = yield* inspectVisual(key, {
+            repo, worktree, specPath, head, scenes, clean: () => clean(head),
+            ids: final ? [...touched] : recaptureBatch ? ids : [],
+            model: models.final.members.find(m => m.instanceId === "codex") ?? models.worker,
+            previous: checkedVisual,
+          });
+          if (result.evidence) {
+            inspectedRepairs = repairs;
+            checkedVisual = result.evidence;
+            if (final) {
+              visual = checkedVisual;
+              touched.clear();
+            }
+          }
+          if ("blocked" in result) {
+            if ((yield* decide(key + "-visual-blocked", result.blocked, "technical")) === "retry") continue;
+            reason = "Investigate visual verification: " + result.blocked;
+            break;
+          }
+          if (result.gaps.length) {
+            if (localRepair && ids.length && repairs < (payload.maxRepairs ?? 2) &&
+                (yield* work(key + "-repair", ids, { findings: result.gaps, number: ++repairs }))) continue;
+            gaps = result.gaps;
+            break;
+          }
+          visualBrief = observations(result.evidence);
+        }
+        const incremental = final && !highRisk && baseline && baseline.head !== head ? baseline : undefined;
+        const later = incremental && !requireFullAcceptance ? gates.filter(g => schedule!.deferUntilApproval?.includes(g.id)) : [];
+        const early = gates.filter(g => !later.includes(g));
+        const check = (name: string, checks: readonly B.Gate[]) => Effect.gen(function* () {
+          const accepted = (yield* acceptance(name, checks)) as unknown as Awaited<ReturnType<typeof runAcceptance>>;
+          if (accepted.passed) return accepted.gates;
+          // A failed gate must run before the next review, even after a replan.
+          baseline = undefined;
           const describe = (g: B.GateRun) => `Acceptance ${g.id}: ${g.status} (exit ${g.exit}) ${g.tail}`;
+          const failed = accepted.gates.filter(g => g.status !== "pass");
           gaps = failed.filter(g => g.status === "fail" && g.exit !== 126 && g.exit !== 127).map(describe);
           if (accepted.mutated) gaps.push("Acceptance changed files. Make the checks leave git status unchanged.");
           // A failed checkpoint can be repaired here only when this batch owns it.
@@ -228,16 +280,19 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
             triedAcceptanceRepair = true;
             if (yield* work(key + "-repair", ids, { findings: gaps, number: ++repairs })) {
               gaps = [];
-              continue;
+              return "retry";
             }
           }
           if (!gaps.length) {
             const issue = failed.map(describe).join("\n");
-            if ((yield* decide(key + "-technical", issue, "technical")) === "retry") continue;
+            if ((yield* decide(key + "-technical", issue, "technical")) === "retry") return "retry";
             reason = `Investigate: ${issue}`;
           }
-          break;
-        }
+          return "replan";
+        });
+        const passed = yield* check(key + "-acceptance", early);
+        if (passed === "retry") continue;
+        if (passed === "replan") break;
         // Only earlier decisions are eligible.
         const prior = backlog.deferredMinors ?? [];
         const history = final && prior.length ? `
@@ -246,15 +301,19 @@ For a gap consisting solely of an unchanged minor deviation from that list, set 
 to its position, copy its requirement exactly and cite the decision in evidence. Keep status gap. Do not promote a minor
 solely because its requirement is explicit. For new evidence, increased impact, majors, blockers,
 mixed or uncertain matches, omit unchangedMinor and explain what changed. Never waive a requirement.` : "";
+        const evidence = [visualBrief, later.length ? `Pending acceptance gates: ${later.map(g => g.id).join(", ")}.
+Ralph runs these before delivery. Do not claim they passed or run them. Check requirements independently.` : ""].filter(Boolean).join("\n");
         const audit = final ? {
           model: models.compliance,
           brief: compliance({
             specId, specPath, branch, specText: setup.specText,
-            acceptance: review ? undefined : { head, gates: accepted.gates },
-            integrated: review,
+            acceptance: review ? undefined : { head, gates: passed },
+            integrated: review, incremental,
           // The review brief already carries the human notes; the standalone check needs its own copy.
           }, review ? { ...backlog, human: [] } : backlog, providerPrompts ? models.compliance.instanceId : undefined) +
             `\nRead the plan in ${B.fileOf(worktree, specId)}. Inspect required ignored outputs directly.` + history +
+            (schedule!.visual ? "\nCheck plan.visual against the spec. Report missing UI scenarios as gaps, including missing references or flows." : "") +
+            (review || !evidence ? "" : "\n" + evidence) +
             (backlog.discardedFindings?.length ? `
 Compare potential gaps with discardedFindings. A related improvement is not a requirement.
 If reopening one, cite new evidence, relevant code changes or demonstrated increased impact.
@@ -262,7 +321,8 @@ Always report actual unmet obligations and explain why the previous rationale do
         } : undefined;
         const roundResult = review ? yield* batchReview(key, {
           repo, worktree, branch, specPath, head, backlog, ids, final, providerPrompts, audit,
-          checkedGates: gates.length ? { definitions: gates, runs: accepted.gates } : undefined,
+          evidence, partial: later.length > 0,
+          checkedGates: early.length ? { definitions: early, runs: passed } : undefined,
           previous: final ? lastFinal?.repairs : previous,
           base: final ? lastFinal?.head ?? baseSha : base, members: council.members,
           fallback: models.taskFallback, synthesizer: council.synthesizer,
@@ -282,9 +342,20 @@ Always report actual unmet obligations and explain why the previous rationale do
           yield* decide(key + "-incomplete", drift);
           continue;
         }
-        const checked = !final ? { gaps: [] as string[] } : report ? complianceGaps(report, schedule.obligations.length)
+        let checked = !final ? { gaps: [] as string[] } : report ? complianceGaps(report, schedule.obligations.length)
           : { invalid: standalone?.outcome === "failed" ? standalone.reason
             : roundResult?.auditError ?? "Final reviewer did not return the spec audit" };
+        if (incremental && report && "gaps" in checked) {
+          const unmatched = [...report.obligations];
+          for (const old of incremental.report.obligations) {
+            const index = unmatched.findIndex(row => row.requirement === old.requirement && row.source === old.source);
+            if (index < 0) {
+              checked = { invalid: `Missing prior obligation: ${old.requirement} (${old.source})` };
+              break;
+            }
+            unmatched.splice(index, 1);
+          }
+        }
         const deferred: string[] = [];
         if (report && "gaps" in checked) {
           const missing = report.obligations.filter(o => o.status === "gap");
@@ -325,10 +396,13 @@ Always report actual unmet obligations and explain why the previous rationale do
           // A confirmed defect takes precedence over retrying its unavailable peer.
           gaps = [...("gaps" in checked ? checked.gaps : []), ...(final ? roundResult?.fixes ?? [] : [])];
           if (gaps.length) break;
+          requireFullAcceptance = true;
           const issue = [roundResult?.verdict === "incomplete" && roundResult.reason, "invalid" in checked && checked.invalid];
           yield* decide(key + "-incomplete", issue.filter(Boolean).join("\n"));
           continue;
         }
+        // Earlier journaled plans have no visual field. Keep their original audit prompts on replay.
+        if (final && report && schedule!.visual !== undefined) baseline = { head, report };
         const fixes = [...(roundResult?.fixes ?? [])];
         if (localRepair && fixes.length && !checked.gaps.length && ids.length && repairs < (payload.maxRepairs ?? 2)) {
           base = head;
@@ -340,6 +414,11 @@ Always report actual unmet obligations and explain why the previous rationale do
         }
         gaps = [...fixes, ...checked.gaps];
         if (gaps.length) break;
+        if (later.length) {
+          const delivery = yield* check(key + "-delivery", later);
+          if (delivery === "retry") continue;
+          if (delivery === "replan") break;
+        }
         let override: { acceptedBy?: string } = {};
         if (deferred.length) {
           const answer = yield* decide(key + "-deviations", "Explicit minor deviations still open:\n" + deferred.join("\n"), "deviations");
@@ -349,6 +428,17 @@ Always report actual unmet obligations and explain why the previous rationale do
             break;
           }
           override = answer;
+        }
+        if (final && visual) {
+          const problem = yield* step(key + "-verify-captures", { returns: Schema.String }, io(async () => {
+            await clean(head);
+            return verifyCaptures(visual!).then(() => "", error => String(error));
+          }));
+          if (problem) {
+            checkedVisual = visual = undefined;
+            yield* decide(key + "-incomplete", problem);
+            continue;
+          }
         }
         yield* save(key + "-save");
         const verdict = roundResult?.verdict ?? null;
@@ -364,7 +454,7 @@ Always report actual unmet obligations and explain why the previous rationale do
           } });
           return { outcome: "complete", cycles: cycle, branch, worktree, ...B.summary(backlog),
             final: {
-              ...override, review: roundResult ? { ...technical, table: councilTable(scores) } : null,
+              ...override, ...(visual ? { visual } : {}), review: roundResult ? { ...technical, table: councilTable(scores) } : null,
               compliance: { ...report, verdict: complianceSummary.verdict }, followUps: backlog.followUps ?? [],
             } };
         }

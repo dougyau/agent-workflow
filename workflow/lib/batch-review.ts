@@ -22,6 +22,8 @@ interface Batch {
   synthesizer: Core.ModelChoice | null;
   providerPrompts: boolean;
   previous?: string;
+  evidence?: string;
+  partial?: boolean;
   checkedGates?: { readonly definitions: readonly B.Gate[]; readonly runs: readonly B.GateRun[] };
   audit?: { model: Core.ModelChoice; brief: string };
   fallback?: Core.ModelChoice;
@@ -113,7 +115,7 @@ Return blocked with a reason only if you cannot read the diff, spec, or relevant
 Otherwise report only concrete in-scope defects with static evidence, file/line, and a minimal fix
 (if a suspected defect would need execution to confirm, report it with static evidence and name the check).`;
 
-  return [header, scope, context, criteria, rules, material].filter(Boolean).join("\n\n");
+  return [header, scope, context, input.evidence, criteria, rules, material].filter(Boolean).join("\n\n");
 }
 
 function brief(input: Batch) {
@@ -133,7 +135,7 @@ ${tasks}`
   const specLine = input.previous && !input.final
     ? `Read ${JSON.stringify(input.specPath)} only as needed for the findings or delta.`
     : `Read the relevant requirements and exclusions in ${JSON.stringify(input.specPath)}.`;
-  const gatesLine = input.final
+  const gatesLine = input.partial ? `Only the listed early acceptance checks passed at ${head}.` : input.final
     ? `Ralph already ran and passed all acceptance checks on clean HEAD ${head} (see shared evidence where provided).`
     : `Ralph already ran and passed each task's gates before committing, and any applicable checkpoints at ${head}.`;
   const context = sharedContext(input, true);
@@ -211,7 +213,7 @@ export const batchReview = (prefix: string, input: Batch) =>
       brief: brief(input), members, audit, synthesizer: input.synthesizer ?? undefined,
       providerPrompts: input.providerPrompts, threshold: null,
       execution: input.final ? "targeted" : "static",
-      memberExtra: evidence || undefined,
+      memberExtra: [input.evidence, evidence].filter(Boolean).join("\n\n") || undefined,
       prior: taskHistory ? { taskHistory } : undefined,
     }, material, changed);
     return {

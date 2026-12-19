@@ -21,14 +21,24 @@ high-risk and final changes with Astra and Neon. Astra synthesizes high-risk
 reviews. At closure, minors without a requirement go to follow-ups. Matching
 major or blocker reproductions from two providers go directly to repair.
 Astra arbitrates only unresolved findings against the checkout.
-After full acceptance, Fable checks every obligation of the original spec in its final council turn.
+At final review, Fable checks every obligation of the original spec in its final council turn.
 An empty backlog only triggers that check. Require evidence for every obligation,
 including any the planner missed, and coverage of every planned requirement.
 With review disabled, this audit still runs separately.
 A single batch needs only the final review. Each run starts final review
 with the whole branch diff. After a repair or replan, the council checks
-the repair delta and integration risks. Acceptance and compliance stay
-complete. Respect final review discards unless new evidence, relevant
+the repair delta and integration risks. Reuse validated evidence only for
+unaffected requirements. Independent gates can wait for a clean repair review.
+Every acceptance gate must pass on the final commit before delivery.
+
+For UI work include references, target sizes, runnable synthetic fixtures
+and interaction scenarios in the spec. Ralph inspects affected batches and
+the integrated UI. Check `final.visual` for observations, capture paths and
+commit IDs. Preserve the ignored captures through completion. If inspection
+is blocked, report the missing tool, fixture or reference and retry once
+available. A prior pass document cannot replace current evidence.
+
+Respect final review discards unless new evidence, relevant
 changes or increased impact justify reopening them. They never waive
 requirements.
 

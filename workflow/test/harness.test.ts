@@ -94,7 +94,7 @@ test("the planner's one retry is told every problem, even past a wrong shape", a
       changes: [{ kind: "add", reason: "Greeting", task: { ...task, gates: [{ ...task.gates[0], cwd }] } }],
       acceptance: task.gates, guide: null, reason: "Greeting", select: task.id,
       obligations: [{ requirement: "Greeting", source: "Spec", tasks: [task.id] }],
-      assignments: [{ id: task.id, component: "cli", highRisk: false }], ...edit,
+      visual: [], assignments: [{ id: task.id, component: "cli", highRisk: false }], ...edit,
     }));
     return { summary: "ready" };
   };
@@ -274,7 +274,7 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
         changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
         acceptance: [{ id: "text", command: "grep -x hello message && grep -x ok second" }, ...tasks[2].gates], guide: null, reason: "Greeting", select: "hello",
         obligations: [{ requirement: "Greeting", source: "Greeting", tasks: ids }],
-        assignments: ids.map(id => ({ id, component: "cli", highRisk: id === "last" })),
+        visual: [], assignments: ids.map(id => ({ id, component: "cli", highRisk: id === "last" })),
         checkpoints: [{ gate: "text", after: ["hello"] }],
       }));
       return { summary: "ready" };
@@ -377,9 +377,10 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
   const plan = (next: typeof task) => () => {
     writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
       changes: [{ kind: "add", reason: "Greeting", task: next }],
-      acceptance: task.gates, guide: null, reason: "Greeting", select: next.id,
+      acceptance: [...task.gates, { id: "other", command: "test -f message" }],
+      deferUntilApproval: ["other"], guide: null, reason: "Greeting", select: next.id,
       obligations: [{ requirement: "Greeting", source: "Spec", tasks: [next.id] }],
-      assignments: [{ id: next.id, component: "cli", highRisk: false }],
+      visual: [], assignments: [{ id: next.id, component: "cli", highRisk: false }],
     }));
     return { summary: "ready" };
   };
@@ -395,7 +396,7 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
       { severity: "minor", dimension: "scope", claim: "Use uppercase", evidence: "Lowercase greeting", requirement: "Greeting", reproduction: null },
     ], compliance: {
       verdict: "gaps", summary: "Missing help", obligations: [
-        { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" }, help,
+        { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" }, help, { ...help, evidence: "Missing shortcut" },
       ],
     } },
     "planner-2": plan({ ...task, id: "help", gates: [{ id: "help", command: "test -f help" }] }),
@@ -403,18 +404,27 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
     ...council("final-2-1"),
     "final-2-1-member-1": { scores, summary: "ok", findings: [], compliance: {
       verdict: "fulfilled", summary: "ok", obligations: [
+        { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" },
         { ...help, status: "fulfilled", evidence: "help exists" },
       ],
     } },
     "final-2-1-incomplete": { choice: "retry" },
     ...council("final-2-2"),
-    "final-2-2-member-3": { scores, summary: "optional", findings: [
+    "final-2-2-member-1": { scores, summary: "ok", findings: [], compliance: {
+      verdict: "fulfilled", summary: "ok", obligations: [
+        { ...help, status: "fulfilled", evidence: "help exists" },
+      ],
+    } },
+    "final-2-2-incomplete": { choice: "retry" },
+    ...council("final-2-3"),
+    "final-2-3-member-3": { scores, summary: "optional", findings: [
       { severity: "minor", dimension: "scope", claim: "Shorten help", evidence: "Verbose", requirement: null, reproduction: null },
     ] },
-    "final-2-2-member-1": { scores, summary: "ok", findings: [], compliance: {
+    "final-2-3-member-1": { scores, summary: "ok", findings: [], compliance: {
       verdict: "fulfilled", summary: "ok", obligations: [
         { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" },
         { ...help, status: "fulfilled", evidence: "help exists" },
+        { ...help, status: "fulfilled", evidence: "shortcut exists" },
       ],
     } },
   });
@@ -423,12 +433,19 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
   assert.equal(saved.discardedFindings[0].reason, "The requested greeting is lowercase");
   assert.equal(saved.discardedFindings[0].head, git("rev-parse", "greeting"));
   assert.equal((await run.run()).outcome, "complete");
-  assert.match(run.trace.find(e => e.name === "final-2-1-incomplete").data.reason, /Missing coverage/);
+  assert.match(run.trace.find(e => e.name === "final-2-1-incomplete").data.reason, /Missing prior obligation: Help/);
+  assert.match(run.trace.find(e => e.name === "final-2-2-incomplete").data.reason, /Missing coverage/);
+  assert.equal(run.journal.get("final-1-1-acceptance").gates.length, 2);
+  assert.deepEqual(run.journal.get("final-2-1-acceptance").gates.map(g => g.id), ["text"]);
+  assert.equal(run.journal.has("final-2-1-delivery"), false);
+  assert.match(run.trace.find(e => e.name === "final-2-1-member-1").brief, /"planRefs":\[\],"requirement":"Help"/);
+  assert.match(run.trace.find(e => e.name === "final-2-1-member-2").brief, /Pending acceptance gates: other/);
+  assert.deepEqual(run.journal.get("final-2-2-acceptance").gates.map(g => g.id), ["text", "other"]);
   const arbitration = run.trace.find(e => e.name === "final-1-1-synthesis");
   assert.equal(arbitration.model.instanceId, "codex");
   assert.match(arbitration.brief, /Use uppercase/);
   assert.doesNotMatch(arbitration.brief, /diff --git|Member summaries|Missing help file/);
-  assert.equal(run.journal.has("final-2-2-synthesis"), false);
+  assert.equal(run.journal.has("final-2-3-synthesis"), false);
   assert.ok(JSON.parse(readFileSync(B.fileOf(worktree, "hello"), "utf8")).followUps.includes("Shorten help"));
   assert.match(run.trace.find(e => e.name === "final-2-1-member-1").brief, /Greeting and help/);
   assert.match(run.journal.get("final-1-1-prepare"), /b\/message/);
@@ -456,7 +473,7 @@ test("Ralph closes at 1,000 lines or six tasks and isolates a worker escalation 
         acceptance: [{ id: "all", command: "test ! -e draft && test -f part-9" }],
         guide: null, reason: "Greeting", select: ids[0],
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
-        assignments: ids.map(id => ({ id, component: "cli", highRisk: false })),
+        visual: [], assignments: ids.map(id => ({ id, component: "cli", highRisk: false })),
       }));
       return { summary: "ready" };
     },
@@ -515,7 +532,7 @@ test("solo batch reviews stay static, inline bounded prior decisions, and narrow
         reason: "Greeting",
         select: "first",
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: ["first", "second"] }],
-        assignments: [
+        visual: [], assignments: [
           { id: "first", component: "a", highRisk: false },
           { id: "second", component: "b", highRisk: false },
         ],
@@ -572,7 +589,7 @@ test("Ralph finishes ready ordinary tasks across components before switching to 
         acceptance: ids.map(id => ({ id, command: `test -f ${id}` })),
         guide: null, reason: "Greeting", select: "a",
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
-        assignments: [
+        visual: [], assignments: [
           { id: "a", component: "web", highRisk: false },
           { id: "hr", component: "auth", highRisk: true },
           { id: "b", component: "web", highRisk: false },
@@ -602,4 +619,128 @@ test("Ralph finishes ready ordinary tasks across components before switching to 
     ["batch-3-1-member-1", "batch-4-1-member-1"]);
   assert.match(run.journal.get("batch-3-1-prepare"), /b\/a[\s\S]*b\/b[\s\S]*b\/c/);
   assert.doesNotMatch(run.journal.get("batch-3-1-prepare"), /b\/hr/);
+});
+
+test("Ralph requires live visual evidence, repairs a failed screen and rejects drift across replay", async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting visible in a 10-column terminal");
+  const write = (text: string) => () => {
+    writeFileSync(join(worktree, "message"), "hello\n" + text);
+    return { status: "complete", work: text, remaining: [] };
+  };
+  const inspect = (status: string) => ({ brief }) => {
+    const folder = JSON.parse(brief.match(/buffers in (".*")\./)[1]);
+    writeFileSync(join(folder, "screen.txt"), status === "fail" ? "          " + ">" : "hello");
+    return { head: git("rev-parse", "greeting"), checks: [{
+      id: "details", status: status === "fail" ? "blocked" : "pass", observation: "Details", artifacts: ["screen.txt"],
+    }, {
+      id: "home", status, observation: status === "fail" ? "Greeting clipped" : "Greeting in first row",
+      artifacts: ["screen.txt"],
+    }] };
+  };
+  const verified = { verdict: "fulfilled", summary: "ok", obligations: [
+    { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "first row" },
+  ] };
+  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", review: false }, {
+    "planner-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+        changes: [{ kind: "add", reason: "Greeting", task }],
+        acceptance: task.gates, guide: null, reason: "Greeting", select: task.id,
+        obligations: [{ requirement: "Greeting", source: "Spec", tasks: [task.id] }],
+        assignments: [{ id: task.id, component: "cli", highRisk: false }],
+        visual: [
+          { id: "details", surface: "tui", scenario: "Details", tasks: [task.id] },
+          { id: "home", surface: "tui", scenario: "10 columns", tasks: [task.id] },
+        ],
+      }));
+      return { summary: "ready" };
+    },
+    "task-1-worker-1": write("long"),
+    "final-1-1-visual": { head: "stale", checks: [] },
+    "final-1-1-visual-blocked": { choice: "retry" },
+    "final-1-2-visual": { outcome: "failed", reason: "503 temporarily unavailable" },
+    "final-1-2-visual-retry": inspect("fail"),
+    "final-1-2-repair-worker-1": write("short"),
+    "final-1-3-visual": inspect("pass"),
+    "final-1-3-compliance": { verdict: "blocked", summary: "missing verification", obligations: [] },
+    "final-1-3-incomplete": { choice: "retry" },
+    "final-1-4-compliance": verified,
+    "final-1-4-incomplete": { choice: "retry" },
+    "final-1-5-visual": inspect("pass"),
+    "final-1-5-compliance": verified,
+  });
+  await run.run({ after: "final-1-4-compliance" });
+  assert.equal(run.journal.has("final-1-2-acceptance"), false);
+  assert.match(run.trace.find(e => e.name === "final-1-2-repair-worker-1").brief, /Greeting clipped/);
+  assert.match(run.trace.find(e => e.name === "final-1-3-compliance").brief, /Greeting in first row/);
+  writeFileSync(join(run.journal.get("final-1-3-captures"), "screen.txt"), "changed");
+  const result = await run.run();
+  assert.match(run.journal.get("final-1-4-verify-captures"), /Changed capture/);
+  assert.equal(result.final.visual.head, git("rev-parse", "greeting"));
+  assert.equal(result.final.visual.checks[0].artifacts[0].sha256, B.digest("hello"));
+});
+
+test("an approved repair cannot ship when a deferred acceptance gate fails", async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const plan = (id: string) => () => {
+    writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+      changes: [{ kind: "add", reason: "Greeting", task: { ...task, id } }],
+      acceptance: [...task.gates, { id: "other", command: "test ! -e regression" }],
+      guide: null, reason: "Greeting", select: id, deferUntilApproval: ["other"],
+      visual: [
+        { id: "home", surface: "tui", scenario: "Greeting", tasks: ["hello"] },
+        { id: "details", surface: "tui", scenario: "Details", tasks: [id] },
+      ],
+      obligations: [{ requirement: "Greeting", source: "Spec", tasks: [id] }],
+      assignments: [{ id, component: "cli", highRisk: false }],
+    }));
+    return { summary: "ready" };
+  };
+  const write = (file: string) => () => {
+    writeFileSync(join(worktree, file), "hello\n");
+    return { status: "complete", work: file, remaining: [] };
+  };
+  const screen = (...ids: string[]) => ({ brief }) => {
+    const folder = JSON.parse(brief.match(/buffers in (".*")\./)[1]);
+    writeFileSync(join(folder, "screen.txt"), "hello");
+    return { head: git("rev-parse", "greeting"), checks: ids.map(id =>
+      ({ id, status: "pass", observation: "Visible", artifacts: ["screen.txt"] })) };
+  };
+  const row = { requirement: "Greeting", source: "Spec", planRefs: [1] };
+  const run = harness(await loadWorkflow("../ralph.ts"), {
+    repo, worktree, spec: "hello.md", review: false, maxCycles: 2,
+  }, {
+    "planner-1": plan("hello"), "task-1-worker-1": write("message"),
+    "final-1-1-visual": screen("home", "details"),
+    "final-1-1-compliance": { verdict: "gaps", summary: "missing", obligations: [
+      { ...row, status: "fulfilled", evidence: "message" },
+      { ...row, status: "gap", evidence: "missing help" },
+    ] },
+    "planner-2": plan("help"), "task-2-worker-1": write("regression"),
+    "final-2-1-visual": () => ({ head: git("rev-parse", "greeting"), checks: ["home", "details"].map(id =>
+      ({ id, status: "blocked", observation: "Terminal unavailable", artifacts: [] })) }),
+    "final-2-1-visual-blocked": { choice: "retry" },
+    "final-2-2-visual": () => ({ head: git("rev-parse", "greeting"), checks: [
+      { id: "home", status: "unchanged", observation: "Same greeting", artifacts: [] },
+      { id: "details", status: "unchanged", observation: "Same details", artifacts: [] },
+    ] }),
+    "final-2-2-visual-blocked": { choice: "retry" },
+    "final-2-3-visual": screen("details"),
+    "final-2-3-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
+      { ...row, status: "fulfilled", evidence: "message" },
+      { ...row, status: "fulfilled", evidence: "help" },
+    ] },
+  });
+  assert.equal((await run.run()).outcome, "partial");
+  assert.match(run.journal.get("final-2-2-evidence").blocked, /Fresh capture required/);
+  const reused = run.journal.get("final-2-3-evidence").evidence.checks.find(c => c.id === "home");
+  assert.equal(reused.capturedAt, run.journal.get("final-1-1-evidence").evidence.head);
+  assert.equal(reused.reuseReason, "Same greeting");
+  assert.equal(run.journal.get("final-2-3-delivery").passed, false);
+  assert.match(readFileSync(B.fileOf(worktree, "hello"), "utf8"), /Acceptance other: fail/);
 });

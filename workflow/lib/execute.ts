@@ -26,9 +26,14 @@ function instructions(input: Input, tasks: B.Task[]) {
   const provider = input.providerPrompts ? worker.instanceId : undefined;
   const scope = tasks.map(({ id, goal, expectedResult, specRefs, gates, metric }) =>
     ({ id, goal, expectedResult, specRefs, gates, metric, handoff: backlog.handoffs[id] }));
+  const scenes = backlog.plan?.visual?.filter(v => v.tasks.some(id => input.ids.includes(id)));
   return `${repair ? `Fix only these findings in the committed batch. Address the underlying cause and preserve earlier fixes.\n${repair.findings.join("\n")}` : "Implement only the assigned task."}
 Read only the needed specRefs, exclusions, and source sections from ${specPath} (SHA-256 ${backlog.specDigest}) and the checkout; if .codegraph/ exists, use codegraph_explore (or \`codegraph explore\`) first to locate code and callers instead of dumping whole files. Read ${B.notesOf(worktree)} if present.
 ${JSON.stringify(scope)}
+${scenes?.length ? `Inspect the changed UI directly using synthetic data. Exercise affected transitions and compare
+the initial view with references. Reuse runnable fixtures across repairs. Report capture paths, actions,
+observed differences and any unavailable checks in the handoff. Scenarios: ${JSON.stringify(scenes)}` : ""}
+${repair ? "Check sibling states and affected callers for the same cause within scope. Reuse a focused regression fixture." : ""}
 ${[backlog.guide, ...B.humanNotes(backlog), ...backlog.findings].filter(Boolean).join("\n")}
 Do not delegate, commit, push, change branches or edit workflow state. Use the simplest complete change: no code, abstraction, parsing, configurability or defensive
 handling that no requirement needs. Reuse coverage.
