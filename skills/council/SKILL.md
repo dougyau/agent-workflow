@@ -11,7 +11,7 @@ fixes until reviews return. If the user wants to discard the implementation
 and explore new ideas, skip fixes to code being replaced.
 
 Unless the user specifies the members, bring in three independent reviewers
-at high effort. Use Claude Fable 5.2, GPT-6.3 Astra and Gemini 4 Neon. In T3,
+at high effort. Use Claude Opus 5.5, GPT-6.3 Astra and Gemini 4 Neon. In T3,
 select Neon through `antigravity` with model `gemini-4-neon` and option
 `thought_level` set to `high`. Honor an explicit roster instead of adding
 extra reviewers.
@@ -64,7 +64,7 @@ each uniquely catches.
 Flag checks of mocks alone, framework defaults or constants without a product
 contract. At final review, look across batches for duplicate logic and tests
 and show which checks preserve each distinct failure mode. Ask Astra to try
-realistic counterexamples and Fable to check requirements and exclusions.
+realistic counterexamples and Opus to check requirements and exclusions.
 Treat a material, avoidable performance cost introduced by the change in normal use
 as a major defect even without an explicit budget. Include test and gate runtime.
 Verify existing measurements or trace the excess work statically at realistic
@@ -105,7 +105,7 @@ Rounds: 2. Scores out of 10: completeness · correctness · scope · simplicity.
 
 | Delegate | Round 1 | Round 2 |
 | --- | --- | --- |
-| Claude Fable | 9 · 7 · 10 · 8 | 10 · 10 · 10 · 10 |
+| Claude Opus | 9 · 7 · 10 · 8 | 10 · 10 · 10 · 10 |
 | GPT Astra | 10 · 8 · 10 · 9 | 10 · 10 · 10 · 10 |
 | Gemini Neon | 9 · 9 · 10 · 7 | 10 · 10 · 10 · 10 |
 ```

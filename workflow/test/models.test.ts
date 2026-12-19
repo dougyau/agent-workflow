@@ -42,18 +42,18 @@ test("the repository's models.json names every role", async () => {
 
 test("standalone and Ralph reviews use high reasoning effort with or without models.json", async () => {
   for (const file of [{}, await readModelsFile()]) {
-    const [fable, astra, neon] = DEFAULTS.review.members;
+    const [, astra, neon] = DEFAULTS.review.members;
     const opus = DEFAULTS.ralph.dispatcher;
     const batch = ralphModelsV4(file, {});
     assert.deepEqual(batch.dispatcher, opus);
     assert.equal(batch.adaptive, true);
     assert.deepEqual(batch.worker, DEFAULTS.ralph.worker);
     assert.deepEqual(batch.review.members, [neon]);
-    assert.deepEqual(batch.final.members, [fable, astra, neon]);
+    assert.deepEqual(batch.final.members, [opus, astra, neon]);
     assert.deepEqual(reviewSettings(file, {}).members, batch.final.members);
     assert.deepEqual(batch.review.synthesizer, null);
     assert.deepEqual(batch.taskFallback, opus);
-    assert.deepEqual(batch.compliance, fable);
+    assert.deepEqual(batch.compliance, opus);
     assert.deepEqual(batch.final.synthesizer, astra);
   }
 });
