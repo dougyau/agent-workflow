@@ -1,33 +1,67 @@
 ---
 name: pre-pr
-description: Prepare the current branch's diff for its first or a later push or pull request. Pins the base, cleans the diff, runs the project's gates, and gets an independent council review of the final diff, then reports READY_TO_PUSH, READY_WITH_CAVEAT or BLOCKED. Use when the user says 'pre-pr', or asks whether a branch is ready to push or to open a PR. Never commits or publishes.
+description: Run before every PR creation or push of code for review, including drafts, stacks, updates and requests like "publica en GitHub", "abre el PR" or "push". Also use for readiness checks and pre-pr. Covers project gates, independent council review and native GitHub image/video attachments with gh --attach.
 ---
 
 # Pre-PR
 
-You coordinate: you own the scope, the order, the evidence and the verdict. You
-fix what the review admits. An independent council judges the final diff and
-never edits. Readiness is your assessment, not permission to push: nothing here
-commits, pushes, fetches or touches a remote PR, unless the user asks for that
-separately.
+## When publishing
 
-Work only in this thread's worktree, on its current branch. Stop if someone else
-is changing it. Keep changes within the current diff: no features, redesign or
-cleanup of unrelated files.
+Run steps 1–5 before creating a PR or pushing code for review, including
+tools that do both. Check each stack layer separately. For text or attachment
+edits alone on an existing PR, skip steps 1–5.
+
+A publication request includes this check. After step 4 passes and before
+step 5, commit only authorized changes, including reviewed fixes. Publish
+without asking again on READY_TO_PUSH. On READY_WITH_CAVEAT, proceed only
+if the sole limitation is an unavailable optional check and disclose it.
+Stop on BLOCKED. A standalone readiness check ends with the report.
+
+## GitHub attachments
+
+For authorized screenshots and videos use native GitHub attachments. Never
+create a repository, branch, release or external upload for hosting evidence,
+or commit screenshots just to embed them. Check for sensitive content first.
+
+- Where the CLI is permitted, use `gh pr create --attach './screen.png#Search results'`
+  or append to an existing PR with `gh pr edit 123 --attach './screen.png#Search results'`.
+  Use `gh pr comment 123 --attach ./demo.mp4` for a requested comment.
+- Repeat `--attach` for multiple files. For inline placement put
+  `![Search results](./screen.png)` in the body and attach the same path.
+- Follow the host's PR tool rules. If its creation tool lacks attachments,
+  attach to the existing PR through an allowed native operation. If unavailable,
+  report the limitation and keep files local.
+- Check the published body or comment. A partial upload can exit nonzero after
+  creating the PR. Check the returned URL and retry only missing files.
+
+## Scope of the check
+
+You coordinate the scope, order, evidence and verdict. Fix admitted findings.
+An independent council reviews the final diff without editing it. A standalone
+check never commits, pushes, fetches or changes a remote PR.
+
+Work only on the branch under review and in its worktree. Default to this
+thread's checkout. For a stack layer or a finished Ralph run, locate its
+checkout with `git worktree list` and verify the branch. Stop if someone
+else is changing it. Keep fixes within the requested diff.
 
 ## 1. Pin the scope
 
 Record `git rev-parse --show-toplevel`, the branch, `HEAD` and `git status --short`.
 
-Choose the base from local refs only, in this order:
-1. A base the user gave.
-2. A target this branch's local guidance documents.
-3. An unambiguous cached remote default (`refs/remotes/<remote>/HEAD`), when
-   nothing points to another target. This one is **provisional**.
+For publication, look up the existing PR's actual target through the host.
+For a new PR use the requested target, stack parent, documented project
+target or confirmed remote default, in that order. Resolve the current base
+commit, fetching the target if needed. For an unpublished stack parent use
+its reviewed local commit. Never silently retarget a PR.
 
-Never assume `main`, never take the branch's upstream as its PR base, and do not
-fetch. If the base is missing, ambiguous or has no merge-base with `HEAD`, ask
-for it and report `BLOCKED`.
+For standalone checks use local refs only, without fetching. Prefer the
+user's base, then the documented target, then an unambiguous cached remote
+default (`refs/remotes/<remote>/HEAD`). Only that last choice is provisional.
+
+Never assume `main` or use the branch's upstream as its base. If the target
+is missing, conflicts with the request, is ambiguous or has no merge-base
+with `HEAD`, ask for clarification and report `BLOCKED`.
 
 Record the merge-base and `git rev-list --left-right --count <base>...HEAD`
 (say so when `HEAD` is behind the base). Read the whole change: commits since
@@ -61,7 +95,13 @@ passed. A failed required gate is `BLOCKED`.
 
 ## 4. Independent review
 
-Run the `council` skill on the complete final diff against the base. Give it the
+Reuse a prior council report only if it covers the same base commit and
+reviewed diff under these criteria. For Ralph, verify full final council
+coverage at that HEAD with no accepted deviations or unresolved blockers.
+Completion alone is insufficient. For a narrow follow-up to a known reviewed
+commit on the same base, use the closure review below on the full delta and
+affected callers. Otherwise run `council` on the complete final diff.
+Give reviewers the
 scope, the requirements and the user's decisions with where they came from, and
 the gate results. Here the council only returns findings: it does not edit
 files or a PR description. Reviewers judge; you fix.
@@ -103,7 +143,7 @@ check with its result, and remaining risks or unavailable checks.
   `git diff <base>...HEAD` is exactly the reviewed diff.
 - `READY_WITH_CAVEAT`: no known blocker, but a stated limit, such as a
   provisional base, an unavailable optional check, or uncommitted fixes this
-  run made and the review covered (the user commits them). A provisional base
+  run made and the review covered during a standalone check. A provisional base
   can never be `READY_TO_PUSH`.
 - `BLOCKED`: no clear base or merge-base, an empty diff, other uncommitted
   scoped changes, secrets or residue, a failed or unavailable required gate, an open
