@@ -15,8 +15,9 @@ tasks by the behavior they will change.
 An ordinary worker can return `escalate` before a sensitive change. Ralph
 discards that attempt and retries the task in isolation after reviewing
 earlier commits. Escalated repairs return to planning. High-risk tasks get
-their own review. Neon reviews ordinary batches
-alone. Opus takes over once if the call fails, except on cancellation or a potentially active turn. Opus plans and reviews
+their own review. Ordinary batches use one reviewer. By default Neon goes first
+unless Gemini has less than 50% remaining and Opus has more. The other model
+takes over once on failure, except on cancellation or a potentially active turn. Opus plans and reviews
 high-risk and final changes with Astra and Neon. Astra synthesizes high-risk
 reviews. At closure, minors without a requirement go to follow-ups. Matching
 major or blocker reproductions from two providers go directly to repair.
