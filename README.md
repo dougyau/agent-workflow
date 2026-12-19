@@ -131,6 +131,14 @@ needs at least two providers. Ralph defaults to one reviewer for ordinary batche
 Multiple providers in `ralph.taskMembers` opt into a council
 with `ralph.taskSynthesizer` (default Opus).
 
+For the default Neon/Opus pair, Ralph checks local T3 quota once per ordinary
+batch using a short-lived `orchestration:read` session. Below 50% remaining on
+Gemini, Opus goes first if it has more remaining. The other model stays as
+fallback. Each provider's lowest applicable remaining percentage wins across
+reported session and weekly limits. Missing weekly data, expired windows,
+snapshots older than 20 minutes or RPC failures keep Neon first. The journal
+stores only the choice for repairs and resumes.
+
 Each run reads `models.json` once, in its `models` step, so edits apply to the
 next run without a restart and a resumed run keeps the models it started with.
 The defaults are explicit because the server default may be a provider without

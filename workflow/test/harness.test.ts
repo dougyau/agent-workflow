@@ -287,7 +287,7 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
       return result;
     },
     "batch-2-1-repair-worker-1": worker("second", "ok"),
-    "batch-2-2-member-1": { outcome: "failed", reason: "Antigravity quota reached" },
+    "batch-2-2-member-1": { outcome: "failed", reason: "Claude quota reached" },
     "batch-2-2-member-1-fallback": { blocked: false, summary: "OK", findings: [], followUps: [] },
     "task-3-worker-1": worker("last", "bad"),
     ...council("batch-3-1"),
@@ -311,6 +311,7 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
     "final-4-1-member-1-retry": { scores, summary: "ok", findings: [], compliance: verified },
     "final-4-1-deviations": { choice: "accept", reason: "Help is sufficient" },
   });
+  run.journal.set("batch-2-prefer-opus", true);
   await run.run({ after: "batch-3-1-repair-commit" });
   assert.deepEqual(await run.run({ after: "final-4-1-deviations" }), { paused: { after: "final-4-1-deviations" } });
   assert.match(run.trace.find(e => e.kind === "ask").data.reason, /Missing hint.*Already visible in help/);
@@ -356,7 +357,8 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
       assert.doesNotMatch(finalBrief, /return verdict "blocked"/);
     }
   }
-  assert.equal(run.trace.find(e => e.name === "batch-2-2-member-1-fallback").model.instanceId, "claudeAgent");
+  assert.equal(run.trace.find(e => e.name === "batch-2-2-member-1").model.instanceId, "claudeAgent");
+  assert.equal(run.trace.find(e => e.name === "batch-2-2-member-1-fallback").model.instanceId, "antigravity");
   assert.equal(run.trace.find(e => e.name === "task-3-worker-1").model.options[0].value, "high");
   const workerBrief = run.trace.find(e => e.name === "task-1-worker-1").brief;
   assert.match(workerBrief, /codegraph_explore/);

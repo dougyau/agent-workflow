@@ -12,7 +12,8 @@ import { execute } from "./execute.ts";
 import { runAcceptance } from "./gates.ts";
 import { headSha, onBranch, resetToHead, status } from "./git.ts";
 import { io } from "./io.ts";
-import { ralphModelsV4, readModelsFile } from "./models.ts";
+import { useOpus } from "./quota.ts";
+import { canBalance, ralphModelsV4, readModelsFile } from "./models.ts";
 import { plan, nextTask, type Plan } from "./planner.ts";
 import * as Progress from "./progress.ts";
 import { inspectVisual, observations, verifyCaptures, type Evidence } from "./visual.ts";
@@ -208,6 +209,14 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       }
       const final = !nextTask(backlog) && !(review && highRisk && base !== baseSha);
       const council = final || highRisk ? models.final : models.review;
+      let members = council.members;
+      let fallback = models.taskFallback;
+      if (review && !final && !highRisk && fallback && canBalance(members, fallback) &&
+          (yield* step(`batch-${cycle}-prefer-opus`, { returns: Schema.Boolean }, io(useOpus)))) {
+        const neon = members[0];
+        members = [fallback];
+        fallback = neon;
+      }
       // Whole-branch findings may involve any earlier batch and its gates.
       const localRepair = !final || base === baseSha;
       const gates = (backlog.acceptance ?? []).filter(g => final || schedule!.checkpoints?.some(c =>
@@ -324,8 +333,8 @@ Always report actual unmet obligations and explain why the previous rationale do
           evidence, partial: later.length > 0,
           checkedGates: early.length ? { definitions: early, runs: passed } : undefined,
           previous: final ? lastFinal?.repairs : previous,
-          base: final ? lastFinal?.head ?? baseSha : base, members: council.members,
-          fallback: models.taskFallback, synthesizer: council.synthesizer,
+          base: final ? lastFinal?.head ?? baseSha : base, members,
+          fallback, synthesizer: council.synthesizer,
         }) : undefined;
         // Disabling technical review never disables the original spec check.
         const standalone = audit && !review ? yield* verify(key + "-compliance", {

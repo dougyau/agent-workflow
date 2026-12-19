@@ -17,6 +17,7 @@ export function setupTestEnv(t: TestContext, root: string) {
 // Only in a test's isolated process.env. Never configure a real T3 thread.
 export function installFakeCli(root: string) {
   const cli = join(root, "t3");
+  process.env.T3CODE_HOME = root;
   process.env.T3CODE_CLI_PATH = cli;
   writeFileSync(cli, `#!/bin/sh
 set -eu

@@ -97,6 +97,10 @@ const roles = (file: ModelsFile, payload: RalphOverrides) => {
   };
 };
 
+export const canBalance = (members: readonly ModelChoice[], fallback?: ModelChoice) =>
+  members.length === 1 && members[0].instanceId === NEON.instanceId && members[0].model === NEON.model &&
+  fallback?.instanceId === OPUS.instanceId && fallback.model === OPUS.model;
+
 export const ralphModelsV4 = (file: ModelsFile, payload: RalphOverrides) => {
   const review = reviewSettings(file, {});
   const members = file.ralph?.taskMembers ?? [NEON];
