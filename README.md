@@ -204,7 +204,14 @@ t3 workflow start ralph --key <spec-id> \
    require neither synthesis nor repair. One worker handles the batch's
    accepted findings together. Ralph reruns the affected gates and gives
    the reviewer the repair diff to check.
-4. At the end Ralph runs all acceptance commands, then reviews branch
+   For UI work the planner maps each reference or interaction to tasks in
+   `visual` with a stable ID, surface (`web`, `tui`, `desktop`) and scenario.
+   Workers check the affected flow. Once its tasks finish, a separate inspector
+   (the Codex council member, otherwise the worker model) exercises it on
+   the committed batch with synthetic data. The council shares the result.
+   Missing tools or evidence pause verification. Defects go to repair.
+   Non-UI plans use `visual: []` and launch no inspector.
+4. At the first closure Ralph runs all acceptance commands, then reviews branch
    integration. Fable also audits the entire original spec in its final
    council turn. It derives obligations from the spec, including anything
    the planner missed, then maps evidence back to every planned obligation.
@@ -216,7 +223,17 @@ t3 workflow start ralph --key <spec-id> \
    completed final review, affected callers and integration risks. It can
    inspect the full range as needed. Retries retain the original range.
    Journal replay restores the range. A fresh run starts with the full diff.
-   Acceptance and compliance still cover the entire spec at each closure.
+   For localized repairs the planner may list independent acceptance gates
+   in `deferUntilApproval`. These run after a clean review, before any minor
+   waiver or delivery. Every acceptance gate must pass on the delivery commit.
+   Compliance can reuse the last validated inventory, checking gaps, changes,
+   dependencies and uncertain evidence again. Every audit returns full coverage.
+   High-risk work clears the prior evidence used for incremental checks.
+   The first final visual inspection covers all scenarios. Later inspections
+   must recapture affected scenarios and justify any reuse against the diff.
+   `final.visual` records the verified commit, observations, capture commits,
+   paths and SHA-256 hashes. Keep the ignored `.ralph/visual-*` directories
+   until review finishes. Ralph checks the files again before delivery.
    Final technical review sends minors explicitly marked as lacking a requirement
    to follow-ups. Two providers reporting the same reproduced major or blocker
    (same location, claim, dimension, severity, requirement and reproduction)

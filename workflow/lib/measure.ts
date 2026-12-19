@@ -206,6 +206,7 @@ function usage(entries: Entry[], byProvider: boolean) {
     if (name.startsWith("worker-") || name.includes("-worker-")) return "worker";
     if (name.startsWith("planner-")) return "planner";
     if (name.startsWith("dispatcher-")) return "dispatcher";
+    if (name.endsWith("-visual")) return "visual";
     if (name.endsWith("-compliance")) return "compliance";
     if (name.endsWith("-synthesis")) return "synthesis";
     if (name.includes("-member-")) return "reviewer";

@@ -13,6 +13,11 @@ import { investigation, skills } from "./skills.ts";
 const Coverage = Schema.Struct({
   obligations: Schema.Array(Schema.Struct({ requirement: Schema.String, source: Schema.String, tasks: Schema.Array(Schema.String) })),
   assignments: Schema.Array(Schema.Struct({ id: Schema.String, component: Schema.String, highRisk: Schema.Boolean })),
+  visual: Schema.Array(Schema.Struct({
+    id: Schema.String, surface: Schema.Literals(["web", "tui", "desktop"]),
+    scenario: Schema.String, tasks: Schema.Array(Schema.String),
+  })),
+  deferUntilApproval: Schema.optional(Schema.Array(Schema.String)),
   checkpoints: Schema.optional(Schema.Array(Schema.Struct({ gate: Schema.String, after: Schema.Array(Schema.String) }))),
 });
 
@@ -53,7 +58,19 @@ function checkPlan(backlog: B.Backlog, plan: Plan, problems: string[]) {
     const stall = task.history.findLast(h => h.event === "stall");
     if (stall && stall.definition === B.definitionOf(task)) problems.push(`Revise the stalled task ${task.id} before retrying.`);
   }
+  const scenes = new Set<string>();
+  for (const { id, scenario, tasks } of plan.visual ?? []) {
+    if (!id.trim() || scenes.has(id) || !scenario.trim() || !tasks.length || tasks.some(t => !active.has(t))) {
+      problems.push(`Invalid or duplicate visual scenario: ${id}`);
+    }
+    scenes.add(id);
+  }
+  if (!Array.isArray(plan.visual)) problems.push("Set visual to an array, empty only for non-UI work.");
   const gates = new Set(backlog.acceptance?.map(g => g.id));
+  const deferred = new Set(plan.deferUntilApproval);
+  if ([...deferred].some(id => !gates.has(id)) || (deferred.size > 0 && deferred.size === gates.size)) {
+    problems.push("Defer only a subset of known acceptance gates.");
+  }
   for (const { gate, after } of plan.checkpoints ?? []) {
     if (!gates.delete(gate) || after.some(id => !active.has(id))) problems.push(`Invalid or duplicate checkpoint: ${gate}`);
   }
@@ -83,12 +100,20 @@ export function applyPlan(backlog: B.Backlog, raw: any, specDigest: string, cycl
     }
   };
   const selection = decode(Selection) as B.Selection;
-  const { obligations, assignments, checkpoints } = decode(Coverage) as Plan;
-  const plan = { obligations, assignments, limits: { tasks: 6, lines: 1000, crossComponent: true }, ...(checkpoints ? { checkpoints } : {}) };
+  const { obligations, assignments, checkpoints, visual, deferUntilApproval } = decode(Coverage) as Plan;
+  const plan = {
+    obligations, assignments, visual, limits: { tasks: 6, lines: 1000, crossComponent: true },
+    ...(deferUntilApproval ? { deferUntilApproval } : {}), ...(checkpoints ? { checkpoints } : {}),
+  };
   const misshapen = problems.length > 0;
   try {
     const next = B.applySelection(backlog, selection, specDigest, cycle, problems);
     checkPlan(next, plan, problems);
+    if (backlog.specDigest === specDigest) {
+      for (const prior of backlog.plan?.visual ?? []) {
+        if (!visual?.some(v => v.id === prior.id)) problems.push(`Retain visual scenario ${prior.id} on replan.`);
+      }
+    }
     if (!problems.length) return { backlog: next, plan };
   } catch (cause) {
     // Checks past the first misshapen value may throw; the schema errors already cover it.
@@ -110,12 +135,13 @@ Read all human notes, finalGaps, findings and relevant history. Check .ralph/not
 Inspect the checkout as needed. Only write ${file}. Do not edit code, commit or delegate.
 Return { summary } after writing one complete JSON object to that file.
 
-Write the selection fields defined below and add obligations, assignments and optional checkpoints
+Write the selection fields defined below and add obligations, assignments, visual and optional checkpoints
 at the same top level. The schema describes the selection portion only.
 ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
 
 - changes: preserve completed work. Plan one verifiable outcome per task, grouping related code,
-  callers and checks. Cite spec sections in specRefs and describe observable expectedResult.
+  callers and checks. Group fixes with the same root cause and check related interactions within scope.
+  Cite spec sections in specRefs and describe observable expectedResult.
   Keep dependencies acyclic. Redirect dependents when replacing tasks. Diagnose stalls before
   changing a definition. For every late addition cite the original requirement, evidence of the
   gap and why existing tasks cannot cover it. If finalGaps is nonempty, add tasks to close them. Defer unrelated follow-ups.
@@ -138,6 +164,14 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
   library API—not internal crate-to-crate pub helpers or UI wiring).
   Auditing tests of those systems, collecting evidence or documenting results alone is ordinary.
   Honor concrete worker escalations while the sensitive change is still required.
+- visual: [{id, surface ("web", "tui" or "desktop"), scenario, tasks: [task IDs]}]. Required. Use [] only when there is no visible UI.
+  Include existing completed surfaces, one stable ID per reference or distinct user flow. Keep IDs on replan.
+  Specify surface, reference path if any, viewport or terminal size, synthetic fixture, actions, expected
+  first screen and degraded states. Link all tasks affecting it, including repairs and shared layout changes.
+  Reuse the project's runnable fixtures and capture commands. A document saying pass is not a visual gate.
+- deferUntilApproval: optional list of acceptance gate IDs for localized repairs after a final review.
+  Only defer independent, unrelated checks allowed to run after review. Keep affected checks, prerequisites,
+  previous failures and required pre-review gates early. Omit for shared changes or uncertain impact.
 - checkpoints: optional [{gate, after: [task IDs]}] for acceptance gates useful at batch boundaries.
   Name each by acceptance gate ID once, listing all prerequisite tasks. Leave final-only gates out.
 
