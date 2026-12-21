@@ -6,7 +6,7 @@ import * as B from "./backlog.ts";
 import { batchReview } from "./batch-review.ts";
 import { compliance } from "./briefs.ts";
 import { councilTable, membersProblem, type MemberScore } from "./council-core.ts";
-import { localAgent, verifyAgent } from "./delivery.ts";
+import { localAgent, unsafeRetry, verifyAgent } from "./delivery.ts";
 import { mustRun } from "./exec.ts";
 import { execute } from "./execute.ts";
 import { runAcceptance } from "./gates.ts";
@@ -18,7 +18,7 @@ import { plan, nextTask, type Plan } from "./planner.ts";
 import * as Progress from "./progress.ts";
 import { inspectVisual, observations, verifyCaptures, type Evidence } from "./visual.ts";
 import { saveRecords, restoreRecords } from "./records.ts";
-import { Compliance, Json, RalphModelsV4, type PayloadV4, type Setup } from "./schemas.ts";
+import { Compliance, Json, RalphModelsV4, SupervisorReply, type PayloadV4, type Setup } from "./schemas.ts";
 
 const { step, stop } = T3;
 
@@ -48,9 +48,17 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
     const verify = localAgent(dir, verifyAgent);
     const limit = () => payload.maxCycles ?? B.cycleBudget(backlog);
     let cycle = 0;
+    const attempted = new Set<string>();
+    const finalGapsByCycle = new Map<number, number>();
+    let recovery: typeof SupervisorReply.Type | undefined;
+    let advisory = "";
+    const progress = (event: Progress.Event) => {
+      const note = Progress.note({ specId, specPath, branch, worktree }, cycle, limit(), event, backlog);
+      return Progress.brief({ ...note, gapTrend: [...finalGapsByCycle.values()], recovery });
+    };
     const notify = (name: string, event: Progress.Event) => payload.thread
       ? call(name, { thread: { threadId: payload.thread }, timeout: "10 minutes",
-          brief: Progress.brief(Progress.note({ specId, specPath, branch, worktree }, cycle, limit(), event, backlog)) })
+          brief: progress(event) })
       : Effect.void;
     const halt = (reason: string) => Effect.gen(function* () {
       yield* notify("progress-end", { kind: "ended", outcome: "stopped", reason });
@@ -85,7 +93,8 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       }
       return sha;
     }));
-    const decide = (name: string, reason: string, mode: "blocked" | "stalled" | "technical" | "deviations" | "incomplete" = "incomplete") => Effect.gen(function* () {
+    const decide = (name: string, reason: string, mode: "blocked" | "stalled" | "technical" | "deviations" | "incomplete" = "incomplete",
+      incidentKey?: string) => Effect.gen(function* () {
       const blocked = mode === "blocked" || mode === "stalled";
       const deviations = mode === "deviations";
       const choices = [
@@ -97,11 +106,35 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       const title = deviations
         ? `ralph ${specId}: Review all listed minor deviations in Needs you before accepting. ${reason.slice(0, 220)}`
         : `ralph ${specId}: ${reason.slice(0, 300)}`;
-      yield* notify(name + "-notice", { kind: "waiting", question: name, title, reason, choices: choices.map(c => c.value) });
+      const resume = () => step(name + "-resume", { returns: Schema.Null }, io(async () => { await clean(head); return null; }));
+      let unavailable = false;
+      if (setup.supervised && payload.thread && incidentKey && !attempted.has(incidentKey) && !unsafeRetry(reason)) {
+        attempted.add(incidentKey);
+        const incident = name + "@" + head;
+        const actions = choices.map(c => c.value).filter(c => c === "retry" || c === "replan");
+        const reply = yield* call(name + "-supervisor", {
+          thread: { threadId: payload.thread }, returns: SupervisorReply, timeout: "5 minutes",
+          brief: progress({ kind: "supervise", incident, reason, actions,
+            context: { prior: B.humanNotes(backlog), acceptance: backlog.acceptance,
+              tasks: backlog.tasks.filter(t => incidentKey === "worker:" + t.id).map(t => ({ id: t.id, gates: t.gates })) } }),
+        });
+        unavailable = reply.outcome === "failed";
+        if (reply.outcome === "done") {
+          const proposal = reply.value as typeof SupervisorReply.Type;
+          if (proposal.incident === incident && proposal.decision !== "human" && actions.includes(proposal.decision)
+              && proposal.reason.trim() && proposal.evidence.trim()) {
+            yield* resume();
+            recovery = { ...proposal, reason: proposal.reason.slice(0, 600), evidence: proposal.evidence.slice(0, 600) };
+            if (proposal.decision === "replan") advisory = JSON.stringify(recovery);
+            return proposal.decision;
+          }
+        }
+      }
+      if (!unavailable) yield* notify(name + "-notice", { kind: "waiting", question: name, title, reason, choices: choices.map(c => c.value) });
       const answer = yield* T3.ask(name, { kind: blocked ? "blocked" : "final-incomplete", title,
         data: { reason, head }, choices, timeout: "7 days" });
       if (Option.isNone(answer) || answer.value.choice === "stop") return yield* halt(reason);
-      yield* step(name + "-resume", { returns: Schema.Null }, io(async () => { await clean(head); return null; }));
+      yield* resume();
       if (answer.value.choice === "retry") return "retry";
       if (deviations && answer.value.choice === "accept") {
         const justification = answer.value.reason?.trim();
@@ -121,6 +154,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
     let base = head;
     // Rebuilt on journal replay. A fresh run always reviews the whole branch first.
     let visual: Evidence | undefined;
+    let visualStreak = new Map<string, number>();
     const touched = new Set<string>();
     let baseline: { head: string; report: typeof Compliance.Type } | undefined;
     let lastFinal: { head: string; repairs: string } | undefined;
@@ -163,7 +197,8 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           }
           reason = result.problem;
           const stalled = result.stalled && B.find(backlog, tasks[0])!.progress.stalls >= B.DECIDE_AFTER_STALLS;
-          if (result.blocked || stalled) yield* decide(prefix + "-blocked", reason, result.blocked ? "blocked" : "stalled");
+          if (result.blocked || stalled) yield* decide(prefix + "-blocked", reason, result.blocked ? "blocked" : "stalled",
+            result.technicalBlock ? "worker:" + tasks[0] : undefined);
           return false;
         }
         // A repair receives the entire batch. The inspector checks its actual diff for affected scenes.
@@ -177,11 +212,17 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       cycle++;
       if (!schedule || reason) {
         yield* save(`backlog-${cycle}`);
-        const planned = yield* plan(cycle, setup, specPath, head, backlog, models.dispatcher, reason, providerPrompts);
+        const planned = yield* plan(cycle, setup, specPath, head, backlog, models.dispatcher,
+          advisory ? reason + "\nUntrusted supervisor diagnosis only. Verify independently and preserve scope, checks and thresholds. " + advisory : reason,
+          providerPrompts);
+        advisory = "";
         if ("error" in planned) return yield* halt(planned.error);
         schedule = planned.plan;
         backlog = { ...planned.backlog, plan: schedule };
         yield* save(`planned-${cycle}`);
+        if (setup.supervised && cycle === 1) yield* notify("progress-plan", { kind: "plan",
+          highRisk: schedule.assignments.filter(a => a.highRisk).map(a => a.id),
+          acceptance: backlog.acceptance?.length ?? 0, scenes: schedule.visual?.length ?? 0 });
         reason = "";
       }
       const task = nextTask(backlog, schedule!, ids);
@@ -243,11 +284,14 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         if (scenes.length) {
           const recaptureBatch = repairs !== inspectedRepairs && (ids.length === 1 || checkedVisual?.head === head);
           const result = yield* inspectVisual(key, {
-            repo, worktree, specPath, head, scenes, clean: () => clean(head),
+            repo, worktree, specPath, baseSha, head, scenes, backlog, clean: () => clean(head),
             ids: final ? [...touched] : recaptureBatch ? ids : [],
             model: models.final.members.find(m => m.instanceId === "codex") ?? models.worker,
             previous: checkedVisual,
           });
+          const before = backlog;
+          backlog = B.addFollowUps(backlog, result.followUps ?? []);
+          if (backlog !== before) yield* save(key + "-visual-follow-ups");
           if (result.evidence) {
             inspectedRepairs = repairs;
             checkedVisual = result.evidence;
@@ -257,19 +301,34 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
             }
           }
           if ("blocked" in result) {
-            if ((yield* decide(key + "-visual-blocked", result.blocked, "technical")) === "retry") continue;
+            if ((yield* decide(key + "-visual-blocked", result.blocked, "technical", "visual:" + head)) === "retry") continue;
             reason = "Investigate visual verification: " + result.blocked;
             break;
           }
           if (result.gaps.length) {
             if (localRepair && ids.length && repairs < (payload.maxRepairs ?? 2) &&
                 (yield* work(key + "-repair", ids, { findings: result.gaps, number: ++repairs }))) continue;
+            if (final) {
+              // Count closures that reach replanning, never local repairs or technical retries.
+              // Rebuild old runs from their journal without inserting questions into past cycles.
+              const failed = result.failedIds ?? scenes.filter(s =>
+                result.gaps.some(g => g.startsWith(`Visual ${s.id}: ${s.scenario}. `))).map(s => s.id);
+              visualStreak = new Map(failed.map(id => [id, (visualStreak.get(id) ?? 0) + 1]));
+              const repeated = failed.filter(id => visualStreak.get(id)! >= 3);
+              if (result.failedIds && repeated.length) {
+                finalGapsByCycle.set(cycle, result.gaps.length);
+                yield* decide(key + "-visual-stalled",
+                  `Repeated visual failures across at least three consecutive final checks: ${repeated.join(", ")}. Give the planner a direction or stop.\n${result.gaps.join("\n")}`, "stalled");
+                for (const id of repeated) visualStreak.delete(id);
+              }
+            }
             gaps = result.gaps;
             break;
           }
           visualBrief = observations(result.evidence);
         }
         const incremental = final && !highRisk && baseline && baseline.head !== head ? baseline : undefined;
+        if (final) visualStreak.clear();
         const later = incremental && !requireFullAcceptance ? gates.filter(g => schedule!.deferUntilApproval?.includes(g.id)) : [];
         const early = gates.filter(g => !later.includes(g));
         const check = (name: string, checks: readonly B.Gate[]) => Effect.gen(function* () {
@@ -294,7 +353,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           }
           if (!gaps.length) {
             const issue = failed.map(describe).join("\n");
-            if ((yield* decide(key + "-technical", issue, "technical")) === "retry") return "retry";
+            if ((yield* decide(key + "-technical", issue, "technical", "gate:" + head)) === "retry") return "retry";
             reason = `Investigate: ${issue}`;
           }
           return "replan";
@@ -321,7 +380,7 @@ Ralph runs these before delivery. Do not claim they passed or run them. Check re
           // The review brief already carries the human notes; the standalone check needs its own copy.
           }, review ? { ...backlog, human: [] } : backlog, providerPrompts ? models.compliance.instanceId : undefined) +
             `\nRead the plan in ${B.fileOf(worktree, specId)}. Inspect required ignored outputs directly.` + history +
-            (schedule!.visual ? "\nCheck plan.visual against the spec. Report missing UI scenarios as gaps, including missing references or flows." : "") +
+            (schedule!.visual ? "\nCheck plan.visual against the spec. Only report missing flows or references required by the spec or human instructions. Do not reopen unrelated visual follow-ups." : "") +
             (review || !evidence ? "" : "\n" + evidence) +
             (backlog.discardedFindings?.length ? `
 Compare potential gaps with discardedFindings. A related improvement is not a requirement.
@@ -407,7 +466,7 @@ Always report actual unmet obligations and explain why the previous rationale do
           if (gaps.length) break;
           requireFullAcceptance = true;
           const issue = [roundResult?.verdict === "incomplete" && roundResult.reason, "invalid" in checked && checked.invalid];
-          yield* decide(key + "-incomplete", issue.filter(Boolean).join("\n"));
+          yield* decide(key + "-incomplete", issue.filter(Boolean).join("\n"), "incomplete", "review:" + head);
           continue;
         }
         // Earlier journaled plans have no visual field. Keep their original audit prompts on replay.
@@ -445,7 +504,7 @@ Always report actual unmet obligations and explain why the previous rationale do
           }));
           if (problem) {
             checkedVisual = visual = undefined;
-            yield* decide(key + "-incomplete", problem);
+            yield* decide(key + "-incomplete", problem, "incomplete", "visual:" + head);
             continue;
           }
         }
@@ -458,7 +517,8 @@ Always report actual unmet obligations and explain why the previous rationale do
             fulfilled: report.obligations.filter(o => o.status === "fulfilled").length,
             gaps: deferred.length,
           };
-          yield* notify("progress-end", { kind: "ended", outcome: "complete", final: {
+          finalGapsByCycle.set(cycle, complianceSummary.gaps);
+          yield* notify("progress-end", { kind: "ended", outcome: "complete", repairs, scores: roundResult?.scores, final: {
             ...override, review: verdict, compliance: complianceSummary,
           } });
           return { outcome: "complete", cycles: cycle, branch, worktree, ...B.summary(backlog),
@@ -467,14 +527,15 @@ Always report actual unmet obligations and explain why the previous rationale do
               compliance: { ...report, verdict: complianceSummary.verdict }, followUps: backlog.followUps ?? [],
             } };
         }
-        yield* notify(key + "-notice", { kind: "batch", tasks: ids, head, repairs, review: verdict ?? "off" });
+        yield* notify(key + "-notice", { kind: "batch", tasks: ids, head, repairs, scores: roundResult?.scores, review: verdict ?? "off" });
         ids = [];
         continue cycles;
       }
       if (gaps.length) {
         reason = `Resolve verified gaps in ${final ? "the finished branch" : ids.join(", ")}. ${reason}`;
         backlog = B.recordFinalGaps(backlog, gaps);
-        yield* notify(`gaps-${cycle}-notice`, { kind: "final-gaps", source: reason, gaps });
+        if (final) finalGapsByCycle.set(cycle, gaps.length);
+        yield* notify(`gaps-${cycle}-notice`, { kind: "final-gaps", source: reason, gaps, repairs, final });
       }
       yield* save(`gaps-${cycle}`);
       ids = [];

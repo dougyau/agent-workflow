@@ -100,7 +100,8 @@ t3 workflow start ralph --key <key> --input '<json>'
   | `providerPrompts` | no | Role-specific prompts for Claude, Codex and Antigravity. Defaults to `true`. |
   | `maxRepairs` | no | Repairs per batch before replanning. Default 2. |
   | `notes` | no | Notes for the dispatcher, workers and checks, ranked like a person's answers: host facts, rulings, what an earlier attempt learned. Added to the backlog once. |
-  | `thread` | no | This thread's id, from `$T3CODE_THREAD_ID`. Receives batch progress, questions and the final result. |
+  | `thread` | no | This thread's id, from `$T3CODE_THREAD_ID`. Receives progress and supervises technical blockers. |
+  | `supervise` | no | Set to `false` for progress only. Defaults to on with a thread for new runs. |
   | `dispatcher`, `worker`, `compliance` | no | Models for this run only, as `{ "instanceId", "model", "options": [{ "id", "value" }] }`. |
 
   Always pass `thread` when `$T3CODE_THREAD_ID` is set.
@@ -159,10 +160,21 @@ use the signal procedure below to relay the user's decision.
 
 ## Progress in this thread
 
-With `thread`, v4 reports batches, questions and the end. Show the user
-what changed, how much remains, any failed checks and what comes next.
-Keep it brief. Distinguish committed tasks from reviewed batches. You may
-read files to explain. Change nothing and start nothing on a progress report.
+Show a short dashboard with T3 `html_preview` then `html_render` for the
+plan, reviewed batches, gaps, decisions and outcome. Use only reported data.
+Distinguish committed tasks from reviewed batches. Show cycle budget, repairs
+and the trend across final checks when available. Fall back to text.
+Progress reports are read-only. Never signal from a progress turn.
+
+For a structured `supervise` request, diagnose the incident read-only.
+Return its exact incident ID, a listed decision or `human`, the reason and
+checkable evidence. Use `retry` for a transient or incomplete verification,
+or `replan` for an equivalent technical correction within scope. Keep all
+selectors, thresholds and requirements. Choose `human` for uncertainty,
+permissions, secrets, destructive actions, product choices or exceptions.
+Never modify the checkout or answer a pending question on your own.
+Ralph records the proposal before opening any question. It allows one
+attempt per blocked task or per verification category on a commit.
 
 The user follows the run on the Workflows page (command palette: **Open
 workflows**), where each agent's thread can be opened. When the user asks, check
@@ -190,7 +202,7 @@ choices. Use the exact question name and choices shown by T3.
 - For an incomplete review or compliance check, offer `retry` or `stop`.
 
 The user can answer on the Workflows page. If they answer in this thread
-instead, send their answer for them:
+instead, verify the question is open and send their explicit answer for them:
 
 ```sh
 t3 workflow signal '{"choice":"replan","reason":"<their note>"}' --run <run> --wait <question name>

@@ -134,6 +134,7 @@ export interface WorkerResult {
   readonly work: string;
   readonly status: "complete" | "continue" | "gaps" | "blocked" | "escalate";
   readonly remaining: ReadonlyArray<string>;
+  readonly technicalBlock?: boolean;
   readonly findings?: ReadonlyArray<string>;
   readonly handoff?: string;
   readonly commitMessage?: string;

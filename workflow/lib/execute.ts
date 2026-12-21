@@ -14,7 +14,7 @@ import { investigation, skills } from "./skills.ts";
 import { configureEffort } from "./worker-effort.ts";
 
 type Thread = { threadId: string };
-type Result = { backlog: B.Backlog; head: string; thread?: Thread; problem?: string; escalate?: boolean; blocked?: boolean; stalled?: boolean };
+type Result = { backlog: B.Backlog; head: string; thread?: Thread; problem?: string; escalate?: boolean; blocked?: boolean; technicalBlock?: boolean; stalled?: boolean };
 type Input = {
   repo: string; worktree: string; branch: string; head: string; specPath: string; backlog: B.Backlog;
   ids: readonly string[]; cycle: number; worker: ModelChoice; providerPrompts: boolean; maxAttempts: number;
@@ -40,7 +40,10 @@ handling that no requirement needs. Reuse coverage.
 Before adding a permanent test, identify a realistic product bug it would catch that existing checks miss.
 Extend the closest test. If the added value is unclear, verify temporarily. Honor explicitly required tests.
 Run focused checks with compact output (e.g. -q or bounded tail) so verbose logs do not bloat context. Avoid repeating full gates, clippy, or fmt between intermediate edits; Ralph runs the gates.
-Report work with checkable evidence, remaining items and status (complete, continue, gaps if no progress possible, blocked for a human decision).
+Report work with checkable evidence, remaining items and status (complete, continue, gaps if no progress possible, blocked for a decision).
+For blocked, mark technicalBlock true ONLY for a reproducible tooling, verification or environment
+problem with a safe remedy within scope. Give evidence and the proposed correction in work.
+Never mark permissions, secrets, destructive actions, exceptions or product choices as technical.
 ${input.highRisk ? "Already high risk. Proceed within scope." : `Before changing security, persistence, migration, concurrency or public API behavior, stop and return
 status "escalate" with the specific change and reason in work. Uncommitted edits will be discarded.
 Auditing or testing those paths alone does not require escalation.`}
@@ -95,7 +98,10 @@ export function execute(prefix: string, input: Input) {
         if (input.highRisk && !repair) return problem(why, "gaps");
         return { backlog: input.backlog, head, problem: why, escalate: true } as Result;
       }
-      if (result.status === "blocked") return problem(result.remaining.join("\n") || result.work, "blocked");
+      if (result.status === "blocked") return {
+        ...problem([...result.remaining, result.work].filter(Boolean).join("\n"), "blocked"),
+        technicalBlock: result.technicalBlock === true,
+      };
       const checked = (yield* T3.step(`${prefix}-gates-${attempt}`, { returns: Json }, io(async () => {
         // Recover a worker's own commits without moving a divergent branch.
         if (await headSha(worktree) !== head) {
