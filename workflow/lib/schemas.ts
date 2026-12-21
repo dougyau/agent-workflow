@@ -41,6 +41,8 @@ const payloadFields = {
    * question and the end as JSON.
    */
   thread: Schema.optional(Schema.String),
+  /** Set false for notifications only. */
+  supervise: Schema.optional(Schema.Boolean),
 };
 
 export const PayloadV4 = Schema.Struct({
@@ -104,12 +106,22 @@ export const WorkerResult = Schema.Struct({
   work: Schema.String,
   status: Schema.Literals(["complete", "continue", "gaps", "blocked", "escalate"]),
   remaining: Schema.Array(Schema.String),
+  technicalBlock: Schema.optional(Schema.Boolean),
   findings: Schema.optional(Schema.Array(Schema.String)),
   handoff: Schema.optional(Schema.String),
   commitMessage: Schema.optional(Schema.String),
 });
 
+export const SupervisorReply = Schema.Struct({
+  incident: Schema.String,
+  decision: Schema.Literals(["retry", "replan", "human"]),
+  reason: Schema.String,
+  evidence: Schema.String,
+});
+
 export const Setup = Schema.Struct({
+  // Old journals must replay their original questions without new agent turns.
+  supervised: Schema.optional(Schema.Boolean),
   repo: Schema.String,
   specId: Schema.String,
   specText: Schema.String,

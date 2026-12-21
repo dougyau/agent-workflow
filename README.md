@@ -223,7 +223,12 @@ t3 workflow start ralph --key <spec-id> \
    Workers check the affected flow. Once its tasks finish, a separate inspector
    (the Codex council member, otherwise the worker model) exercises it on
    the committed batch with synthetic data. The council shares the result.
-   Missing tools or evidence pause verification. Defects go to repair.
+   Missing tools or required evidence pause verification. Visual repairs must
+   cite an unmet requirement or a regression introduced by the branch. Other
+   findings stay in follow-ups with capture paths. If the same scene prevents
+   three consecutive final closures, Ralph asks for a replan with a reason or
+   a stop before adding more work. Local repairs and retries do not count as
+   separate closures.
    Non-UI plans use `visual: []` and launch no inspector.
 4. At the first closure Ralph runs all acceptance commands, then reviews branch
    integration. Opus also audits the entire original spec in its final
@@ -281,7 +286,12 @@ effort. An explicit worker or `ralph.adaptiveWorker: false` keeps effort
 fixed. Defaults are `maxAttempts: 3` per task, `maxRepairs: 2` per batch and
 a growing cycle budget of two per task plus three unless `maxCycles` is
 set. With `review: false`, acceptance and compliance still run.
-Pass `thread` to receive batch updates, questions and the final result.
+Pass `thread` for visual progress in T3 and read-only diagnosis of technical
+blockers. New runs ask that thread for one evidence-backed recovery per
+blocked task or per verification category on a commit. Ralph can repeat
+verification or send a diagnosis to the planner. Conflicts, exceptions,
+repeats and uncertain decisions go to **Needs you**. Set `supervise: false`
+for notifications only. Older journals retain their original decision flow.
 See the [Ralph skill](skills/ralph/SKILL.md) for inputs and decisions.
 
 #### Compare exported Ralph journals

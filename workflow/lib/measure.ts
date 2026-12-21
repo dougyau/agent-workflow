@@ -202,6 +202,7 @@ const fallbackReasons = new Set([
 function usage(entries: Entry[], byProvider: boolean) {
   const threads = new Map<string, string>();
   const roleOf = (name = "") => {
+    if (name.endsWith("-supervisor")) return "supervisor";
     if (name.startsWith("progress-") || name.endsWith("-notice")) return "progress";
     if (name.startsWith("worker-") || name.includes("-worker-")) return "worker";
     if (name.startsWith("planner-")) return "planner";

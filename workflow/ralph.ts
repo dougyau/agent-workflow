@@ -91,6 +91,7 @@ export default workflow(
           repo,
           specId,
           specText,
+          supervised: Boolean(payload.thread && payload.supervise !== false),
           specDigest,
           worktree: worktree.path,
           branch: worktree.branch,

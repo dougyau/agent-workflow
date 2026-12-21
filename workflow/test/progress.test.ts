@@ -22,15 +22,17 @@ test("a progress note carries the event, where the backlog stands and the cycle 
 });
 
 test("long gap lists are cut", () => {
-  const gaps = P.note(run, 5, 9, { kind: "final-gaps", source: "acceptance", gaps: Array(30).fill("gap") }, backlog);
+  const diagnostic = "x".repeat(400) + "missing preview";
+  const gaps = P.note(run, 5, 9, { kind: "final-gaps", source: "acceptance", gaps: Array(30).fill(diagnostic) }, backlog);
   assert.ok(gaps.event.kind === "final-gaps" && gaps.event.gaps.length === 10);
+  assert.equal(gaps.event.gaps[0], diagnostic);
 });
 
 test("the brief asks the thread to show what matters, change nothing, and gives the JSON on one line", () => {
   const text = P.brief(P.note(run, 1, 4, { kind: "ended", outcome: "complete" }, backlog));
   assert.match(text, /spec s/);
-  assert.match(text, /change nothing\nand start nothing/);
-  assert.match(text, /t3 workflow signal/);
+  assert.match(text, /Never signal, edit files/);
+  assert.match(text, /html_preview.*html_render/);
   const json = text.split("```json\n")[1].split("\n```")[0];
   assert.ok(!json.includes("\n"));
   assert.equal(JSON.parse(json).event.outcome, "complete");
