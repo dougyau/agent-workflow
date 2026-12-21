@@ -100,10 +100,10 @@ test("the memo puts the plan first, then the attacks per round, answers and disa
 test("architecture models: Opus and Astra write, Astra judges, and models.json names them", async () => {
   assert.deepEqual(
     architectureModels({}, {}).authors.map((model) => model.model),
-    ["claude-opus-5-5", "gpt-6.3-astra"],
+    ["claude-opus-5-6", "gpt-6.3-astra"],
   );
   assert.equal(architectureModels({}, {}).judge.model, "gpt-6.3-astra");
-  assert.equal(architectureModels({}, { judge: DEFAULTS.ralph.dispatcher }).judge.model, "claude-opus-5-5");
+  assert.equal(architectureModels({}, { judge: DEFAULTS.ralph.dispatcher }).judge.model, "claude-opus-5-6");
   const file = await readModelsFile(MODELS_FILE);
   assert.equal(file.architecture?.authors?.length, 2);
   assert.equal(file.architecture?.judge?.model, "gpt-6.3-astra");

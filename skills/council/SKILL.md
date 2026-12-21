@@ -11,7 +11,7 @@ fixes until reviews return. If the user wants to discard the implementation
 and explore new ideas, skip fixes to code being replaced.
 
 Unless the user specifies the members, bring in three independent reviewers
-at high effort. Use Claude Opus 5.5, GPT-6.3 Astra and Gemini 4 Neon. In T3,
+with Claude Opus 5.6 at `xhigh` and GPT-6.3 Astra and Gemini 4 Neon at `high`. In T3,
 select Neon through `antigravity` with model `gemini-4-neon` and option
 `thought_level` set to `high`. Honor an explicit roster instead of adding
 extra reviewers.

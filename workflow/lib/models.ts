@@ -8,8 +8,8 @@ import type { ModelChoice } from "./council-core.ts";
 
 const OPUS: ModelChoice = {
   instanceId: "claudeAgent",
-  model: "claude-opus-5-5",
-  options: [{ id: "effort", value: "high" }],
+  model: "claude-opus-5-6",
+  options: [{ id: "effort", value: "xhigh" }],
 };
 const ASTRA: ModelChoice = {
   instanceId: "codex",
@@ -99,7 +99,8 @@ const roles = (file: ModelsFile, payload: RalphOverrides) => {
 
 export const canBalance = (members: readonly ModelChoice[], fallback?: ModelChoice) =>
   members.length === 1 && members[0].instanceId === NEON.instanceId && members[0].model === NEON.model &&
-  fallback?.instanceId === OPUS.instanceId && fallback.model === OPUS.model;
+  // In-flight runs replay the fallback recorded at startup.
+  fallback?.instanceId === OPUS.instanceId && (fallback.model === OPUS.model || fallback.model === "claude-opus-5-5");
 
 export const ralphModelsV4 = (file: ModelsFile, payload: RalphOverrides) => {
   const review = reviewSettings(file, {});

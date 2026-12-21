@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { DEFAULTS, MODELS_FILE, ralphModelsV4, readModelsFile, reviewSettings } from "../lib/models.ts";
+import { canBalance, DEFAULTS, MODELS_FILE, ralphModelsV4, readModelsFile, reviewSettings } from "../lib/models.ts";
 
 const haiku = { instanceId: "claudeAgent", model: "claude-haiku-5-5" };
 const luna = { instanceId: "codex", model: "gpt-6-luna" };
@@ -40,7 +40,7 @@ test("the repository's models.json names every role", async () => {
   assert.ok((file.review?.members?.length ?? 0) >= 2);
 });
 
-test("standalone and Ralph reviews use high reasoning effort with or without models.json", async () => {
+test("standalone and Ralph reviews use the configured reasoning effort with or without models.json", async () => {
   for (const file of [{}, await readModelsFile()]) {
     const [, astra, neon] = DEFAULTS.review.members;
     const opus = DEFAULTS.ralph.dispatcher;
@@ -53,6 +53,9 @@ test("standalone and Ralph reviews use high reasoning effort with or without mod
     assert.deepEqual(reviewSettings(file, {}).members, batch.final.members);
     assert.deepEqual(batch.review.synthesizer, null);
     assert.deepEqual(batch.taskFallback, opus);
+    assert.ok(canBalance(batch.review.members, batch.taskFallback));
+    assert.ok(canBalance(batch.review.members, { ...opus, model: "claude-opus-5-5" }));
+    assert.equal(canBalance(batch.review.members, haiku), false);
     assert.deepEqual(batch.compliance, opus);
     assert.deepEqual(batch.final.synthesizer, astra);
   }

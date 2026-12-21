@@ -115,15 +115,15 @@ Each agent role takes its model from, in order: the run's input, then
 
 | Workflow | Role | Shipped configuration |
 | --- | --- | --- |
-| `ralph` | `dispatcher` (writes only its answer file) | Claude Opus 5.5, high |
+| `ralph` | `dispatcher` (writes only its answer file) | Claude Opus 5.6, xhigh |
 | `ralph` | `worker` (full access) | GPT-6.3 Astra, medium → medium → high in v4 |
-| `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.5, high |
-| `ralph` ordinary batches | `ralph.taskMembers` | Gemini 4 Neon high, with Opus high as `ralph.taskFallback` |
-| Standalone `review`, high-risk batches and final review | `review.members` | Claude Opus 5.5 and Astra plus Gemini 4 Neon via Antigravity, all high |
+| `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.6, xhigh |
+| `ralph` ordinary batches | `ralph.taskMembers` | Gemini 4 Neon high, with Opus xhigh as `ralph.taskFallback` |
+| Standalone `review`, high-risk batches and final review | `review.members` | Claude Opus 5.6 xhigh, Astra high and Gemini 4 Neon high via Antigravity |
 | Ralph v4 | High-risk and final synthesis | Astra high |
 | Standalone `review` | `synthesizer` | `null`: the first member |
 | Standalone `review` | `threshold` (every question) | 10 |
-| `architecture` | `authors` (exactly two) | Claude Opus 5.5, high, and GPT-6.3 Astra, medium |
+| `architecture` | `authors` (exactly two) | Claude Opus 5.6, xhigh, and GPT-6.3 Astra, medium |
 | `architecture` | `judge` | GPT-6.3 Astra, medium |
 
 An explicit `members` input replaces the standalone roster. Each council
