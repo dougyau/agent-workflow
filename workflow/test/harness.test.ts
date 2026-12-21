@@ -227,7 +227,7 @@ test("architecture delivers a large prior memo to both authors and the judge acr
   git("add", ".");
   git("commit", "-qm", "Inputs");
   const author = ({ name }: { name: string }) => {
-    const label = name === "plan-1" ? "claude-opus-5-5" : "gpt-6-3-astra";
+    const label = name === "plan-1" ? "claude-opus-5-6" : "gpt-6-3-astra";
     writeFileSync(join(repo, ".architecture/decision", name + "-" + label + ".md"), "Plan");
     return { summary: "Plan", questions: [] };
   };
