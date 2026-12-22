@@ -93,6 +93,7 @@ export function harness(definition: Definition, input: object, script: Script, p
   const trace: any[] = [{ kind: "workflow", ...contract }];
   const journal = new Map<string, unknown>();
   async function run(until?: { before: string } | { after: string }) {
+    const claimed = new Set<string>();
     const context = {
       parallel,
       trace,
@@ -102,6 +103,8 @@ export function harness(definition: Definition, input: object, script: Script, p
         return typeof answer === "function" ? answer(call) : answer;
       },
       async record(kind: string, name: string, options: object, execute: () => unknown) {
+        assert.ok(!claimed.has(name), "Duplicate step: " + name);
+        claimed.add(name);
         if (journal.has(name)) return json(journal.get(name));
         if (until && "before" in until && until.before === name) throw pause;
         const result = json(await execute());

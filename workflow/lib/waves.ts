@@ -9,6 +9,7 @@ import { instructions, type Input } from "./execute.ts";
 import { headSha, status } from "./git.ts";
 import { io } from "./io.ts";
 import type { Plan } from "./planner.ts";
+import { changedLinks, prepareModules } from "./submodules.ts";
 import { workerLimit } from "./quota.ts";
 import { Json, WorkerResult } from "./schemas.ts";
 
@@ -48,7 +49,7 @@ async function capacity(cwd: string, provider: string) {
 const git = (cwd: string, ...args: string[]) =>
   mustRun("git", args, { cwd, timeoutMs: 120_000, maxOutput: Infinity });
 
-export function prepareWave(name: string, input: Input, candidates: string[], overlap: boolean) {
+export function prepareWave(name: string, input: Input, candidates: string[], overlap: boolean, plan: Plan) {
   return Effect.gen(function* () {
     const { worktree, head, worker, backlog } = input;
     const limit = yield* T3.step(name + "-capacity", { returns: Schema.Number },
@@ -60,15 +61,23 @@ export function prepareWave(name: string, input: Input, candidates: string[], ov
       await mkdir(dir, { recursive: true, mode: 0o700 });
       return mkdtemp(join(dir, name + "-"));
     }));
-    yield* T3.step(name + "-trees", { returns: Schema.Null }, io(async () => {
+    const failure = yield* T3.step(name + "-trees", { returns: Schema.NullOr(Schema.String) }, io(async () => {
       // No workers launch until this step is durable. Rebuild interrupted checkouts in place.
       for (const i of ids.keys()) {
         const cwd = join(root, String(i));
         if (await stat(cwd).catch(() => null)) await git(worktree, "worktree", "remove", "--force", cwd);
-        await git(worktree, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--force", "--detach", cwd, head);
+        await git(worktree, "-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false", "worktree", "add", "--force", "--detach", cwd, head);
+        const required = plan.assignments.find(a => a.id === ids[i])?.submodules ?? [];
+        try {
+          await prepareModules(worktree, cwd, required, input.repo);
+        } catch (error) {
+          return "Retry serially after submodule setup failed: " + String(error).slice(0, 600);
+        }
       }
       return null;
     }));
+    if (failure) return { name, worktree, root, head, ids,
+      answers: ids.map(() => ({ outcome: "done" as const, value: { status: "gaps" as const, work: failure, remaining: [] } })) };
     const answers = yield* Effect.all(ids.map((id, i) => {
       const cwd = join(root, String(i));
       return localAgent(join(worktree, ".ralph"))(name + "-worker-" + (i + 1), {
@@ -76,6 +85,7 @@ export function prepareWave(name: string, input: Input, candidates: string[], ov
         runtimeMode: "full-access", title: `ralph ${backlog.specId}: ${id}`, model: worker,
         brief: instructions({ ...input, ids: [id] }, [B.find(backlog, id)!]) + `
 Edit only tracked source or new source files inside ${cwd}. This is an isolated implementation.
+Treat submodules as read-only. Return gaps for any required gitlink or .gitmodules changes.
 Read notes and context from ${worktree} only. Do not run builds, benchmarks or shared checks.
 Ralph runs all gates after integration. If local outputs are needed, return gaps for serial work.`,
         returns: WorkerResult, timeout: overlap ? "15 minutes" : "4 hours",
@@ -111,6 +121,11 @@ export function combine({ name, worktree, root, head, ids, answers }: Prepared) 
         }
         await git(cwd, "add", "--all");
         const files = (await git(cwd, "diff", "--cached", "--name-only", "--no-renames", "-z", head)).split("\0").filter(Boolean);
+        if (await git(cwd, "diff", "--name-only", "--ignore-submodules=none", "-z") ||
+            (await changedLinks(cwd, head, await git(cwd, "write-tree")))?.length !== 0) {
+          result.serial.push(id);
+          continue;
+        }
         const patch = join(root, i + ".patch");
         await git(cwd, "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--output=" + patch, head);
         if (!files.length || files.some(f => touched.has(f)) ||

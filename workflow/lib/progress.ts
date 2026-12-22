@@ -17,6 +17,7 @@ export interface RunInfo {
 }
 
 export type Event =
+  | { readonly kind: "recovered"; readonly reason: string; readonly tasks: string[] }
   | { readonly kind: "plan"; readonly highRisk: string[]; readonly acceptance: number; readonly scenes: number }
   | { readonly kind: "supervise"; readonly incident: string; readonly reason: string; readonly actions: string[]; readonly context: unknown }
   | { readonly kind: "batch"; readonly tasks: string[]; readonly head: string; readonly repairs: number; readonly scores?: readonly MemberScore[]; readonly review: string }

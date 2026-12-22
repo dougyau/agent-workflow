@@ -11,10 +11,11 @@ import { headSha, onBranch, status, uncommitTo } from "./git.ts";
 import { io } from "./io.ts";
 import { Json, WorkerResult } from "./schemas.ts";
 import { investigation, skills } from "./skills.ts";
+import { changedLinks, pinnedTree } from "./submodules.ts";
 import { configureEffort } from "./worker-effort.ts";
 
 type Thread = { threadId: string };
-type Result = { backlog: B.Backlog; head: string; thread?: Thread; problem?: string; unsafe?: boolean; escalate?: boolean; blocked?: boolean; technicalBlock?: boolean; stalled?: boolean };
+type Result = { drift?: string; recovered?: boolean; backlog: B.Backlog; head: string; thread?: Thread; problem?: string; unsafe?: boolean; escalate?: boolean; blocked?: boolean; technicalBlock?: boolean; stalled?: boolean };
 export type Input = {
   prepared?: { tree: string; reports: B.WorkerResult[] };
   v5?: boolean;
@@ -54,7 +55,7 @@ Include a concise commitMessage on completion and any useful findings or handoff
 ${investigation("worker", provider)}${skills([["ponytail", "keep the change small"], ["verify-behavior", "verify the task"]], provider)}`;
 }
 
-export function execute(prefix: string, input: Input) {
+export function execute(prefix: string, input: Input, verification = prefix) {
   return Effect.gen(function* () {
     const { worktree, head, branch, worker, repair, ids, cycle } = input;
     let { backlog, thread } = input;
@@ -66,7 +67,7 @@ export function execute(prefix: string, input: Input) {
       if (B.digest(await readFile(input.specPath, "utf8")) !== backlog.specDigest) throw new Error("Spec changed during execution");
     };
     const unchanged = async (tree: string) =>
-      await git("write-tree") === tree && !await git("diff", "--name-only", "--no-ext-diff", "-z") &&
+      await git("write-tree") === tree && !await git("diff", "--name-only", "--no-ext-diff", "-z", ...(input.prepared ? ["--ignore-submodules=untracked"] : [])) &&
       !await git("ls-files", "--others", "--exclude-standard", "-z");
     const high = input.adaptive && (input.highRisk || (repair?.number ?? 0) >= 2);
     if (high && !input.highRisk && thread && repair?.number === 2) {
@@ -75,19 +76,20 @@ export function execute(prefix: string, input: Input) {
     }
     const call = localAgent(join(worktree, ".ralph"));
     let brief = instructions(input, tasks);
+    let recovered = false;
     let diagnosis = "Worker attempts exhausted";
     const problem = (reason: string, end: B.CycleEnd = "failed"): Result => ({
-      backlog: repair ? input.backlog : B.endCycle(backlog, ids[0], cycle, end, reason),
+      recovered, backlog: repair ? input.backlog : B.endCycle(backlog, ids[0], cycle, end, reason),
       head, thread, problem: reason || "Worker did not complete", blocked: end === "blocked", stalled: end === "stall",
     });
     for (let attempt = 1; attempt <= input.maxAttempts; attempt++) {
-      yield* T3.step(`${prefix}-base-${attempt}`, { returns: Schema.String }, io(async () => {
+      yield* T3.step(`${verification}-base-${attempt}`, { returns: Schema.String }, io(async () => {
         await checkBase();
         return head;
       }));
       const prepared = attempt === 1 ? input.prepared : undefined;
       const answer = prepared ? { outcome: "done" as const, thread: undefined,
-        value: { ...prepared.reports[0], commitMessage: tasks.map(t => t.title).join("; ") } } : yield* call(`${prefix}-worker-${attempt}`, {
+        value: { ...prepared.reports[0], commitMessage: tasks.map(t => t.title).join("; ") } } : yield* call(`${verification}-worker-${attempt}`, {
         ...(thread ? { thread } : {
           project: input.repo, workspace: { type: "existing_worktree" as const, worktreePath: worktree },
           runtimeMode: "full-access" as const, title: `ralph ${backlog.specId}: ${ids.join(", ")}`,
@@ -111,32 +113,40 @@ export function execute(prefix: string, input: Input) {
         return { backlog: input.backlog, head, problem: why, escalate: true } as Result;
       }
 
-      const checked = (yield* T3.step(`${prefix}-gates-${attempt}`, { returns: Json }, io(async () => {
+      const checked = (yield* T3.step(`${verification}-gates-${attempt}`, { returns: Json }, io(async () => {
         // Recover a worker's own commits without moving a divergent branch.
         if (await headSha(worktree) !== head) {
+          if (prepared) return { drift: "Wave base changed before verification" };
           await git("merge-base", "--is-ancestor", head, "HEAD");
           await uncommitTo(worktree, branch, head);
         }
         await checkBase();
         // Match serial workers: gates such as git diff --check must see unstaged edits.
-        if (prepared && await git("write-tree") !== await git("rev-parse", "HEAD^{tree}")) {
-          if (!await unchanged(prepared.tree)) throw new Error("Integrated changes drifted before verification");
+        const expected = prepared && await pinnedTree(worktree, head, prepared.tree);
+        if (prepared) {
+          if (!expected) return { drift: "Integrated changes drifted before verification" };
           await git("reset", "--mixed", "--intent-to-add", "--quiet", head);
         }
+        const corrected = !!prepared && expected !== prepared.tree;
         const before = await dirtyState(worktree);
         const reports = [];
         const shared = tasks.length > 1 ? new Map<string, B.GateRun>() : undefined;
         for (const task of tasks) reports.push(await checkTask(worktree, task, result.status === "complete", shared));
         await checkBase();
         const mutated = before !== await dirtyState(worktree);
+        if (input.prepared && (await changedLinks(worktree, head))?.length !== 0) {
+          return { drift: "Submodule changes detected during verification" };
+        }
         if (mutated || result.status !== "complete" || reports.some(r => r.gates.some(g => g.status !== "pass"))) {
-          return { tree: null, reports, mutated };
+          return { tree: null, reports, mutated, corrected };
         }
         await git("add", "--all");
         const tree = await git("write-tree");
-        if (prepared && tree !== prepared.tree) throw new Error("Integrated changes drifted during verification");
-        return { tree, reports, mutated };
-      }))) as unknown as { tree: string | null; reports: Omit<B.GateReport, "mutated">[]; mutated: boolean };
+        if (prepared && tree !== expected) return { drift: "Integrated changes drifted during verification" };
+        return { tree, reports, mutated, corrected };
+      }))) as unknown as { drift?: string; corrected?: boolean; tree: string | null; reports: Omit<B.GateReport, "mutated">[]; mutated: boolean };
+      if (checked.drift) return { backlog, head, drift: checked.drift } as Result;
+      recovered ||= !!checked.corrected;
       const failures: string[] = [];
       for (const [index, task] of tasks.entries()) {
         const report = prepared?.reports[index] ?? result;
@@ -177,7 +187,7 @@ export function execute(prefix: string, input: Input) {
         await B.save(worktree, saved(sha));
         return sha;
       }));
-      return { backlog: saved(committed), head: committed, thread } as Result;
+      return { recovered, backlog: saved(committed), head: committed, thread } as Result;
     }
     return problem(diagnosis);
   });

@@ -12,7 +12,8 @@ import { investigation, skills } from "./skills.ts";
 
 const Coverage = Schema.Struct({
   obligations: Schema.Array(Schema.Struct({ requirement: Schema.String, source: Schema.String, tasks: Schema.Array(Schema.String) })),
-  assignments: Schema.Array(Schema.Struct({ id: Schema.String, component: Schema.String, highRisk: Schema.Boolean, parallel: Schema.optional(Schema.Boolean) })),
+  assignments: Schema.Array(Schema.Struct({ id: Schema.String, component: Schema.String, highRisk: Schema.Boolean, parallel: Schema.optional(Schema.Boolean),
+    submodules: Schema.optional(Schema.Array(Schema.String)) })),
   visual: Schema.Array(Schema.Struct({
     id: Schema.String, surface: Schema.Literals(["web", "tui", "desktop"]),
     references: Schema.optional(Schema.Array(Schema.String)),
@@ -131,7 +132,14 @@ export function plan(cycle: number, setup: typeof Setup.Type, specPath: string, 
     const file = join(dir, `${specId}.plan.json`);
     const provider = providerPrompts ? model.instanceId : undefined;
     const incremental = v5 && cycle > 1 && backlog.plan && backlog.specDigest === setup.specDigest;
-    const brief = `Plan all work for ${specId}. Reason for planning: ${reason}
+    const scope = `Static analysis only. Read files, references, Git history and existing evidence.
+Define gates in the plan. Never run gates, builds, tests, benchmarks, project scripts or background jobs,
+even on samples or to check syntax or configuration (cargo nextest show-config can compile the workspace).
+Schedule any needed runtime investigation as a task. Ralph validates the plan after you return.
+Do not run the validator yourself, create scratch files, edit code, commit or delegate. Only write ${file}.`;
+    const brief = `Plan all work for ${specId}.
+${scope}
+Reason for planning: ${reason}
 Read the full spec at ${specPath} and the current backlog at ${B.fileOf(worktree, specId)}.
 Read all human notes, finalGaps, findings and relevant history. Check .ralph/notes.md if present.
 Never invent human approval requirements. For each mandatory human stop cite the exact spec,
@@ -139,12 +147,13 @@ project rule or explicit human decision and its trigger. Remove unsupported stop
 earlier plans. A failed test, timeout or unknown cause calls for investigation, not permission.
 Pause only the affected change and schedule diagnosis, in-scope repair and independent work.
 Keep approved settings and checks intact. Never retry to erase a failure.
-Inspect the checkout as needed. Only write ${file}. Do not edit code, commit or delegate.
 Return { summary } after writing one complete JSON object to that file.
 
 ${v5 ? `Mark an assignment parallel:true only for independent tracked edits in a fresh worktree.
 Use distinct components only for disjoint files. Keep benchmarks, GPU, metrics, shared resources,
-submodules, visual work, local fixtures and ignored outputs serial. Declare dependencies explicitly.
+submodule edits, visual work, local fixtures and ignored outputs serial.
+For read-only dependencies list required gitlink paths in the assignment's optional submodules array.
+Only list paths needed by that worker. Missing objects may require a download. Declare dependencies explicitly.
 The scheduler prioritizes the longest remaining chain. Use cheap focused task gates and put shared
 expensive checks at checkpoints or acceptance when the spec allows it. Do not weaken a required gate.` : ""}
 ${incremental ? `For a local correction prefer a delta. Return delta:true, select, reason, changes and
@@ -160,7 +169,7 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
 - changes: preserve completed work. Plan one verifiable outcome per task, grouping related code,
   callers and checks. Group fixes with the same root cause and check related interactions within scope.
   Cite spec sections in specRefs and describe observable expectedResult.
-  Keep dependencies acyclic. Redirect dependents when replacing tasks. Diagnose stalls before
+  Keep dependencies acyclic. Redirect dependents when replacing tasks. Use recorded evidence to diagnose stalls before
   changing a definition. For every late addition cite the original requirement, evidence of the
   gap and why existing tasks cannot cover it. If finalGaps is nonempty, add tasks to close them. Defer unrelated follow-ups.
   For the same spec, respect discardedFindings even at closure. Cite new evidence, relevant code
@@ -169,7 +178,7 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
 - select: any ready task ID, or null if no pending tasks. ${v5 ? "Ralph chooses the longest dependency chain first." : `The scheduler picks the first ready task
   in backlog order, continuing an open ordinary batch with ready ordinary tasks (preferring the same
   component) before switching to a highRisk task.`} Each task needs focused bash gates that leave git status unchanged.
-  Validate any required ignored outputs explicitly.
+  Include explicit gates for required ignored outputs.
 - acceptance: full project checks that leave git status unchanged. guide: shared constraints. records: patterns for required outputs
   outside git. Use null to keep existing values. Acceptance is required now.
 - obligations: [{requirement, source, tasks: [task IDs]}] for every spec obligation, including work
@@ -191,7 +200,7 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
   if their evidence is missing, identify the missing state and source for the inspector. Never invent a baseline.
   Specify surface, viewport or terminal size, synthetic fixture, actions, expected
   first screen and degraded states. Link all tasks affecting it, including repairs and shared layout changes.
-  Reuse the project's runnable fixtures and capture commands. A document saying pass is not a visual gate.
+  Specify existing fixtures and capture commands for the inspector. A document saying pass is not a visual gate.
 - deferUntilApproval: optional list of acceptance gate IDs for localized repairs after a final review.
   Only defer independent, unrelated checks allowed to run after review. Keep affected checks, prerequisites,
   previous failures and required pre-review gates early. Omit for shared changes or uncertain impact.
@@ -226,7 +235,8 @@ ${investigation("dispatcher", provider)}${skills([
     for (const suffix of ["", "-retry"]) {
       const name = `planner-${cycle}${suffix}`;
       const reply = yield* localAgent(dir)(name, thread ? {
-        thread, brief: `Correct every problem below in the rejected plan at ${file}, check it against the limits in your first brief and return { summary }.\n${rejection.slice(0, 16_000)}`,
+        thread, brief: `${scope}
+Correct every problem below in the rejected plan at ${file}, check it against the limits in your first brief and return { summary }.\n${rejection.slice(0, 16_000)}`,
         returns: DispatchDone, timeout: "2 hours",
       } : {
         project: setup.repo, workspace: { type: "existing_worktree", worktreePath: worktree },

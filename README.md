@@ -11,7 +11,8 @@ A `git pull` updates already linked skills and workflows.
 Rerun `scripts/install.sh` to link new skills, workflows or agent directories.
 
 1. **Check the requirements.** `t3 --version` must work (T3 Code 0.1.16 or
-   later). `t3 workflow list` must not say "Workflows are off"; if it does, ask
+   later). Ralph uses Git 2.45+
+   for offline submodule preparation. `t3 workflow list` must not say "Workflows are off"; if it does, ask
    the user to turn on **Settings → Labs → Workflows** in T3 Code. Do not edit
    T3's settings yourself. Enable `claudeAgent`, `codex` and `antigravity` in T3 for
    the default council (see [Models](#models)).
@@ -184,6 +185,20 @@ Ralph owns the run checkout exclusively. Parallel workers edit detached
 worktrees under `.ralph/worktrees/` inside that checkout. After collecting
 their edits, Ralph removes each wave's worktrees before running gates.
 If a worker may still be writing, Ralph stops and preserves the worktrees.
+
+Workers get independent submodule indexes and detached HEADs. Ralph tries
+copy-on-write for clean matching checkouts and otherwise checks out the
+pinned commit from local Git objects. Only paths listed in an assignment's
+optional `submodules` array can trigger a shallow download when missing.
+Submodule edits and setup failures fall back to serial work.
+In the run checkout, wave verification tolerates untracked build outputs
+inside submodules when the project ignores them. It still checks tracked
+edits and moved pins, even under `ignore = all`.
+For older waves, Ralph can restore an incidental staged gitlink when the
+clean submodule matches the base and all other edits match the candidate.
+It reports recovery to the originating thread. Unresolved verification
+drift preserves the checkout and opens a retry or stop decision.
+
 One integrator checks the combined change in the run checkout and commits
 passing tasks together. Identical commands with
 the same directory and timeout run once per candidate. Overlapping edits retry serially.
@@ -208,7 +223,10 @@ asks the user. Global or unsafe stops cannot be deferred.
 
 #### Planning, batches and review
 
-1. The planner maps spec obligations to tasks, dependencies, observable
+1. The planner uses static analysis and existing evidence. It defines gates
+   without running them and schedules runtime investigation as tasks. Ralph
+   validates the plan after each submission, including corrections.
+   The planner maps spec obligations to tasks, dependencies, observable
    results and gates. It identifies components, high-risk tasks and acceptance
    commands that can run early. Ralph checks the map. V4 selects ready tasks in backlog order. A blocked task, exhausted repairs or a final gap
    can bring the planner back.

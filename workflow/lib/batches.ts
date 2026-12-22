@@ -198,7 +198,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       }
       if (candidates.length < (overlap ? 1 : 2)) return Effect.void;
       return prepareWave(key, { repo, worktree, branch, head, specPath, backlog, cycle, providerPrompts,
-        ids: candidates, worker: models.worker, adaptive: models.adaptive, maxAttempts: 1, highRisk: false, v5 }, candidates, overlap);
+        ids: candidates, worker: models.worker, adaptive: models.adaptive, maxAttempts: 1, highRisk: false, v5 }, candidates, overlap, schedule!);
     };
     const settle = (batch: Prepared) => Effect.gen(function* () {
       const { answers, ids, name, root } = batch;
@@ -240,12 +240,26 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           await integrate(worktree, wave);
           return tasks;
         }));
-        const result = yield* execute(prefix, {
+        const runTasks = (key: string) => execute(prefix, {
           repo, worktree, branch, head, specPath, backlog, ids: tasks, cycle, providerPrompts,
           highRisk: tasks.some(id => schedule!.assignments.some(a => a.id === id && a.highRisk)),
           worker: models.worker, adaptive: models.adaptive, maxAttempts: payload.maxAttempts ?? 3, v5, prepared: wave,
           repair, thread: repair ? thread : undefined,
-        });
+        }, key);
+        let result = yield* runTasks(prefix);
+        for (let retry = 1; result.drift; retry++) {
+          const name = prefix + "-drift-" + retry;
+          const title = `ralph ${specId}: ${result.drift}. Work preserved at ${worktree}`;
+          const choices = [{ value: "retry", description: "Recheck after restoring the expected changes" },
+            { value: "stop", description: "Stop and keep the checkout" }];
+          yield* notify(name + "-notice", { kind: "waiting", question: name, title,
+            reason: `${title}. Expected base ${head}, candidate tree ${wave?.tree}.`, choices: ["retry", "stop"] });
+          const answer = yield* T3.ask(name, { kind: "blocked", title, data: { head, tree: wave?.tree }, choices, timeout: "7 days" });
+          if (Option.isNone(answer) || answer.value.choice !== "retry") return yield* halt(title);
+          result = yield* runTasks(name);
+        }
+        if (result.recovered) yield* notify(prefix + "-recovered", { kind: "recovered", tasks,
+          reason: "Restored incidental gitlinks to the base commit and reran verification." });
         if (v5 && result.unsafe) return yield* halt(`${result.problem}. Work preserved at ${worktree}`);
         if (!wave || !result.problem) backlog = result.backlog;
         if (result.problem) {

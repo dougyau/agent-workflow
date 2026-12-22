@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { changedLinks, prepareModules } from "../lib/submodules.ts";
 import { measure } from "../lib/measure.ts";
 import { DEFAULTS } from "../lib/models.ts";
 import * as B from "../lib/backlog.ts";
@@ -106,6 +107,11 @@ test("the planner's one retry is told every problem, even past a wrong shape", a
     "planner-1-retry": answer({}),
   });
   await run.run({ after: "planner-1-retry-apply" });
+  for (const name of ["planner-1", "planner-1-retry"]) {
+    const request = run.trace.find(e => e.name === name).brief;
+    assert.match(request, /Never run gates, builds, tests, benchmarks, project scripts or background jobs/);
+    assert.match(request, /Ralph validates the plan after you return/);
+  }
   const { brief } = run.trace.find(e => e.name === "planner-1-retry");
   for (const expected of [/match schema/, /guide is 16001/, /21 patterns/, /may not name \.ralph/, /Missing assignments: hello/]) {
     assert.match(brief, expected);
@@ -871,10 +877,58 @@ test("three consecutive closures failing the same scene require a decision befor
   assert.equal(run.trace.filter(e => e.kind === "ask").length, 1);
 });
 
+test("worker submodules use pinned local objects and fetch only required missing dependencies", async t => {
+  const { root, repo, git } = checkout(t);
+  const remote = join(root, "remote");
+  const worker = join(root, "worker");
+  git("clone", "-q", repo, remote);
+  const pin = git("rev-parse", "HEAD");
+  writeFileSync(join(repo, ".gitmodules"), '[submodule "dep"]\n path = dep\n url = file://' + remote + '\n');
+  git("add", ".gitmodules");
+  git("update-index", "--add", "--cacheinfo", "160000," + pin + ",dep");
+  git("commit", "-qm", "Pin dependency");
+  git("worktree", "add", "-q", "--detach", worker);
+  process.env.GIT_ALLOW_PROTOCOL = "file";
+  await prepareModules(repo, worker, [], repo);
+  assert.throws(() => readFileSync(join(worker, "dep/message")), { code: "ENOENT" });
+  await prepareModules(repo, worker, ["dep"], repo);
+  assert.equal(git("-C", join(worker, "dep"), "rev-parse", "HEAD"), pin);
+  git("worktree", "remove", "--force", worker);
+
+  git("submodule", "update", "-q", "--init");
+  const source = join(repo, "dep");
+  writeFileSync(join(source, "message"), "newer");
+  git("-C", source, "commit", "-qam", "New revision");
+  const newer = git("-C", source, "rev-parse", "HEAD");
+  rmSync(remote, { recursive: true });
+  for (const revision of [newer, pin]) {
+    git("-C", source, "checkout", "-q", revision);
+    writeFileSync(join(source, "message"), "private edits");
+    git("worktree", "add", "-q", "--detach", worker);
+    await prepareModules(repo, worker, ["dep"], repo);
+    assert.equal(readFileSync(join(worker, "dep/message"), "utf8"), "old\n");
+    assert.equal(readFileSync(join(source, "message"), "utf8"), "private edits");
+    git("-C", join(worker, "dep"), "checkout", "-q", newer);
+    git("-C", worker, "add", "--all");
+    assert.deepEqual(await changedLinks(worker, "HEAD", git("-C", worker, "write-tree")), ["dep"]);
+    git("worktree", "remove", "--force", worker);
+    git("-C", source, "restore", "message");
+  }
+});
+
 test("v5 integrates three independent edits once, prioritizes the critical path and shares exact gates across replay", async t => {
   const { root, repo, git } = checkout(t);
+  const module = join(root, "dependency");
+  git("clone", "-q", repo, module);
+  const oldPin = git("-C", module, "rev-parse", "HEAD");
+  writeFileSync(join(module, "message"), "pinned");
+  git("-C", module, "commit", "-qam", "Pin dependency");
+  git("-c", "protocol.file.allow=always", "submodule", "add", "-q", module, "dep");
+  git("commit", "-qm", "Add dependency");
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
+  git("-C", worktree, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q");
+  const pin = git("rev-parse", "HEAD:dep");
   writeFileSync(join(repo, "hello.md"), "Greeting");
   const ids = ["a", "b", "critical", "child"];
   const gate = `test -f a && test -f b && test -f critical && echo checked >> '${root}/count'`;
@@ -887,6 +941,9 @@ test("v5 integrates three independent edits once, prioritizes the critical path 
     if (id !== "child") {
       assert.ok(cwd.startsWith(join(worktree, ".ralph", "worktrees") + "/"));
       assert.equal(execFileSync("git", ["branch", "--show-current"], { cwd, encoding: "utf8" }), "");
+      assert.equal(git("-C", join(cwd, "dep"), "rev-parse", "HEAD"), pin);
+      assert.equal(readFileSync(join(cwd, "dep/message"), "utf8"), "pinned");
+      assert.ok(git("-C", join(cwd, "dep"), "rev-parse", "--absolute-git-dir").startsWith(cwd + "/"));
       paths.add(cwd);
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(paths.size, 3);
@@ -900,7 +957,14 @@ test("v5 integrates three independent edits once, prioritizes the critical path 
   };
   const definition = await loadWorkflow("../ralph.ts");
   assert.equal(definition.version, 5);
-  const run = harness(definition, { repo, worktree, spec: "hello.md", review: false }, {
+  const run = harness(definition, { repo, worktree, spec: "hello.md", review: false, thread: "origin" }, {
+    "progress-plan": "ok", "task-1-recovered": "ok", "progress-end": "ok", "batch-4-1-notice": "ok",
+    "task-1-drift-1-notice": "ok", "task-1-drift-1": () => {
+      assert.equal(readFileSync(join(worktree, "unexpected"), "utf8"), "preserve");
+      assert.equal(git("-C", worktree, "rev-parse", ":dep"), oldPin);
+      rmSync(join(worktree, "unexpected"));
+      return { choice: "retry" };
+    },
     "planner-1": () => {
       writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
         changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
@@ -921,8 +985,14 @@ test("v5 integrates three independent edits once, prioritizes the critical path 
   await run.run({ after: "wave-1-root" });
   git("worktree", "add", "--detach", "-q", join(run.journal.get("wave-1-root") as string, "0"), "HEAD");
   await run.run({ after: "task-1-integrate" });
-  await run.run({ after: "task-1-gates-1" });
+  // Replay an old wave that staged a foreign gitlink, with unrelated drift on the first check.
+  git("-C", worktree, "update-index", "--cacheinfo", "160000," + oldPin + ",dep");
+  run.journal.get("wave-1-combine").tree = git("-C", worktree, "write-tree");
+  writeFileSync(join(worktree, "unexpected"), "preserve");
+  await run.run({ after: "task-1-drift-1-gates-1" });
   assert.equal((await run.run()).outcome, "complete");
+  assert.equal(git("-C", worktree, "rev-parse", "HEAD:dep"), pin);
+  assert.ok(run.journal.has("task-1-recovered") && run.journal.has("task-1-drift-1-notice"));
   assert.equal(readFileSync(join(root, "count"), "utf8"), "checked\n");
   assert.equal(git("rev-list", "--count", "main..greeting"), "2");
   const privateTrees = join(worktree, ".ralph", "worktrees");
@@ -931,18 +1001,28 @@ test("v5 integrates three independent edits once, prioritizes the critical path 
   assert.equal(measure({ version: 5, runId: "wave", entries: run.trace }).batches!.committedTasks, 4);
 });
 
-for (const scenario of ["conflict", "failed gate", "ahead", "repaired", "collision", "local decision", "gate removal", "unsafe", "unsafe complete", "unsafe repair", "unsafe handoff"]) {
+for (const scenario of ["conflict", "dirty module", "module mutation", "gate mutation", "failed gate", "ahead", "repaired", "collision", "local decision", "gate removal", "unsafe", "unsafe complete", "unsafe repair", "unsafe handoff"]) {
   test("v5 isolates work and preserves the verification boundary: " + scenario, async t => {
     const { root, repo, git } = checkout(t);
     const worktree = join(root, "linked");
+    if (scenario === "dirty module" || scenario === "module mutation") {
+      git("-c", "protocol.file.allow=always", "submodule", "add", "-q", repo, "dep");
+      git("commit", "-qm", "Add dependency");
+    }
     git("worktree", "add", "-q", "-b", "greeting", worktree);
     writeFileSync(join(repo, "hello.md"), "Greeting");
+    if (scenario === "module mutation" || scenario === "dirty module") {
+      git("-C", worktree, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init");
+      git("config", "submodule.dep.ignore", scenario === "module mutation" ? "all" : "dirty");
+      writeFileSync(join(worktree, "dep/build.log"), "generated");
+    }
     const unsafeRepair = scenario === "unsafe repair" || scenario === "unsafe handoff";
     const local = scenario === "local decision" || scenario === "gate removal";
     const overlap = ["ahead", "repaired", "collision"].includes(scenario);
     const ids = ["first", "second"];
     const tasks = ids.map(id => ({ ...task, id, dependsOn: overlap && id === "second" ? ["first"] : [],
-      gates: [{ id, command: "test -f " + id }] }));
+      gates: [{ id, command: scenario === "module mutation" ? "test -f second && echo changed > dep/message"
+        : scenario === "gate mutation" ? "test -f second || echo changed > message" : "test -f " + id }] }));
     const write = (file: string, content = file) => ({ workspace }) => {
       writeFileSync(join(workspace?.worktreePath ?? worktree, file), content);
       return { status: "complete", work: file, remaining: [] };
@@ -964,7 +1044,11 @@ for (const scenario of ["conflict", "failed gate", "ahead", "repaired", "collisi
         status: "complete", work: "edits ready", remaining: [], handoff: "background process still running",
       } : local || scenario === "unsafe" ? { status: "blocked",
         work: local ? "cancel_order callers may still be using old signatures" : "process still running", remaining: ["choose"] } : write("first"),
-      "wave-1-worker-2": write(scenario === "conflict" ? "first" : local ? "second" : "wrong"),
+      "task-1-drift-1": { choice: "stop" },
+      "wave-1-worker-2": scenario === "dirty module" ? call => {
+        writeFileSync(join(call.workspace.worktreePath, "dep/message"), "local edits");
+        return write("second", "partial")(call);
+      } : write(scenario === "conflict" ? "first" : local ? "second" : "wrong"),
       "task-1-worker-1": write("first", "a\n".repeat(1000)),
       "task-1-worker-2": call => {
         if (scenario === "unsafe handoff") return {
@@ -973,6 +1057,11 @@ for (const scenario of ["conflict", "failed gate", "ahead", "repaired", "collisi
         if (scenario === "unsafe repair") return { outcome: "failed", reason: "agent could not be stopped" };
         assert.equal(readFileSync(join(worktree, "first"), "utf8"), "first");
         assert.match(call.brief, /test -f second/);
+        if (scenario === "gate mutation") {
+          assert.match(call.brief, /gates changed files/);
+          assert.equal(readFileSync(join(worktree, "message"), "utf8"), "changed\n");
+          git("-C", worktree, "restore", "message");
+        }
         rmSync(join(worktree, "wrong"));
         return write("second")(call);
       },
@@ -1000,6 +1089,18 @@ for (const scenario of ["conflict", "failed gate", "ahead", "repaired", "collisi
     }, true);
     run.journal.set("wave-1-capacity", 2);
     run.journal.set("batch-1-1-ahead-capacity", 2);
+    if (scenario === "dirty module") {
+      await run.run({ after: "task-1-commit" });
+      assert.equal(readFileSync(join(worktree, "dep/build.log"), "utf8"), "generated");
+      writeFileSync(join(worktree, "dep/message"), "ignored build output");
+    }
+    if (scenario === "module mutation") {
+      assert.match((await run.run()).stopped, /Submodule changes detected/);
+      assert.ok(run.journal.has("task-1-worker-2"));
+      assert.equal(readFileSync(join(worktree, "dep/message"), "utf8"), "changed\n");
+      assert.ok(!run.journal.has("task-1-discard"));
+      return;
+    }
     if (unsafeRepair) {
       assert.match((await run.run()).stopped, /could not be stopped|process still running/);
       assert.ok(run.journal.has("progress-end") && !run.journal.has("task-1-discard"));
@@ -1011,7 +1112,7 @@ for (const scenario of ["conflict", "failed gate", "ahead", "repaired", "collisi
       assert.ok(!run.journal.has("wave-1-release") && !run.journal.has("task-1-commit"));
       return;
     }
-    const last = local || scenario === "failed gate" ? 1 : 2;
+    const last = local || scenario === "failed gate" || scenario === "gate mutation" ? 1 : 2;
     await run.run(local ? { after: "planned-2" } : { after: `task-${last}-commit` });
     assert.ok(run.journal.has(`task-${last}-commit`));
     assert.equal(readFileSync(join(worktree, "second"), "utf8"), overlap && scenario !== "collision" ? "preview" : "second");
