@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { readFile, statfs } from "node:fs/promises";
+import { availableParallelism, freemem, homedir, loadavg } from "node:os";
 import { join } from "node:path";
 import { mustRun } from "./exec.ts";
 
@@ -99,5 +99,17 @@ export function quotaLimit(usage: Provider["usageLimits"], capacity: number, now
     (!w.resetsAt || Date.parse(w.resetsAt) > now));
   if (!windows || !windows.length || usage?.unavailable || !(age >= 0 && age < 20 * 60_000)) return Math.min(2, capacity);
   const used = Math.max(...windows.map(w => w.usedPercent));
-  return Math.min(capacity, used >= 80 ? 1 : used >= 50 ? 2 : 3);
+  return Math.min(capacity, used >= 80 ? 1 : used >= 50 ? 2 : 6);
+}
+
+export async function diskSlots(cwd: string) {
+  const disk = await statfs(cwd);
+  return Math.floor(disk.bavail * disk.bsize / 2 ** 30);
+}
+
+export async function capacity(cwd: string, provider: string, max = 3) {
+  const cpus = availableParallelism();
+  const slots = Math.min(max, Math.floor(cpus / 2), Math.floor(freemem() / 2 ** 30),
+    await diskSlots(cwd));
+  return workerLimit(provider, loadavg()[0] > cpus ? Math.min(max === 3 ? 1 : 2, slots) : slots);
 }

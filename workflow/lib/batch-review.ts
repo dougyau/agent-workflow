@@ -9,6 +9,7 @@ import { headSha, onBranch, status } from "./git.ts";
 import { io } from "./io.ts";
 
 interface Batch {
+  step?: typeof T3.step;
   repo: string;
   worktree: string;
   branch: string;
@@ -161,7 +162,7 @@ export const batchReview = (prefix: string, input: Batch) =>
       return await headSha(worktree) !== head || await status(worktree) !== "";
     };
     const range = `${base}..${head}`;
-    const material = yield* T3.step(`${prefix}-prepare`, { returns: Schema.String }, io(async () => {
+    const material = yield* (input.step ?? T3.step)(`${prefix}-prepare`, { returns: Schema.String }, io(async () => {
       if (await changed()) throw new Error(`Expected a clean checkout at ${head} before review`);
       return committedDiff(worktree, range);
     }));
@@ -173,7 +174,7 @@ export const batchReview = (prefix: string, input: Batch) =>
         return {
           model, project: input.repo, workspace: { type: "existing_worktree" as const, worktreePath: worktree },
           interactionMode: "plan" as const, title: `Review ${prefix}: ${model.model}`, timeout: "1 hour" as const,
-          brief: yield* deliver(name, join(worktree, ".ralph"), message), returns: SoloReview,
+          brief: yield* deliver(name, join(worktree, ".ralph"), message, input.step), returns: SoloReview,
         };
       };
       const name = prefix + "-member-1";
@@ -208,7 +209,7 @@ export const batchReview = (prefix: string, input: Batch) =>
           input.final ? "Acceptance evidence" : "Checkpoint evidence")
       : "";
     const result = yield* consult(prefix, {
-      project: input.repo, checkout: worktree, briefDir: join(worktree, ".ralph"),
+      step: input.step, project: input.repo, checkout: worktree, briefDir: join(worktree, ".ralph"),
       target: { kind: "diff", reference: `${input.branch} ${range}` },
       brief: brief(input), members, audit, synthesizer: input.synthesizer ?? undefined,
       providerPrompts: input.providerPrompts, threshold: null,

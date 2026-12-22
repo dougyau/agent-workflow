@@ -83,6 +83,10 @@ const all = (operations: Operation[]) => effect(async (context) => {
 
 export const Effect = {
   gen, all,
+  succeed: (value: unknown) => effect(() => value),
+  catch: (recover: (cause: unknown) => Operation) => (op: Operation) => effect(async context => {
+    try { return await op.run(context); } catch (error) { return recover(error).run(context); }
+  }),
   fn: (body: Function) => (...args: unknown[]) => gen(() => body(...args)),
   map: (transform: Function) => (op: Operation) => effect(async (context) => transform(await op.run(context))),
   forEach: (values: unknown[], f: (value: unknown) => Operation) => all(values.map(f)),

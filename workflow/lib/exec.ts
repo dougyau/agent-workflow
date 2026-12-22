@@ -8,6 +8,7 @@ export interface ExecResult {
   readonly stdout: string;
   readonly stderr: string;
   readonly ms: number;
+  readonly cpuMs?: number;
 }
 
 export interface ExecOptions {
@@ -67,12 +68,20 @@ export const runCommand = (
   });
 
 /** A shell command line, as gate commands are written. */
-export const runShell = (line: string, options: ExecOptions) =>
+export const runShell = async (line: string, options: ExecOptions, measureCpu = false): Promise<ExecResult> => {
   // Login profiles can put rustup ahead of the mbx shim inherited from T3.
-  runCommand("bash", ["-lc", `if [[ -x "$HOME/.local/share/mbx/bin/cargo" ]]; then
+  const args = ["-lc", `if [[ -x "$HOME/.local/share/mbx/bin/cargo" ]]; then
   export PATH="$HOME/.local/share/mbx/bin:$PATH"
 fi
-${line}`], options);
+${line}`];
+  if (!measureCpu) return runCommand("bash", args, options);
+  // The outer shell measures the whole login shell, including commands that call exit.
+  const result = await runCommand("bash", ["-c", 'TIMEFORMAT="RALPH_CPU %3U %3S"; time "$@"', "time", "bash", ...args], options);
+  const time = /RALPH_CPU (\d+[.,]\d+) (\d+[.,]\d+)\n$/.exec(result.stderr);
+  if (!time) return result;
+  const cpuMs = Math.round((Number(time[1].replace(",", ".")) + Number(time[2].replace(",", "."))) * 1000);
+  return { ...result, stderr: result.stderr.slice(0, time.index), cpuMs };
+};
 
 /** Fails (and so pauses the step) when the command does not exit 0. */
 export const mustRun = async (

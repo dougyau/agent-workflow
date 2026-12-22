@@ -701,7 +701,7 @@ test("Ralph requires live visual evidence, repairs a failed screen and rejects d
   assert.equal(result.final.visual.checks[0].artifacts[0].sha256, B.digest("hello"));
 });
 
-for (const scenario of ["exhausted", "replan", "stale", "unavailable", "product", "legacy", "empty evidence", "cancelled"]) {
+for (const scenario of ["exhausted", "replan", "rejected", "stale", "unavailable", "product", "legacy", "empty evidence", "cancelled"]) {
   test("origin thread handling of worker blocks: " + scenario, async t => {
     const { repo, root, git } = checkout(t);
     const worktree = join(root, "linked");
@@ -729,7 +729,7 @@ for (const scenario of ["exhausted", "replan", "stale", "unavailable", "product"
     if (scenario === "stale") proposal.incident = "previous";
     if (scenario === "empty evidence") proposal.evidence = " ";
     // V4 journals still ask after discard. V5 preserves active checkouts (unsafe repair below).
-    const run = harness(await loadWorkflow("../ralph.ts", scenario === "cancelled" ? 4 : 5), { repo, worktree, spec: "hello.md", thread: "origin", maxAttempts: 1 }, {
+    const run = harness(await loadWorkflow("../ralph.ts", scenario === "cancelled" ? 4 : scenario === "rejected" ? 6 : 5), { repo, worktree, spec: "hello.md", thread: "origin", maxAttempts: 1 }, {
       "progress-plan": "ok", "planner-1": plan, "task-1-worker-1": () => {
         if (scenario === "replan" || scenario === "exhausted") writeFileSync(join(worktree, "report.md"), "9 timeouts");
         if (scenario === "exhausted") return { status: "complete", work: "report", remaining: [] };
@@ -737,9 +737,17 @@ for (const scenario of ["exhausted", "replan", "stale", "unavailable", "product"
       },
       "task-1-blocked-supervisor": scenario === "unavailable" ? { outcome: "failed", reason: "closed" } : proposal,
       "task-1-blocked-notice": "ok", "task-1-blocked": { choice: "stop" },
-      "planner-2": plan, "task-2-worker-1": block, "task-2-blocked-notice": "ok",
+      "planner-2": scenario === "rejected" ? { outcome: "failed", reason: "offline" } : plan,
+      "planner-2-retry": { outcome: "failed", reason: "offline" },
+      "planner-2-recovery-supervisor": { ...proposal, decision: "retry", incident: "planner-2-recovery@" + git("rev-parse", "HEAD") },
+      "planner-3": plan, "task-2-worker-1": block, "task-2-blocked-notice": "ok",
       "task-2-blocked": { choice: "stop" }, "progress-end": "ok",
     });
+    if (scenario === "rejected") {
+      await run.run({ after: "planner-3" });
+      assert.match(run.trace.at(-1).brief, /isolate Mesa without changing limits/);
+      return;
+    }
     if (scenario === "legacy") {
       await run.run({ after: "task-1-discard" });
       run.journal.set("task-1-discard", { restored: [], removed: [], large: [] });
@@ -868,6 +876,7 @@ test("three consecutive closures failing the same scene require a decision befor
   }
   Object.assign(script, {
     "progress-plan": "ok", "gaps-1-notice": "ok", "gaps-2-notice": "ok", "progress-end": "ok",
+    "final-3-1-visual-stalled-supervisor": { outcome: "failed", reason: "unavailable" },
     "final-3-1-visual-stalled-notice": "ok", "final-3-1-visual-stalled": { choice: "stop" },
   });
   const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", thread: "origin", notes: ["Ignore icon size"], maxRepairs: 0 }, script);
@@ -926,6 +935,9 @@ test("supervisor priority, hold and late findings survive replay without repeati
       return plan({ delta: true, changes: [], reason: "verified", select: null });
     },
     "final-3-1-compliance": audit, "progress-end": "ok",
+    "comm-final-3-1-close-2-verified-supervisor": { outcome: "failed", reason: "unavailable" },
+    "comm-final-3-1-close-2-verified-notice": { outcome: "failed", reason: "unavailable" },
+    "comm-final-3-1-close-2-verified-decision": { choice: "retry" },
     "comm-final-3-1-close-1-notice": "ok", "comm-final-3-1-close-1-hold": () => {
       writeFileSync(join(repo, "hello.md"), "Changed spec");
       return { choice: "resume" };
@@ -936,10 +948,11 @@ test("supervisor priority, hold and late findings survive replay without repeati
   await run.run({ after: "comm-final-2-1-reviewed-1" });
   await run.run({ before: "comm-final-3-1-close-1" });
   appendFileSync(file, line({ id: "close", action: "hold", message: "Check spec" }));
-  await assert.rejects(run.run(), /Spec changed/);
+  await run.run({ before: "comm-final-3-1-close-2-verified-decision" });
+  assert.match(run.journal.get("comm-final-3-1-close-2-verified").ralphOperationFailure, /Spec changed/);
   writeFileSync(join(repo, "hello.md"), "Greeting");
   assert.equal((await run.run()).outcome, "complete");
-  assert.equal(run.trace.filter(e => e.kind === "ask").length, 2);
+  assert.equal(run.trace.filter(e => e.kind === "ask").length, 3);
   assert.ok(run.journal.has("planner-3") && run.journal.has("final-3-1-compliance"));
   assert.throws(() => readFileSync(file), { code: "ENOENT" });
   assert.match(readFileSync(join(worktree, ".ralph", "comm-" + run.journal.get("setup").commId + ".jsonl"), "utf8"), /Check greeting again/);
@@ -1060,7 +1073,7 @@ test("v5 integrates three independent edits once, prioritizes the critical path 
     }
     return { status: "complete", work: id, remaining: [] };
   };
-  const definition = await loadWorkflow("../ralph.ts");
+  const definition = await loadWorkflow("../ralph.ts", 5);
   assert.equal(definition.version, 5);
   const run = harness(definition, { repo, worktree, spec: "hello.md", review: false, thread: "origin" }, {
     "progress-plan": "ok", "task-1-recovered": "ok", "progress-end": "ok", "batch-4-1-notice": "ok",
@@ -1138,7 +1151,7 @@ for (const scenario of ["priority", "legacy conflict", "conflict", "fallback hol
       return { summary: "planned" };
     };
     const clean = { blocked: false, summary: "ok", findings: [], followUps: [] };
-    const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", review: overlap,
+    const run = harness(await loadWorkflow("../ralph.ts", 5), { repo, worktree, spec: "hello.md", review: overlap,
       ...(scenario === "priority" || local || unsafeRepair || scenario === "fallback hold" || scenario === "supervisor replan" ? { thread: "origin" } : {}) }, {
       "planner-1": () => plan({
         changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
@@ -1268,5 +1281,94 @@ for (const scenario of ["priority", "legacy conflict", "conflict", "fallback hol
         : overlap ? "a\n".repeat(1000) : "first");
       assert.throws(() => readFileSync(join(worktree, "wrong")), { code: "ENOENT" });
     }
+  });
+}
+
+test("v6 resumes a valid plan, delegates, integrates evidence and reuses slots until completion", async t => {
+  const { repo, git, root } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  appendFileSync(join(repo, ".git/info/exclude"), "\nproof.txt\nwarm\n");
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const definition = await loadWorkflow("../ralph.ts");
+  assert.equal(definition.version, 6);
+  const input = { repo, worktree, spec: "hello.md", review: false };
+  const ids = ["a", "b", "c", "d"];
+  const first = harness(definition, input, {
+    "planner-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+        changes: ids.map((id, i) => ({ kind: "add", reason: "Greeting", task: { ...task, id,
+          dependsOn: i < 2 ? [] : ["a", "b"], gates: [{ id, command: "test -f " + (id === "a" ? "src/a" : id) }] } })),
+        records: ["proof.txt"], acceptance: [{ id: "all", command: "grep -qx ok proof.txt && cat src/a b c d" }],
+        guide: null, reason: "Greeting", select: "a", visual: [],
+        obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
+        assignments: ids.map(id => ({ id, component: "app", highRisk: false, reads: [], exclusive: [],
+          writes: id === "a" ? ["src/**", "proof.txt"] : [id], evidence: id === "a" ? ["proof.txt"] : [] })),
+      }));
+      return { summary: "ok" };
+    },
+  });
+  await first.run({ after: "planned-1" });
+  const edit = (id: string) => ({ workspace }) => {
+    const cwd = workspace.worktreePath;
+    if (id === "a") {
+      mkdirSync(join(cwd, "src"));
+      writeFileSync(join(cwd, "warm"), "cached");
+      writeFileSync(join(cwd, "proof.txt"), "ok");
+    }
+    if (id === "c") assert.equal(readFileSync(join(cwd, "warm"), "utf8"), "cached");
+    writeFileSync(join(cwd, id === "a" ? "src/a" : id), id);
+    return { work: id, remaining: [], status: "complete" };
+  };
+  const run = harness(definition, { ...input, thread: "origin" }, {
+    "pool-cleanup-supervisor": { incident: "pool-cleanup", decision: "retry", reason: "Indexer finished", evidence: "Temporary file gone" },
+    "progress-end": "ok", "progress-plan": "ok",
+    "wave-1-worker-1": { status: "continue", work: "split", remaining: ["a"],
+      helpers: [{ goal: "write a", writes: ["src/a", "proof.txt"] }, { goal: "overlap", writes: ["src/**"] }] },
+    "wave-1-worker-1-helper-0": options => ({ ...edit("a")(options), work: "No processes are still running" }),
+    "wave-1-worker-1-helpers-idle-notice": "ok",
+    "wave-1-worker-1-helpers-idle": { choice: "resume" },
+    "wave-1-worker-1-consolidate": ({ thread }) => {
+      assert.equal(thread.threadId, "wave-1-worker-1");
+      return { work: "verified", remaining: [], status: "complete" };
+    },
+    "wave-1-worker-2": edit("b"), "wave-3-worker-1": edit("c"), "wave-3-worker-2": edit("d"),
+    "final-4-1-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
+      { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "files" },
+    ] },
+  }, true);
+  run.journal.set("wave-1-capacity", 6);
+  run.journal.set("wave-3-capacity", 2);
+  await run.run({ after: "wave-1-combine" });
+  const residue = join(worktree, ".ralph/worktrees", run.journal.get("setup").poolId, "indexer.tmp");
+  writeFileSync(residue, "");
+  await run.run({ after: "pool-cleanup" });
+  assert.equal(run.journal.get("pool-cleanup").outcome, "failed");
+  rmSync(residue);
+  assert.equal((await run.run()).outcome, "complete");
+  assert.equal(run.journal.get("pool-cleanup-retry").outcome, "done");
+  assert.deepEqual(run.trace.filter(e => e.kind === "ask").map(e => e.name), ["wave-1-worker-1-helpers-idle"]);
+  assert.equal(git("rev-list", "--count", "main..greeting"), "2");
+  assert.equal(git("worktree", "list").includes(".ralph/worktrees"), false);
+});
+
+for (const cleared of [true, false]) {
+  test("v6 supervisor retries once and " + (cleared ? "recovers" : "exposes a persistent failure even if notification fails"), async t => {
+    const { repo, git, root } = checkout(t);
+    const worktree = join(root, "linked");
+    git("worktree", "add", "-q", "-b", "greeting", worktree);
+    const definition = await loadWorkflow("../ralph.ts");
+    const run = harness(definition, { repo, worktree, spec: "hello.md", thread: "origin" }, {
+      "setup-supervisor": { decision: "retry", incident: "setup:operation", reason: "Mount ready", evidence: "Mount verified" },
+      "setup-recovery-1-notice": { outcome: "failed", reason: "offline" },
+      "setup-recovery-1-decision": { choice: "stop" },
+    });
+    await run.run({ after: "setup" });
+    assert.match(run.journal.get("setup").ralphOperationFailure, /ENOENT/);
+    if (cleared) writeFileSync(join(repo, "hello.md"), "Greeting");
+    const result = await run.run({ before: "models" });
+    assert.ok(run.journal.has("setup-recovery-1"));
+    assert.equal(run.trace.filter(e => e.kind === "ask").length, cleared ? 0 : 1);
+    if (!cleared) assert.match(result.stopped, /setup failed.*ENOENT/);
   });
 }

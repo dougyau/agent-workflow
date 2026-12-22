@@ -108,6 +108,7 @@ const diffMaterial = async (checkout: string, base: string, ignoredSince?: numbe
 };
 
 export interface RoundInput {
+  step?: typeof T3.step;
   readonly audit?: { index: number; brief: string };
   readonly providerPrompts?: boolean;
   /** Registered T3 project (id or folder) the agents run in. */
@@ -197,7 +198,7 @@ ${input.audit.brief}`;
       if (!input.briefDir && message.length > messageLimit) {
         return yield* T3.stop(`Review member ${index + 1} exceeds ${messageLimit} characters. Reference checkout paths instead of pasting content into the brief or target.material.`);
       }
-      messages.push(input.briefDir ? yield* deliver(name, input.briefDir, message) : message);
+      messages.push(input.briefDir ? yield* deliver(name, input.briefDir, message, input.step) : message);
     }
     const ask = input.threshold === null ? verifyAgent : agent.try;
     const answers = yield* Effect.all(
@@ -249,7 +250,7 @@ ${input.audit.brief}`;
         reports, findings: pending, prior: input.prior, batch: input.threshold === null,
         staticMembers: input.execution === "static",
       }, input.providerPrompts ? model.instanceId : undefined);
-      if (input.briefDir) brief = yield* deliver(`${prefix}-synthesis`, input.briefDir, brief);
+      if (input.briefDir) brief = yield* deliver(`${prefix}-synthesis`, input.briefDir, brief, input.step);
       else if (brief.length > messageLimit) {
         synthesisError = `Review synthesis exceeds ${messageLimit} characters. Shorten the brief or reference checkout paths and retry.`;
       }
@@ -275,7 +276,7 @@ ${input.audit.brief}`;
       }
     }
 
-    const checked = yield* step(
+    const checked = yield* (input.step ?? step)(
       `${prefix}-check`,
       { returns: Checked },
       io(async () => ({ mutated: await changed() })),

@@ -1,6 +1,5 @@
 // V5 workers edit private trees. Only the journaled integrator touches the run branch.
-import { availableParallelism, freemem, loadavg } from "node:os";
-import { mkdir, mkdtemp, statfs, stat, rm, rmdir } from "node:fs/promises";
+import { mkdir, mkdtemp, stat, rm, rmdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import * as B from "./backlog.ts";
 import { localAgent } from "./delivery.ts";
@@ -8,9 +7,11 @@ import { mustRun, runCommand } from "./exec.ts";
 import { instructions, type Input } from "./execute.ts";
 import { headSha, status } from "./git.ts";
 import { io } from "./io.ts";
-import type { Plan } from "./planner.ts";
+import { covers, type Plan } from "./planner.ts";
 import { changedLinks, prepareModules } from "./submodules.ts";
-import { workerLimit } from "./quota.ts";
+import { checkoutSlot, releaseSlot, copyEvidence } from "./pool.ts";
+import { objective } from "./objective.ts";
+import { capacity, diskSlots } from "./quota.ts";
 import { Json, WorkerResult } from "./schemas.ts";
 
 export function readyTasks(backlog: B.Backlog, plan: Plan, excluded: Set<string>, serial: Set<string>) {
@@ -39,10 +40,6 @@ export function readyTasks(backlog: B.Backlog, plan: Plan, excluded: Set<string>
 
 type Assignment = Plan["assignments"][number];
 
-function covers(scope: string, path: string) {
-  return scope === path || scope.endsWith("/**") && path.startsWith(scope.slice(0, -2));
-}
-
 export function conflicts(a: Assignment, b: Assignment) {
   if (!a.writes || !b.writes) return a.component === b.component;
   const clashes = (writes: readonly string[], other: Assignment) => writes.some(w =>
@@ -66,24 +63,65 @@ export function waveCandidates(ready: ReturnType<typeof readyTasks>, room: numbe
   return { candidates: selected.map(t => t.id), skipped };
 }
 
-export type Wave = { head: string; tree: string; ids: string[]; reports: B.WorkerResult[]; serial: string[]; escalated: string[] };
-
-async function capacity(cwd: string, provider: string) {
-  const disk = await statfs(cwd);
-  const cpus = availableParallelism();
-  const slots = Math.min(3, Math.floor(cpus / 2), Math.floor(freemem() / 2 ** 30),
-    Math.floor(disk.bavail * disk.bsize / 2 ** 30));
-  return loadavg()[0] > cpus ? 1 : workerLimit(provider, slots);
-}
+export type Wave = { evidence?: { cwd: string; paths: readonly string[] }[]; head: string; tree: string; ids: string[]; reports: B.WorkerResult[]; serial: string[]; escalated: string[] };
 
 const git = (cwd: string, ...args: string[]) =>
   mustRun("git", args, { cwd, timeoutMs: 120_000, maxOutput: Infinity });
 
-export function prepareWave(name: string, input: Input, candidates: string[], overlap: boolean, plan: Plan, report: (capacity: number, ids: string[]) => void) {
+export function prepareWave(name: string, input: Input, candidates: string[], overlap: boolean, plan: Plan, report: (capacity: number, ids: string[], attempted?: string[]) => void) {
   return Effect.gen(function* () {
     const { worktree, head, worker, backlog } = input;
-    const limit = yield* T3.step(name + "-capacity", { returns: Schema.Number },
-      io(() => capacity(worktree, worker.instanceId)));
+    const limit = yield* (input.step ?? T3.step)(name + "-capacity", { returns: Schema.Number },
+      io(() => capacity(worktree, worker.instanceId, input.pool ? 6 : 3)));
+    if (input.pool) {
+      const root = input.pool;
+      const slots = limit - Number(overlap);
+      if (slots < 1) {
+        report(limit, []);
+        return undefined;
+      }
+      const room = yield* (input.step ?? T3.step)(name + "-disk", { returns: Schema.Number }, io(() => diskSlots(worktree)));
+      const ids = candidates.slice(0, Math.min(room, overlap ? slots : 6));
+      if (!ids.length) {
+        report(limit, []);
+        return undefined;
+      }
+      // Finish slot mutations before any durable agent wait can replay a sibling step.
+      const setups = yield* Effect.all(ids.map((id, i) => Effect.gen(function* () {
+        const cwd = join(root, String(i));
+        const key = name + "-worker-" + (i + 1);
+        const assignment = plan.assignments.find(a => a.id === id)!;
+        return yield* T3.step.try(key + "-checkout", { returns: Schema.Null }, io(async () => {
+          await checkoutSlot(input.repo, worktree, cwd, head, assignment.submodules ?? [], assignment.evidence ?? []);
+          return null;
+        }));
+      })), { concurrency: slots });
+      report(limit, ids.filter((_, i) => setups[i].outcome === "done"), ids);
+      return () => Effect.gen(function* () {
+        const answers = yield* Effect.all(ids.map((id, i) => Effect.gen(function* () {
+          const cwd = join(root, String(i));
+          const key = name + "-worker-" + (i + 1);
+          const assignment = plan.assignments.find(a => a.id === id)!;
+          const setup = setups[i];
+          if (setup.outcome === "failed") return { outcome: "done" as const,
+            value: { status: "gaps" as const, remaining: [], work: "Checkout failed: " + setup.reason } };
+          const owner = { ...input, ids: [id] };
+          const brief = instructions(owner, [B.find(backlog, id)!]) + `
+Work only inside ${cwd}. Read notes and prior evidence from ${worktree}. Use local builds, probes and experiments.
+Do not mutate submodules, use shared services or perform competing measurements. Ralph runs shared gates.
+Only write these paths: ${JSON.stringify(assignment.writes)}. Publish ignored evidence: ${JSON.stringify(assignment.evidence ?? [])}.
+Return gaps for work needing the main checkout. Finish all processes before returning.`;
+          const spare = Math.max(0, slots - ids.length);
+          const budget = 1 + Math.floor(spare / ids.length) + Number(i < spare % ids.length);
+          return yield* objective(key, owner, cwd, brief, budget, {
+            project: input.repo, workspace: { type: "existing_worktree", worktreePath: cwd },
+            runtimeMode: "full-access", title: `ralph ${backlog.specId}: ${id}`, model: worker,
+            brief, returns: WorkerResult, timeout: overlap ? "15 minutes" : "4 hours",
+          });
+        })), { concurrency: slots });
+        return { name, worktree, root, head, ids, answers, persistent: true };
+      });
+    }
     const ids = candidates.slice(0, Math.max(0, limit - Number(overlap)));
     const enough = ids.length >= (overlap ? 1 : 2);
     report(limit, enough ? ids : []);
@@ -130,14 +168,19 @@ Ralph runs all gates after integration. If local outputs are needed, return gaps
 }
 
 export type Prepared = {
-  name: string; worktree: string; root: string; head: string; ids: string[];
+  persistent?: boolean; name: string; worktree: string; root: string; head: string; ids: string[];
   answers: readonly ({ outcome: "done"; value: B.WorkerResult } | { outcome: "failed"; reason: string })[];
 };
 
-export function combine({ name, worktree, root, head, ids, answers }: Prepared, plan: Plan) {
+export function combine({ name, worktree, root, head, ids, answers, persistent }: Prepared, plan: Plan, step = T3.step) {
   return Effect.gen(function* () {
-    const wave = (yield* T3.step(name + "-combine", { returns: Json }, io(async () => {
+    const wave = (yield* step(name + "-combine", { returns: Json }, io(async () => {
       const result: Wave = { head, tree: "", ids: [], reports: [], serial: [], escalated: [] };
+      if (persistent && !answers.some(a => a.outcome === "done" && a.value.status === "complete")) {
+        result.serial = ids.filter((_, i) => !name.endsWith("-ahead") || answers[i].outcome !== "failed");
+        result.escalated = ids.filter((_, i) => answers[i].outcome === "done" && answers[i].value.status === "escalate");
+        return result;
+      }
       const index = ["GIT_INDEX_FILE=" + join(root, "index"), "git"];
       const opts = { cwd: worktree, timeoutMs: 120_000 };
       await mustRun("env", [...index, "read-tree", head], opts);
@@ -162,23 +205,33 @@ export function combine({ name, worktree, root, head, ids, answers }: Prepared, 
         }
         const patch = join(root, i + ".patch");
         await git(cwd, "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--output=" + patch, head);
-        const writes = plan.assignments.find(a => a.id === id)?.writes;
-        if (!files.length || files.some(f => touched.has(f) || writes && !writes.some(w => covers(w, f))) ||
-            (await runCommand("env", [...index, "apply", "--cached", patch], opts)).code !== 0) {
+        const { writes, evidence } = plan.assignments.find(a => a.id === id)!;
+        if (persistent && evidence?.length) {
+          try {
+            await copyEvidence(cwd, worktree, evidence, false, true);
+          } catch {
+            result.serial.push(id);
+            continue;
+          }
+        }
+        if ((!files.length && !(persistent && evidence?.length)) || files.some(f => touched.has(f) || writes && !writes.some(w => covers(w, f))) ||
+            files.length && (await runCommand("env", [...index, "apply", "--cached", patch], opts)).code !== 0) {
           result.serial.push(id);
           continue;
         }
         files.forEach(f => touched.add(f));
+        if (persistent && evidence?.length) (result.evidence ??= []).push({ cwd, paths: evidence });
         result.ids.push(id);
         result.reports.push(report);
       }
       result.tree = await mustRun("env", [...index, "write-tree"], opts);
       return result;
     }))) as unknown as Wave;
+    if (persistent) return wave;
     yield* T3.step(name + "-release", { returns: Schema.Null }, io(async () => {
       for (const i of ids.keys()) {
         const cwd = join(root, String(i));
-        if (await stat(cwd).catch(() => null)) await git(worktree, "worktree", "remove", "--force", cwd);
+        await releaseSlot(worktree, cwd);
       }
       await rm(root, { recursive: true, force: true });
       // Older v5 journals put roots beside the run checkout. Never remove that parent.
@@ -195,10 +248,11 @@ export function combine({ name, worktree, root, head, ids, answers }: Prepared, 
 
 export async function integrate(cwd: string, wave: Wave) {
   if (await headSha(cwd) !== wave.head) throw new Error("Wave base changed");
-  if (await git(cwd, "write-tree") === wave.tree && !await git(cwd, "diff", "--name-only") &&
-      !await git(cwd, "ls-files", "--others", "--exclude-standard")) return;
-  if (await status(cwd)) throw new Error("Integration checkout changed. Work preserved.");
-  await git(cwd, "read-tree", "-m", "-u", wave.head, wave.tree);
+  const applied = await git(cwd, "write-tree") === wave.tree && !await git(cwd, "diff", "--name-only") &&
+    !await git(cwd, "ls-files", "--others", "--exclude-standard");
+  if (!applied && await status(cwd)) throw new Error("Integration checkout changed. Work preserved.");
+  for (const item of wave.evidence ?? []) await copyEvidence(item.cwd, cwd, item.paths);
+  if (!applied) await git(cwd, "read-tree", "-m", "-u", wave.head, wave.tree);
 }
 
 // A repaired base can retain speculative edits only on disjoint paths.
