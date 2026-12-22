@@ -170,6 +170,20 @@ test("an agent's commits become staged changes, and a reset to the cycle's start
   assert.equal(await commitAll(dir, branchOf(dir), "nothing"), start);
 });
 
+test("login-shell gates use the installed mbx Cargo shim and otherwise keep the profile default", async t => {
+  const home = mkdtempSync(join(scratch, "home-"));
+  const original = process.env.HOME;
+  t.after(() => { if (original === undefined) delete process.env.HOME; else process.env.HOME = original; });
+  process.env.HOME = home;
+  const shim = join(home, ".local/share/mbx/bin");
+  mkdirSync(shim, { recursive: true });
+  writeFileSync(join(home, ".bash_profile"), 'export PATH="$HOME:$PATH"\n');
+  writeFileSync(join(home, "cargo"), "#!/bin/sh\necho default\n", { mode: 0o755 });
+  assert.equal((await runShell("cargo", { cwd: home })).stdout.trim(), "default");
+  writeFileSync(join(shim, "cargo"), "#!/bin/sh\necho cached\n", { mode: 0o755 });
+  assert.equal((await runShell("cargo", { cwd: home })).stdout.trim(), "cached");
+});
+
 test("a timed-out command also ends what it started in the background", async () => {
   const result = await runShell("sleep 5 & wait", { cwd: tmpdir(), timeoutMs: 200 });
   assert.equal(result.timedOut, true);

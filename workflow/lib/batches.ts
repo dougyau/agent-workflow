@@ -205,11 +205,11 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       for (const [i, answer] of answers.entries()) {
         const message = answer.outcome === "failed" ? answer.reason :
           [answer.value.work, ...answer.value.remaining, answer.value.handoff].filter(Boolean).join("\n");
-        if (answer.outcome === "done" && answer.value.status === "complete") continue;
         const id = ids[i];
         if (answer.outcome === "failed" ? unsafeRetry(message) : activeProcess(message)) {
           return yield* halt(`${id}: ${message}. Worktrees preserved at ${root}`);
         }
+        if (answer.outcome === "done" && answer.value.status === "complete") continue;
         backlog = { ...backlog, handoffs: { ...backlog.handoffs,
           [id]: [backlog.handoffs[id], message].filter(Boolean).join("\n") } };
       }

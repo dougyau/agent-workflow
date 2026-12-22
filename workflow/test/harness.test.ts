@@ -885,7 +885,8 @@ test("v5 integrates three independent edits once, prioritizes the critical path 
     assert.ok(brief.includes(`"id":"${id}"`));
     const cwd = workspace.worktreePath;
     if (id !== "child") {
-      assert.notEqual(cwd, worktree);
+      assert.ok(cwd.startsWith(join(worktree, ".ralph", "worktrees") + "/"));
+      assert.equal(execFileSync("git", ["branch", "--show-current"], { cwd, encoding: "utf8" }), "");
       paths.add(cwd);
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(paths.size, 3);
@@ -924,11 +925,13 @@ test("v5 integrates three independent edits once, prioritizes the critical path 
   assert.equal((await run.run()).outcome, "complete");
   assert.equal(readFileSync(join(root, "count"), "utf8"), "checked\n");
   assert.equal(git("rev-list", "--count", "main..greeting"), "2");
-  assert.equal(git("worktree", "list", "--porcelain").includes(".ralph-wave-"), false);
+  const privateTrees = join(worktree, ".ralph", "worktrees");
+  assert.equal(git("worktree", "list", "--porcelain").includes(privateTrees), false);
+  assert.throws(() => readFileSync(privateTrees), { code: "ENOENT" });
   assert.equal(measure({ version: 5, runId: "wave", entries: run.trace }).batches!.committedTasks, 4);
 });
 
-for (const scenario of ["conflict", "failed gate", "ahead", "repaired", "collision", "local decision", "gate removal", "unsafe", "unsafe repair", "unsafe handoff"]) {
+for (const scenario of ["conflict", "failed gate", "ahead", "repaired", "collision", "local decision", "gate removal", "unsafe", "unsafe complete", "unsafe repair", "unsafe handoff"]) {
   test("v5 isolates work and preserves the verification boundary: " + scenario, async t => {
     const { root, repo, git } = checkout(t);
     const worktree = join(root, "linked");
@@ -957,7 +960,9 @@ for (const scenario of ["conflict", "failed gate", "ahead", "repaired", "collisi
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
         assignments: ids.map(id => ({ id, component: id, highRisk: false, parallel: true })),
       }),
-      "wave-1-worker-1": local || scenario === "unsafe" ? { status: "blocked",
+      "wave-1-worker-1": scenario === "unsafe complete" ? {
+        status: "complete", work: "edits ready", remaining: [], handoff: "background process still running",
+      } : local || scenario === "unsafe" ? { status: "blocked",
         work: local ? "cancel_order callers may still be using old signatures" : "process still running", remaining: ["choose"] } : write("first"),
       "wave-1-worker-2": write(scenario === "conflict" ? "first" : local ? "second" : "wrong"),
       "task-1-worker-1": write("first", "a\n".repeat(1000)),
@@ -1001,7 +1006,7 @@ for (const scenario of ["conflict", "failed gate", "ahead", "repaired", "collisi
       assert.equal(readFileSync(join(worktree, "first"), "utf8"), "first");
       return;
     }
-    if (scenario === "unsafe") {
+    if (scenario === "unsafe" || scenario === "unsafe complete") {
       assert.match((await run.run()).stopped, /process still running/);
       assert.ok(!run.journal.has("wave-1-release") && !run.journal.has("task-1-commit"));
       return;

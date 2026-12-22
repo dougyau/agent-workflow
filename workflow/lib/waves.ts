@@ -1,6 +1,6 @@
 // V5 workers edit private trees. Only the journaled integrator touches the run branch.
 import { availableParallelism, freemem, loadavg } from "node:os";
-import { mkdtemp, statfs, stat, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, statfs, stat, rm, rmdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import * as B from "./backlog.ts";
 import { localAgent } from "./delivery.ts";
@@ -55,8 +55,11 @@ export function prepareWave(name: string, input: Input, candidates: string[], ov
       io(() => capacity(worktree, worker.instanceId)));
     const ids = candidates.slice(0, Math.max(0, limit - Number(overlap)));
     if (ids.length < (overlap ? 1 : 2)) return undefined;
-    const root = yield* T3.step(name + "-root", { returns: Schema.String },
-      io(() => mkdtemp(join(dirname(worktree), ".ralph-wave-"))));
+    const root = yield* T3.step(name + "-root", { returns: Schema.String }, io(async () => {
+      const dir = join(worktree, ".ralph", "worktrees");
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      return mkdtemp(join(dir, name + "-"));
+    }));
     yield* T3.step(name + "-trees", { returns: Schema.Null }, io(async () => {
       // No workers launch until this step is durable. Rebuild interrupted checkouts in place.
       for (const i of ids.keys()) {
@@ -128,6 +131,12 @@ export function combine({ name, worktree, root, head, ids, answers }: Prepared) 
         if (await stat(cwd).catch(() => null)) await git(worktree, "worktree", "remove", "--force", cwd);
       }
       await rm(root, { recursive: true, force: true });
+      // Older v5 journals put roots beside the run checkout. Never remove that parent.
+      if (dirname(root) === join(worktree, ".ralph", "worktrees")) {
+        await rmdir(dirname(root)).catch(error => {
+          if (error.code !== "ENOENT" && error.code !== "ENOTEMPTY") throw error;
+        });
+      }
       return null;
     }));
     return wave;

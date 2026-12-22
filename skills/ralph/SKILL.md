@@ -86,11 +86,13 @@ t3 workflow start ralph --key <key> --input '<json>'
   spec. If the start command itself has to be repeated, reuse the key.
 - New runs use v5. Existing v4 runs resume on v4. Continue an older backlog
   with a new key on the same worktree. V5 can run up to three isolated workers
-  for independent tasks, subject to capacity and quota. Leave temporary
-  worktrees to Ralph. The run branch is the source of integrated progress.
+  for independent tasks, subject to capacity and quota. Reserve the run checkout
+  for Ralph. It removes detached worker checkouts under `.ralph/worktrees/`
+  after each wave and runs gates in the run checkout. Use ordinary Cargo
+  commands in gates. Ralph prefers the installed mbx Cargo shim.
   Count tasks at commit time. Work started during review may be discarded
   when it conflicts with a repair. After cancellation, inspect any remaining
-  `.ralph-wave-*` worktrees from the run. Confirm workers have stopped and
+  worktrees under `.ralph/worktrees/`. Confirm workers have stopped and
   preserve useful edits before removing those worktrees.
 - Input (JSON):
 

@@ -68,7 +68,11 @@ export const runCommand = (
 
 /** A shell command line, as gate commands are written. */
 export const runShell = (line: string, options: ExecOptions) =>
-  runCommand("bash", ["-lc", line], options);
+  // Login profiles can put rustup ahead of the mbx shim inherited from T3.
+  runCommand("bash", ["-lc", `if [[ -x "$HOME/.local/share/mbx/bin/cargo" ]]; then
+  export PATH="$HOME/.local/share/mbx/bin:$PATH"
+fi
+${line}`], options);
 
 /** Fails (and so pauses the step) when the command does not exit 0. */
 export const mustRun = async (
