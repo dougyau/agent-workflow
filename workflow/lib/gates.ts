@@ -2,7 +2,7 @@
 // worker, so a pass is evidence rather than a claim.
 import { lstat } from "node:fs/promises";
 import { relative, resolve } from "node:path";
-import type { Gate, GateReport, GateRun, Task } from "./backlog.ts";
+import type { Gate, GateReport, GateRun, NewTask } from "./backlog.ts";
 import { runCommand, runShell } from "./exec.ts";
 import { status } from "./git.ts";
 
@@ -63,8 +63,31 @@ export async function dirtyState(cwd: string) {
   return JSON.stringify(state);
 }
 
-export const checkTask = async (
-  worktree: string, task: Task, workerComplete: boolean, checked?: Map<string, GateRun>,
+const gateKey = (gate: Gate) => JSON.stringify([gate.command, gate.cwd ?? ".", gate.timeoutMs ?? DEFAULT_TIMEOUT_MS]);
+
+// Reserve the whole task's validation resources atomically. Identical gates also share one result.
+export async function checkTasks(worktree: string, tasks: readonly NewTask[], complete: boolean,
+  assignments?: import("./planner.ts").Plan["assignments"]) {
+  const resources = tasks.map(t => assignments?.find(a => a.id === t.id)?.exclusive);
+  const serial = resources.some(keys => !keys);
+  const checked = tasks.length > 1 ? new Map<string, Promise<GateRun>>() : undefined;
+  const owners = new Map<string, ReturnType<typeof checkTask>>();
+  const runs = tasks.map((task, i) => {
+    const keys = serial ? ["serial"] : resources[i]!;
+    const run = Promise.all(keys.map(k => owners.get(k))).then(() => checkTask(worktree, task, complete, checked));
+    for (const key of keys) owners.set(key, run);
+    return run;
+  });
+  // No subprocess may outlive verification, even when another gate throws.
+  const results = await Promise.allSettled(runs);
+  return results.map(result => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
+}
+
+const checkTask = async (
+  worktree: string, task: NewTask, workerComplete: boolean, checked?: Map<string, Promise<GateRun>>,
 ) => {
   let metric: GateReport["metric"] = null;
   if (task.metric) {
@@ -78,12 +101,14 @@ export const checkTask = async (
   const ran = workerComplete || !task.metric;
   const gates: GateRun[] = [];
   if (ran) {
+    const seen = new Set<string>();
     for (const gate of task.gates) {
       // A batch repair often shares the same suite across tasks. Preserve each task's gate ID.
-      const key = JSON.stringify([gate.command, gate.cwd ?? ".", gate.timeoutMs ?? DEFAULT_TIMEOUT_MS]);
-      const run = checked?.get(key) ?? await runGate(worktree, gate);
+      const key = gateKey(gate);
+      const run = (seen.has(key) ? undefined : checked?.get(key)) ?? runGate(worktree, gate);
+      seen.add(key);
       checked?.set(key, run);
-      gates.push({ ...run, id: gate.id });
+      gates.push({ ...await run, id: gate.id });
     }
   }
   return { ran, metric, gates };

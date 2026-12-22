@@ -13,6 +13,8 @@ import { investigation, skills } from "./skills.ts";
 const Coverage = Schema.Struct({
   obligations: Schema.Array(Schema.Struct({ requirement: Schema.String, source: Schema.String, tasks: Schema.Array(Schema.String) })),
   assignments: Schema.Array(Schema.Struct({ id: Schema.String, component: Schema.String, highRisk: Schema.Boolean, parallel: Schema.optional(Schema.Boolean),
+    reads: Schema.optional(Schema.Array(Schema.String)), writes: Schema.optional(Schema.Array(Schema.String)),
+    exclusive: Schema.optional(Schema.Array(Schema.String)), serialReason: Schema.optional(Schema.String),
     submodules: Schema.optional(Schema.Array(Schema.String)) })),
   visual: Schema.Array(Schema.Struct({
     id: Schema.String, surface: Schema.Literals(["web", "tui", "desktop"]),
@@ -37,12 +39,24 @@ export function nextTask(backlog: B.Backlog, plan?: Plan, ids: readonly string[]
 }
 
 /** Adds every problem of the plan to `problems`. */
-function checkPlan(backlog: B.Backlog, plan: Plan, problems: string[]) {
+function checkPlan(backlog: B.Backlog, plan: Plan, problems: string[], requireResources: boolean) {
   if (!backlog.acceptance?.length) problems.push("Set acceptance commands for the whole spec.");
   const active = new Set(backlog.tasks.filter(t => t.status !== "obsolete").map(t => t.id));
   const pending = backlog.tasks.filter(t => t.status === "pending");
   const assigned = new Set(pending.map(t => t.id));
-  for (const { id, component } of plan.assignments) {
+  for (const { id, component, reads, writes, exclusive, serialReason } of plan.assignments) {
+    if (requireResources || reads || writes || exclusive || serialReason !== undefined) {
+      if (!reads || !writes || !exclusive || (!writes.length && !serialReason?.trim())) {
+        problems.push(`${id}: supply reads, writes and exclusive arrays and justify serial work without edits.`);
+      }
+      for (const path of [...reads ?? [], ...writes ?? []]) {
+        const base = path.replace(/\/\*\*$/, "");
+        if (!base || path !== path.trim() || /[\\*]/.test(base) || base.split("/").some(p => !p || p === "." || p === "..")) {
+          problems.push(`${id}: invalid resource ${path}. Use relative paths or directory/**.`);
+        }
+      }
+      if (exclusive?.some(key => !key || key !== key.trim())) problems.push(`${id}: invalid exclusive resource.`);
+    }
     if (!assigned.delete(id) || !component.trim()) problems.push(`Invalid or duplicate pending task assignment: ${id}`);
   }
   if (assigned.size) problems.push(`Missing assignments: ${[...assigned].join(", ")}`);
@@ -91,7 +105,7 @@ function checkPlan(backlog: B.Backlog, plan: Plan, problems: string[]) {
 }
 
 /** Check and apply the planner's answer, or say everything that is wrong with it. */
-export function applyPlan(backlog: B.Backlog, raw: any, specDigest: string, cycle: number): { error: string } | { backlog: B.Backlog; plan: Plan } {
+export function applyPlan(backlog: B.Backlog, raw: any, specDigest: string, cycle: number, requireResources = false): { error: string } | { backlog: B.Backlog; plan: Plan } {
   const problems: string[] = [];
   const decode = <S extends Parameters<typeof Schema.decodeUnknownSync>[0]>(schema: S) => {
     try {
@@ -110,7 +124,7 @@ export function applyPlan(backlog: B.Backlog, raw: any, specDigest: string, cycl
   const misshapen = problems.length > 0;
   try {
     const next = B.applySelection(backlog, selection, specDigest, cycle, problems);
-    checkPlan(next, plan, problems);
+    checkPlan(next, plan, problems, requireResources);
     if (backlog.specDigest === specDigest) {
       for (const prior of backlog.plan?.visual ?? []) {
         if (!visual?.some(v => v.id === prior.id)) problems.push(`Retain visual scenario ${prior.id} on replan.`);
@@ -149,9 +163,15 @@ Pause only the affected change and schedule diagnosis, in-scope repair and indep
 Keep approved settings and checks intact. Never retry to erase a failure.
 Return { summary } after writing one complete JSON object to that file.
 
-${v5 ? `Mark an assignment parallel:true only for independent tracked edits in a fresh worktree.
-Use distinct components only for disjoint files. Keep benchmarks, GPU, metrics, shared resources,
-submodule edits, visual work, local fixtures and ignored outputs serial.
+${v5 ? `For EVERY assignment supply reads, writes and exclusive (string arrays). Omit legacy parallel.
+Cover every input in reads and every edited path in writes with repo-relative paths or directory/**.
+Include shared config and generated sources. Logical resource names may supplement these paths.
+Use dependsOn for required ordering. Separate independent tracked edits from investigations.
+exclusive names resources held only during this task's gates and metric, including shared output
+directories, services, ports and measurement environments. Use identical names for the same resource,
+[] only when safe concurrently. Move validation into gates so workers can edit in isolation.
+Give serialReason only when implementation itself requires shared state, local evidence, submodule
+edits or other non-isolated work. Explain the concrete conflict. Required if writes is empty.
 For read-only dependencies list required gitlink paths in the assignment's optional submodules array.
 Only list paths needed by that worker. Missing objects may require a download. Declare dependencies explicitly.
 The scheduler prioritizes the longest remaining chain. Use cheap focused task gates and put shared
@@ -183,7 +203,7 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
   outside git. Use null to keep existing values. Acceptance is required now.
 - obligations: [{requirement, source, tasks: [task IDs]}] for every spec obligation, including work
   already done. Cite the source. Map each to one or more done or pending tasks. Cover every pending task.
-- assignments: [{id, component, highRisk}] exactly once per pending task. Use a coarse component name
+- assignments: [{id, component, highRisk${v5 ? ", reads, writes, exclusive, serialReason?" : ""}}] exactly once per pending task. Use a coarse component name
   (subsystem or crate, not one per task) for related work. Reassess every pending task on each plan,
   including inherited and split tasks. Never copy risk from the component, parent or neighboring tasks.
   Set highRisk only when the expected production change alters security, persistence/storage format,
@@ -208,7 +228,10 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
   Name each by acceptance gate ID once, listing all prerequisite tasks. Leave final-only gates out.
 
 Limits. An answer that breaks any of these is rejected, and a second rejection ends the run:
-- guide: at most ${B.MAX_GUIDE} characters.
+${v5 ? `- reads and writes use literal relative paths, no empty, "." or ".." segments or backslashes.
+  Only a trailing /** may contain stars. Use nonempty exclusive keys and trim all resource names.
+  When a measurement needs an idle host, give every competing validation the same exclusive key.
+` : ""}- guide: at most ${B.MAX_GUIDE} characters.
 - records: at most ${MAX_PATTERNS} patterns of 1 to 200 characters, relative to the checkout root, without empty,
   "." or ".." parts and never under .ralph/ or .git/. Combine files with *, ? and ** (any folders).
 - Task IDs: letters, digits, ".", "_" and "-", starting with a letter or digit, at most 128 characters. Never
@@ -259,7 +282,7 @@ Correct every problem below in the rejected plan at ${file}, check it against th
             ...backlog.plan, assignments: backlog.plan!.assignments.filter(a => pending.has(a.id)),
             guide: null, acceptance: null, ...raw,
           } : raw;
-          const applied = applyPlan(backlog, answer, specDigest, cycle);
+          const applied = applyPlan(backlog, answer, specDigest, cycle, v5 && !(incremental && raw.delta && !raw.assignments));
           if (!("error" in applied)) {
             if (incremental && raw.delta === true) {
               for (const old of backlog.acceptance ?? []) {

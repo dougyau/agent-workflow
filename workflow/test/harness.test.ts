@@ -58,6 +58,7 @@ function golden(name: string, root: string, trace: unknown[]) {
   assert.equal(actual, readFileSync(file, "utf8"));
 }
 
+const messageResources = { reads: [], writes: ["message"], exclusive: [] };
 const task = {
   id: "hello", title: "Greeting", goal: "Update message", expectedResult: "message contains hello",
   specRefs: ["Greeting"], dependsOn: [], gates: [{ id: "text", command: "grep -x hello message" }], metric: null,
@@ -95,7 +96,7 @@ test("the planner's one retry is told every problem, even past a wrong shape", a
       changes: [{ kind: "add", reason: "Greeting", task: { ...task, gates: [{ ...task.gates[0], cwd }] } }],
       acceptance: task.gates, guide: null, reason: "Greeting", select: task.id,
       obligations: [{ requirement: "Greeting", source: "Spec", tasks: [task.id] }],
-      visual: [], assignments: [{ id: task.id, component: "cli", highRisk: false }], ...edit,
+      visual: [], assignments: [{ id: task.id, ...messageResources, component: "cli", highRisk: false }], ...edit,
     }));
     return { summary: "ready" };
   };
@@ -481,7 +482,7 @@ test("Ralph closes at 1,000 lines or six tasks and isolates a worker escalation 
         acceptance: [{ id: "all", command: "test ! -e draft && test -f part-9" }],
         guide: null, reason: "Greeting", select: ids[0],
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
-        visual: [], assignments: ids.map(id => ({ id, component: "cli", highRisk: false })),
+        visual: [], assignments: ids.map(id => ({ id, ...messageResources, component: "cli", highRisk: false })),
       }));
       return { summary: "ready" };
     },
@@ -541,8 +542,8 @@ test("solo batch reviews stay static, inline bounded prior decisions, and narrow
         select: "first",
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: ["first", "second"] }],
         visual: [], assignments: [
-          { id: "first", component: "a", highRisk: false },
-          { id: "second", component: "b", highRisk: false },
+          { id: "first", ...messageResources, component: "a", highRisk: false },
+          { id: "second", ...messageResources, component: "b", highRisk: false },
         ],
       }));
       return { summary: "ready" };
@@ -598,10 +599,10 @@ test("Ralph finishes ready ordinary tasks across components before switching to 
         guide: null, reason: "Greeting", select: "a",
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
         visual: [], assignments: [
-          { id: "a", component: "web", highRisk: false },
-          { id: "hr", component: "auth", highRisk: true },
-          { id: "b", component: "web", highRisk: false },
-          { id: "c", component: "tui", highRisk: false },
+          { id: "a", ...messageResources, component: "web", highRisk: false },
+          { id: "hr", ...messageResources, component: "auth", highRisk: true },
+          { id: "b", ...messageResources, component: "web", highRisk: false },
+          { id: "c", ...messageResources, component: "tui", highRisk: false },
         ],
       }));
       return { summary: "ready" };
@@ -657,7 +658,7 @@ test("Ralph requires live visual evidence, repairs a failed screen and rejects d
         changes: [{ kind: "add", reason: "Greeting", task }],
         acceptance: task.gates, guide: null, reason: "Greeting", select: task.id,
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: [task.id] }],
-        assignments: [{ id: task.id, component: "cli", highRisk: false }],
+        assignments: [{ id: task.id, ...messageResources, component: "cli", highRisk: false }],
         visual: [
           { id: "details", surface: "tui", scenario: "Details", references: ["missing.txt"], tasks: [task.id] },
           { id: "home", surface: "tui", scenario: "10 columns", tasks: [task.id] },
@@ -712,7 +713,7 @@ for (const scenario of ["exhausted", "replan", "stale", "unavailable", "product"
         changes: name === "planner-1" ? [{ kind: "add", reason: "Greeting", task }] : [],
         records: ["**/report.md"], visual: [], acceptance: task.gates, guide: null, reason: "Greeting", select: task.id,
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: [task.id] }],
-        assignments: [{ id: task.id, component: "cli", highRisk: false }],
+        assignments: [{ id: task.id, ...messageResources, component: "cli", highRisk: false }],
       }));
       return { summary: "ready" };
     };
@@ -775,7 +776,7 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
         { id: "details", surface: "tui", scenario: "Details", tasks: [id] },
       ],
       obligations: [{ requirement: "Greeting", source: "Spec", tasks: [id] }],
-      assignments: [{ id, component: "cli", highRisk: false }],
+      assignments: [{ id, ...messageResources, component: "cli", highRisk: false }],
     }));
     return { summary: "ready" };
   };
@@ -848,7 +849,7 @@ test("three consecutive closures failing the same scene require a decision befor
         acceptance: task.gates, guide: null, reason: "Greeting", select: id,
         visual: [{ id: "home", surface: "tui", scenario: "Greeting", tasks: [id] }],
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: [id] }],
-        assignments: [{ id, component: "cli", highRisk: false }],
+        assignments: [{ id, ...messageResources, component: "cli", highRisk: false }],
       }));
       return { summary: "ready" };
     };
@@ -902,7 +903,7 @@ test("supervisor priority, hold and late findings survive replay without repeati
       changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
       acceptance: tasks.flatMap(t => t.gates), guide: null, reason: "Greeting", select: "a",
       obligations: [{ requirement: "Greeting", source: "Spec", tasks: ["a", "b"] }],
-      visual: [], assignments: tasks.map(t => ({ id: t.id, component: "cli", highRisk: false })),
+      visual: [], assignments: tasks.map(t => ({ id: t.id, ...messageResources, component: "cli", highRisk: false })),
     }),
     "progress-plan": ({ brief }) => {
       assert.ok(brief.includes(run.journal.get("setup").commId));
@@ -983,6 +984,43 @@ test("worker submodules use pinned local objects and fetch only required missing
   }
 });
 
+test("a serial task and conflicting edits do not hide a compatible worker later in the queue", async () => {
+  await loadWorkflow("../ralph.ts");
+  const { waveCandidates } = await import("../lib/waves.ts");
+  const edit = (id: string, writes: string[], reads = ["shared"]) =>
+    ({ id, component: "app", highRisk: false, parallel: true, reason: "", reads, writes, exclusive: ["db"] });
+  const ready = [
+    { ...edit("probe", []), parallel: false, reason: "local fixture" },
+    edit("api", ["src/api/**"]), edit("client", ["client"], ["src/api/types"]),
+    edit("duplicate", ["src/api/routes"]), edit("config", ["shared"]), edit("docs", ["docs"]),
+  ];
+  assert.deepEqual(waveCandidates(ready, 3).candidates, ["api", "docs"]);
+});
+
+test("validation waits for a shared service while an independent check can release it", async t => {
+  const { root } = checkout(t);
+  const { checkTasks } = await import("../lib/gates.ts");
+  const tasks = [
+    "while [ ! -f ready ]; do sleep 0.02; done; touch released",
+    "test -f released",
+    "touch ready",
+  ].map((command, i) => ({ ...task, id: String(i), gates: [{ id: "once", command: "mkdir only-once" }, { id: "check", command, timeoutMs: 5000 }] }));
+  const reports = await checkTasks(root, tasks, true, tasks.map(({ id }) =>
+    ({ id, component: "app", highRisk: false, exclusive: [id === "2" ? "browser" : "service"] })));
+  assert.deepEqual(reports.flatMap(r => r.gates.map(g => g.status)), Array(6).fill("pass"));
+});
+
+test("a task rechecks the same condition after changing state even with a peer", async t => {
+  const { root } = checkout(t);
+  const { checkTasks } = await import("../lib/gates.ts");
+  const gates = ["test ! -f down", "touch down", "test ! -f down"].map((command, i) => ({ id: String(i), command }));
+  for (const peers of [[], [{ ...task, id: "peer", gates: [gates[0]] }]]) {
+    const [report] = await checkTasks(root, [{ ...task, gates }, ...peers], true);
+    assert.deepEqual(report.gates.map(g => g.status), ["pass", "pass", "fail"]);
+    rmSync(join(root, "down"));
+  }
+});
+
 test("v5 integrates three independent edits once, prioritizes the critical path and shares exact gates across replay", async t => {
   const { root, repo, git } = checkout(t);
   const module = join(root, "dependency");
@@ -1038,7 +1076,7 @@ test("v5 integrates three independent edits once, prioritizes the critical path 
         acceptance: [{ id: "all", command: "test -f a && test -f b && test -f critical && test -f child" }],
         guide: null, reason: "Greeting", select: "a", visual: [],
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
-        assignments: ids.map(id => ({ id, component: id, highRisk: false, parallel: true })),
+        assignments: ids.map(id => ({ id, component: "shared", highRisk: false, reads: ["app/[id]/page.tsx"], writes: [id], exclusive: ["service"] })),
       }));
       return { summary: "ready" };
     },
@@ -1068,7 +1106,7 @@ test("v5 integrates three independent edits once, prioritizes the critical path 
   assert.equal(measure({ version: 5, runId: "wave", entries: run.trace }).batches!.committedTasks, 4);
 });
 
-for (const scenario of ["conflict", "fallback hold", "deferred replan", "supervisor replan", "dirty module", "module mutation", "gate mutation", "failed gate", "ahead", "repaired", "collision", "local decision", "gate removal", "unsafe", "unsafe complete", "unsafe repair", "unsafe handoff"]) {
+for (const scenario of ["priority", "legacy conflict", "conflict", "fallback hold", "deferred replan", "supervisor replan", "dirty module", "module mutation", "gate mutation", "failed gate", "ahead", "repaired", "collision", "local decision", "gate removal", "unsafe", "unsafe complete", "unsafe repair", "unsafe handoff"]) {
   test("v5 isolates work and preserves the verification boundary: " + scenario, async t => {
     const { root, repo, git } = checkout(t);
     const worktree = join(root, "linked");
@@ -1085,9 +1123,9 @@ for (const scenario of ["conflict", "fallback hold", "deferred replan", "supervi
     }
     const unsafeRepair = scenario === "unsafe repair" || scenario === "unsafe handoff";
     const local = scenario === "deferred replan" || scenario === "local decision" || scenario === "gate removal";
-    const overlap = ["ahead", "repaired", "collision"].includes(scenario);
-    const ids = ["first", "second"];
-    const tasks = ids.map(id => ({ ...task, id, dependsOn: overlap && id === "second" ? ["first"] : [],
+    const overlap = ["priority", "ahead", "repaired", "collision"].includes(scenario);
+    const ids = scenario === "priority" ? ["first", "second", "third"] : ["first", "second"];
+    const tasks = ids.map(id => ({ ...task, id, dependsOn: overlap && id !== "first" ? ["first"] : [],
       gates: [{ id, command: scenario === "module mutation" ? "test -f second && echo changed > dep/message"
         : scenario === "gate mutation" ? "test -f second || echo changed > message" : "test -f " + id }] }));
     const write = (file: string, content = file) => ({ workspace }) => {
@@ -1101,12 +1139,13 @@ for (const scenario of ["conflict", "fallback hold", "deferred replan", "supervi
     };
     const clean = { blocked: false, summary: "ok", findings: [], followUps: [] };
     const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", review: overlap,
-      ...(local || unsafeRepair || scenario === "fallback hold" || scenario === "supervisor replan" ? { thread: "origin" } : {}) }, {
+      ...(scenario === "priority" || local || unsafeRepair || scenario === "fallback hold" || scenario === "supervisor replan" ? { thread: "origin" } : {}) }, {
       "planner-1": () => plan({
         changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
         acceptance: task.gates, guide: null, reason: "Greeting", select: "first", visual: [],
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
-        assignments: ids.map(id => ({ id, component: id, highRisk: false, parallel: true })),
+        assignments: ids.map(id => ({ id, component: id, highRisk: false, reads: [], writes: id === "second" ? [id, "wrong"] : [id],
+          ...(scenario === "priority" && id === "second" ? { serialReason: "local fixture" } : {}), exclusive: ["fixture"] })),
       }),
       "wave-1-worker-1": scenario === "unsafe complete" ? {
         status: "complete", work: "edits ready", remaining: [], handoff: "background process still running",
@@ -1116,7 +1155,7 @@ for (const scenario of ["conflict", "fallback hold", "deferred replan", "supervi
       "wave-1-worker-2": scenario === "dirty module" ? call => {
         writeFileSync(join(call.workspace.worktreePath, "dep/message"), "local edits");
         return write("second", "partial")(call);
-      } : write(scenario === "conflict" ? "first" : local ? "second" : "wrong"),
+      } : write(scenario === "legacy conflict" ? "first" : scenario === "conflict" ? "undeclared" : local ? "second" : "wrong"),
       "task-1-worker-1": write("first", "a\n".repeat(1000)),
       "task-1-worker-2": call => {
         if (scenario === "unsafe handoff") return {
@@ -1134,7 +1173,7 @@ for (const scenario of ["conflict", "fallback hold", "deferred replan", "supervi
         return write("second")(call);
       },
       "task-2-worker-1": write("second"),
-      "batch-1-1-member-1": scenario !== "ahead" ? { ...clean, findings: [
+      "batch-1-1-member-1": scenario !== "ahead" && scenario !== "priority" ? { ...clean, findings: [
         { severity: "major", requirement: "Greeting", issue: "typo", evidence: "first:1", fix: "edit" },
       ] } : clean,
       "batch-1-1-ahead-worker-1": write("second", "preview"),
@@ -1157,6 +1196,18 @@ for (const scenario of ["conflict", "fallback hold", "deferred replan", "supervi
     }, true);
     run.journal.set("wave-1-capacity", 2);
     run.journal.set("batch-1-1-ahead-capacity", 2);
+    if (scenario === "priority") {
+      await run.run({ after: "task-1-commit" });
+      const command = { run: run.journal.get("setup").commId, id: "order", action: "prioritize", task: "second" };
+      appendFileSync(join(worktree, ".ralph/comm.jsonl"), JSON.stringify(command) + "\n");
+      await run.run({ after: "task-2-commit" });
+      assert.ok(run.journal.has("task-2-worker-1") && !run.journal.has("batch-1-1-ahead-worker-1"));
+      return;
+    }
+    if (scenario === "legacy conflict") {
+      await run.run({ after: "planner-1-apply" });
+      run.journal.get("planner-1-apply").plan.assignments = ids.map(id => ({ id, component: id, highRisk: false, parallel: true }));
+    }
     if (scenario === "fallback hold" || scenario === "deferred replan") {
       await run.run({ after: "wave-1-combine" });
       const hold = scenario === "fallback hold";

@@ -30,10 +30,40 @@ export function readyTasks(backlog: B.Backlog, plan: Plan, excluded: Set<string>
   return pending.filter(t => !excluded.has(t.id) && t.dependsOn.every(d => done.has(d)))
     .sort((a, b) => length(b.id) - length(a.id)).map(t => {
       const a = assignments.get(t.id)!;
-      return { id: t.id, component: a.component, highRisk: a.highRisk,
-        parallel: !!a.parallel && !a.highRisk && !t.metric && !serial.has(t.id) &&
-          !plan.visual?.some(scene => scene.tasks.includes(t.id)) };
+      const reason = a.highRisk ? "high risk" : serial.has(t.id) ? "retry" :
+        plan.visual?.some(scene => scene.tasks.includes(t.id)) ? "visual" :
+        a.serialReason || (!a.writes && (!a.parallel || t.metric) ? "legacy serial" : "");
+      return { ...a, reason, parallel: !reason };
     });
+}
+
+type Assignment = Plan["assignments"][number];
+
+function covers(scope: string, path: string) {
+  return scope === path || scope.endsWith("/**") && path.startsWith(scope.slice(0, -2));
+}
+
+export function conflicts(a: Assignment, b: Assignment) {
+  if (!a.writes || !b.writes) return a.component === b.component;
+  const clashes = (writes: readonly string[], other: Assignment) => writes.some(w =>
+    [...other.writes!, ...other.reads!].some(path => covers(w, path) || covers(path, w)));
+  return clashes(a.writes, b) || clashes(b.writes, a);
+}
+
+export function waveCandidates(ready: ReturnType<typeof readyTasks>, room: number, reviewing: Assignment[] = []) {
+  const selected: Assignment[] = [];
+  const skipped: Record<string, string> = {};
+  for (const task of ready) {
+    // Preserve the prefix chosen by journaled plans without resource declarations.
+    if (!task.writes && task.reason) break;
+    const conflict = selected.find(other => conflicts(task, other)) ??
+      reviewing.find(other => task.writes && conflicts(task, other));
+    if (task.reason) skipped[task.id] = task.reason;
+    else if (conflict) skipped[task.id] = "conflict with " + conflict.id;
+    else if (selected.length >= room) skipped[task.id] = "batch limit";
+    else selected.push(task);
+  }
+  return { candidates: selected.map(t => t.id), skipped };
 }
 
 export type Wave = { head: string; tree: string; ids: string[]; reports: B.WorkerResult[]; serial: string[]; escalated: string[] };
@@ -49,13 +79,15 @@ async function capacity(cwd: string, provider: string) {
 const git = (cwd: string, ...args: string[]) =>
   mustRun("git", args, { cwd, timeoutMs: 120_000, maxOutput: Infinity });
 
-export function prepareWave(name: string, input: Input, candidates: string[], overlap: boolean, plan: Plan) {
+export function prepareWave(name: string, input: Input, candidates: string[], overlap: boolean, plan: Plan, report: (capacity: number, ids: string[]) => void) {
   return Effect.gen(function* () {
     const { worktree, head, worker, backlog } = input;
     const limit = yield* T3.step(name + "-capacity", { returns: Schema.Number },
       io(() => capacity(worktree, worker.instanceId)));
     const ids = candidates.slice(0, Math.max(0, limit - Number(overlap)));
-    if (ids.length < (overlap ? 1 : 2)) return undefined;
+    const enough = ids.length >= (overlap ? 1 : 2);
+    report(limit, enough ? ids : []);
+    if (!enough) return undefined;
     const root = yield* T3.step(name + "-root", { returns: Schema.String }, io(async () => {
       const dir = join(worktree, ".ralph", "worktrees");
       await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -80,11 +112,13 @@ export function prepareWave(name: string, input: Input, candidates: string[], ov
       answers: ids.map(() => ({ outcome: "done" as const, value: { status: "gaps" as const, work: failure, remaining: [] } })) };
     const answers = yield* Effect.all(ids.map((id, i) => {
       const cwd = join(root, String(i));
+      const assignment = plan.assignments.find(a => a.id === id)!;
       return localAgent(join(worktree, ".ralph"))(name + "-worker-" + (i + 1), {
         project: input.repo, workspace: { type: "existing_worktree", worktreePath: cwd },
         runtimeMode: "full-access", title: `ralph ${backlog.specId}: ${id}`, model: worker,
         brief: instructions({ ...input, ids: [id] }, [B.find(backlog, id)!]) + `
 Edit only tracked source or new source files inside ${cwd}. This is an isolated implementation.
+${assignment.writes ? "Stay within these writes or return gaps: " + JSON.stringify(assignment.writes) : ""}
 Treat submodules as read-only. Return gaps for any required gitlink or .gitmodules changes.
 Read notes and context from ${worktree} only. Do not run builds, benchmarks or shared checks.
 Ralph runs all gates after integration. If local outputs are needed, return gaps for serial work.`,
@@ -100,7 +134,7 @@ export type Prepared = {
   answers: readonly ({ outcome: "done"; value: B.WorkerResult } | { outcome: "failed"; reason: string })[];
 };
 
-export function combine({ name, worktree, root, head, ids, answers }: Prepared) {
+export function combine({ name, worktree, root, head, ids, answers }: Prepared, plan: Plan) {
   return Effect.gen(function* () {
     const wave = (yield* T3.step(name + "-combine", { returns: Json }, io(async () => {
       const result: Wave = { head, tree: "", ids: [], reports: [], serial: [], escalated: [] };
@@ -128,7 +162,8 @@ export function combine({ name, worktree, root, head, ids, answers }: Prepared) 
         }
         const patch = join(root, i + ".patch");
         await git(cwd, "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--output=" + patch, head);
-        if (!files.length || files.some(f => touched.has(f)) ||
+        const writes = plan.assignments.find(a => a.id === id)?.writes;
+        if (!files.length || files.some(f => touched.has(f) || writes && !writes.some(w => covers(w, f))) ||
             (await runCommand("env", [...index, "apply", "--cached", patch], opts)).code !== 0) {
           result.serial.push(id);
           continue;
@@ -167,7 +202,10 @@ export async function integrate(cwd: string, wave: Wave) {
 }
 
 // A repaired base can retain speculative edits only on disjoint paths.
-export async function transplant(cwd: string, wave: Wave, head: string) {
+export async function transplant(cwd: string, wave: Wave, head: string, plan: Plan) {
+  const reads = plan.assignments.filter(a => wave.ids.includes(a.id)).flatMap(a => a.reads ?? []);
+  if (reads.length && (await git(cwd, "diff", "--name-only", "--no-renames", "-z", wave.head, head))
+    .split("\0").some(path => reads.some(scope => covers(scope, path)))) return null;
   const root = await mkdtemp(join(cwd, ".ralph", "preview-"));
   try {
     const index = ["GIT_INDEX_FILE=" + join(root, "index"), "git"];
