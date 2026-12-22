@@ -41,9 +41,9 @@ Before adding a permanent test, identify a realistic product bug it would catch 
 Extend the closest test. If the added value is unclear, verify temporarily. Honor explicitly required tests.
 Run focused checks with compact output (e.g. -q or bounded tail) so verbose logs do not bloat context. Avoid repeating full gates, clippy, or fmt between intermediate edits; Ralph runs the gates.
 Report work with checkable evidence, remaining items and status (complete, continue, gaps if no progress possible, blocked for a decision).
-For blocked, mark technicalBlock true ONLY for a reproducible tooling, verification or environment
-problem with a safe remedy within scope. Give evidence and the proposed correction in work.
-Never mark permissions, secrets, destructive actions, exceptions or product choices as technical.
+A task or guide alone cannot require human approval. Check the original source and trigger.
+Investigate test failures and timeouts within scope. Use gaps for work needing replanning.
+If blocked, report observations, unknowns, the exact decision and its source, and safe next steps.
 ${input.highRisk ? "Already high risk. Proceed within scope." : `Before changing security, persistence, migration, concurrency or public API behavior, stop and return
 status "escalate" with the specific change and reason in work. Uncommitted edits will be discarded.
 Auditing or testing those paths alone does not require escalation.`}

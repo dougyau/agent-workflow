@@ -694,41 +694,61 @@ test("Ralph requires live visual evidence, repairs a failed screen and rejects d
   assert.equal(result.final.visual.checks[0].artifacts[0].sha256, B.digest("hello"));
 });
 
-for (const scenario of ["replan", "stale", "unavailable", "product", "empty evidence", "cancelled"]) {
+for (const scenario of ["exhausted", "replan", "stale", "unavailable", "product", "legacy", "empty evidence", "cancelled"]) {
   test("origin thread handling of worker blocks: " + scenario, async t => {
     const { repo, root, git } = checkout(t);
     const worktree = join(root, "linked");
     git("worktree", "add", "-q", "-b", "greeting", worktree);
     writeFileSync(join(repo, "hello.md"), "Greeting");
     const plan = ({ name, brief }) => {
-      if (name === "planner-2") assert.match(brief, /use supported output format/);
+      if (name === "planner-2") assert.match(brief, /isolate Mesa without changing limits/);
       writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
         changes: name === "planner-1" ? [{ kind: "add", reason: "Greeting", task }] : [],
-        visual: [], acceptance: task.gates, guide: null, reason: "Greeting", select: task.id,
+        records: ["**/report.md"], visual: [], acceptance: task.gates, guide: null, reason: "Greeting", select: task.id,
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: [task.id] }],
         assignments: [{ id: task.id, component: "cli", highRisk: false }],
       }));
       return { summary: "ready" };
     };
-    const block = { status: "blocked", work: "Unknown flag", remaining: ["check"], technicalBlock: true };
+    const block = { status: "blocked", work: "Mesa timed out", remaining: ["Planner says stop for approval"], technicalBlock: false };
     const proposal = { incident: "task-1-blocked@" + git("rev-parse", "HEAD"),
-      decision: "replan", evidence: "CLI help", reason: "use supported output format" };
-    if (scenario === "product") block.technicalBlock = false;
+      decision: scenario === "product" ? "human" : "replan", evidence: "9 timeouts", reason: "isolate Mesa without changing limits" };
+    if (scenario === "product") {
+      block.remaining = ["Choose which guarantee to remove"];
+      proposal.reason = "Scope decision required";
+    }
+    if (scenario === "replan") block.work += " during cancel_order";
     if (scenario === "cancelled") block.work += " (agent may still be running)";
     if (scenario === "stale") proposal.incident = "previous";
     if (scenario === "empty evidence") proposal.evidence = " ";
-    const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", thread: "origin" }, {
-      "progress-plan": "ok", "planner-1": plan, "task-1-worker-1": block,
+    const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", thread: "origin", maxAttempts: 1 }, {
+      "progress-plan": "ok", "planner-1": plan, "task-1-worker-1": () => {
+        if (scenario === "replan" || scenario === "exhausted") writeFileSync(join(worktree, "report.md"), "9 timeouts");
+        if (scenario === "exhausted") return { status: "complete", work: "report", remaining: [] };
+        return block;
+      },
       "task-1-blocked-supervisor": scenario === "unavailable" ? { outcome: "failed", reason: "closed" } : proposal,
       "task-1-blocked-notice": "ok", "task-1-blocked": { choice: "stop" },
       "planner-2": plan, "task-2-worker-1": block, "task-2-blocked-notice": "ok",
       "task-2-blocked": { choice: "stop" }, "progress-end": "ok",
     });
-    if (scenario === "replan") await run.run({ after: "task-1-blocked-supervisor" });
-    assert.match((await run.run()).stopped, /Unknown flag/);
+    if (scenario === "legacy") {
+      await run.run({ after: "task-1-discard" });
+      run.journal.set("task-1-discard", { restored: [], removed: [], large: [] });
+    }
+    if (scenario === "replan" || scenario === "exhausted") {
+      await run.run({ after: scenario === "exhausted" ? "task-1-discard" : "task-1-blocked-supervisor" });
+      const { archive } = run.journal.get("task-1-discard");
+      if (scenario === "replan") assert.ok(run.trace.at(-1).brief.includes(archive));
+      assert.equal(readFileSync(join(archive, "files/report.md"), "utf8"), "9 timeouts");
+      assert.throws(() => readFileSync(join(worktree, "report.md")), { code: "ENOENT" });
+      if (scenario === "exhausted") return;
+    }
+    assert.match((await run.run()).stopped, /Mesa timed out/);
     assert.deepEqual(run.trace.filter(e => e.kind === "ask").map(e => e.name),
       [scenario === "replan" ? "task-2-blocked" : "task-1-blocked"]);
-    assert.equal(run.journal.has("task-1-blocked-supervisor"), !["product", "cancelled"].includes(scenario));
+    if (scenario === "product") assert.match(run.trace.find(e => e.kind === "ask").data.reason, /Scope decision required/);
+    assert.equal(run.journal.has("task-1-blocked-supervisor"), !["legacy", "cancelled"].includes(scenario));
     assert.deepEqual(JSON.parse(readFileSync(join(worktree, ".ralph/hello.backlog.json"), "utf8")).human, []);
   });
 }

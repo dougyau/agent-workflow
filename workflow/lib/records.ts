@@ -32,7 +32,9 @@ export const matchRecords = async (cwd: string, patterns: ReadonlyArray<string>)
   let visited = 0;
   const entriesOf = async (rel: string) => {
     visited++;
-    return visited > SCAN_MAX ? [] : await readdir(join(cwd, rel), { withFileTypes: true }).catch(() => []);
+    const entries = visited > SCAN_MAX ? [] : await readdir(join(cwd, rel), { withFileTypes: true }).catch(() => []);
+    // Root wildcards must not capture or restore Ralph's own snapshots or Git metadata.
+    return rel ? entries : entries.filter(entry => entry.name !== ".ralph" && entry.name !== ".git");
   };
   const visit = async (segments: ReadonlyArray<string>, rel: string, index: number): Promise<void> => {
     if (index === segments.length) {
@@ -43,7 +45,7 @@ export const matchRecords = async (cwd: string, patterns: ReadonlyArray<string>)
     const segment = segments[index]!;
     const child = (name: string) => (rel ? `${rel}/${name}` : name);
     if (!/[*?]/.test(segment)) return visit(segments, child(segment), index + 1);
-    const entries = await entriesOf(rel || ".");
+    const entries = await entriesOf(rel);
     if (segment === "**") {
       const last = index === segments.length - 1;
       if (!last) await visit(segments, rel, index + 1);

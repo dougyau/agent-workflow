@@ -133,6 +133,11 @@ export function plan(cycle: number, setup: typeof Setup.Type, specPath: string, 
     const brief = `Plan all work for ${specId}. Reason for planning: ${reason}
 Read the full spec at ${specPath} and the current backlog at ${B.fileOf(worktree, specId)}.
 Read all human notes, finalGaps, findings and relevant history. Check .ralph/notes.md if present.
+Never invent human approval requirements. For each mandatory human stop cite the exact spec,
+project rule or explicit human decision and its trigger. Remove unsupported stops inherited from
+earlier plans. A failed test, timeout or unknown cause calls for investigation, not permission.
+Pause only the affected change and schedule diagnosis, in-scope repair and independent work.
+Keep approved settings and checks intact. Never retry to erase a failure.
 Inspect the checkout as needed. Only write ${file}. Do not edit code, commit or delegate.
 Return { summary } after writing one complete JSON object to that file.
 

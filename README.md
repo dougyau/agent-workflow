@@ -286,8 +286,12 @@ effort. An explicit worker or `ralph.adaptiveWorker: false` keeps effort
 fixed. Defaults are `maxAttempts: 3` per task, `maxRepairs: 2` per batch and
 a growing cycle budget of two per task plus three unless `maxCycles` is
 set. With `review: false`, acceptance and compliance still run.
-Pass `thread` for visual progress in T3 and read-only diagnosis of technical
-blockers. New runs ask that thread for one evidence-backed recovery per
+Pass `thread` for visual progress in T3 and read-only investigation of worker
+blocks. The thread checks the source of any claimed approval requirement and
+can replan diagnosis of failed tests without relaxing checks. Ralph snapshots
+declared records from unsuccessful attempts except risk escalations under
+`.ralph/attempt-*/` before restoring the checkout. The usual record size
+limit applies. New runs allow one evidence-backed recovery per
 blocked task or per verification category on a commit. Ralph can repeat
 verification or send a diagnosis to the planner. Conflicts, exceptions,
 repeats and uncertain decisions go to **Needs you**. Set `supervise: false`
