@@ -345,6 +345,27 @@ repeats and uncertain decisions go to **Needs you**. Set `supervise: false`
 for notifications only. Older journals retain their original decision flow.
 See the [Ralph skill](skills/ralph/SKILL.md) for inputs and decisions.
 
+#### Steering a supervised v5 run
+
+Use [the supervisor procedure](skills/ralph/SKILL.md#steer-an-active-run)
+to append `finding`, `replan`, `prioritize` or `hold` to `.ralph/comm.jsonl`.
+Keep durable project knowledge in `.ralph/notes.md`. The setup step supplies a
+unique `commId` when a thread is attached and supervision is enabled.
+
+Ralph reads complete lines at dispatch, before integrating a wave, before
+gates, around review and before declaring success. The journal records each
+valid message ID once. Malformed, oversized, duplicate and other-run messages
+are ignored. A hold opens a T3 question. Resume checks for further messages.
+Agents and gates already running finish their turn.
+
+Findings and replan requests invalidate pending speculative work. Ralph
+verifies already integrated work and reviews committed batches before
+replanning. A late request prevents successful closure until the planner
+has considered it. The cycle limit still applies. At completion, partial
+completion or an explicit stop, Ralph archives the inbox as
+`.ralph/comm-<commId>.jsonl`. External cancellation can leave the inbox
+in place. A new run ignores those messages.
+
 #### Compare exported Ralph journals
 
 Use only authorized local exports. From the repository root, pass one JSON

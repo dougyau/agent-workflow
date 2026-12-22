@@ -1,7 +1,7 @@
 import { setupTestEnv } from "./fake-cli.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -877,6 +877,73 @@ test("three consecutive closures failing the same scene require a decision befor
   assert.equal(run.trace.filter(e => e.kind === "ask").length, 1);
 });
 
+test("supervisor priority, hold and late findings survive replay without repeating commands", async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const file = join(worktree, ".ralph", "comm.jsonl");
+  const line = (message: object) => JSON.stringify({ run: run.journal.get("setup").commId, ...message }) + "\n";
+  const tasks = ["a", "b"].map(id => ({ ...task, id, gates: [{ id, command: "test -f " + id }] }));
+  const audit = { verdict: "fulfilled", summary: "ok", obligations: [
+    { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "files" },
+  ] };
+  const plan = (data: object) => {
+    writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify(data));
+    return { summary: "ready" };
+  };
+  const write = (id: string) => ({ brief }) => {
+    assert.ok(brief.includes(`"id":"${id}"`));
+    writeFileSync(join(worktree, id), id);
+    return { status: "complete", work: id, remaining: [] };
+  };
+  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", thread: "origin", review: false }, {
+    "planner-1": () => plan({
+      changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
+      acceptance: tasks.flatMap(t => t.gates), guide: null, reason: "Greeting", select: "a",
+      obligations: [{ requirement: "Greeting", source: "Spec", tasks: ["a", "b"] }],
+      visual: [], assignments: tasks.map(t => ({ id: t.id, component: "cli", highRisk: false })),
+    }),
+    "progress-plan": ({ brief }) => {
+      assert.ok(brief.includes(run.journal.get("setup").commId));
+      writeFileSync(file, "bad json\n" + line({ id: "stale", run: "old", action: "hold", message: "ignore" })
+        + line({ id: "order", action: "prioritize", task: "b" }));
+      return "ok";
+    },
+    "task-1-worker-1": call => {
+      appendFileSync(file, line({ id: "wait", action: "hold", message: "inspect" }).repeat(2));
+      return write("b")(call);
+    },
+    "comm-task-1-gates-1-1-notice": "ok", "comm-task-1-gates-1-1-hold": { choice: "resume" },
+    "task-2-worker-1": write("a"),
+    "final-2-1-compliance": () => {
+      appendFileSync(file, line({ id: "late", action: "finding", message: "Check greeting again" }).repeat(2));
+      return audit;
+    },
+    "planner-3": ({ brief }) => {
+      assert.equal(brief.split("Check greeting again").length, 2);
+      return plan({ delta: true, changes: [], reason: "verified", select: null });
+    },
+    "final-3-1-compliance": audit, "progress-end": "ok",
+    "comm-final-3-1-close-1-notice": "ok", "comm-final-3-1-close-1-hold": () => {
+      writeFileSync(join(repo, "hello.md"), "Changed spec");
+      return { choice: "resume" };
+    },
+  });
+  await run.run({ after: "comm-task-1-gates-1-1-hold" });
+  assert.ok(!run.journal.has("task-1-gates-1"));
+  await run.run({ after: "comm-final-2-1-reviewed-1" });
+  await run.run({ before: "comm-final-3-1-close-1" });
+  appendFileSync(file, line({ id: "close", action: "hold", message: "Check spec" }));
+  await assert.rejects(run.run(), /Spec changed/);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  assert.equal((await run.run()).outcome, "complete");
+  assert.equal(run.trace.filter(e => e.kind === "ask").length, 2);
+  assert.ok(run.journal.has("planner-3") && run.journal.has("final-3-1-compliance"));
+  assert.throws(() => readFileSync(file), { code: "ENOENT" });
+  assert.match(readFileSync(join(worktree, ".ralph", "comm-" + run.journal.get("setup").commId + ".jsonl"), "utf8"), /Check greeting again/);
+});
+
 test("worker submodules use pinned local objects and fetch only required missing dependencies", async t => {
   const { root, repo, git } = checkout(t);
   const remote = join(root, "remote");
@@ -1001,7 +1068,7 @@ test("v5 integrates three independent edits once, prioritizes the critical path 
   assert.equal(measure({ version: 5, runId: "wave", entries: run.trace }).batches!.committedTasks, 4);
 });
 
-for (const scenario of ["conflict", "dirty module", "module mutation", "gate mutation", "failed gate", "ahead", "repaired", "collision", "local decision", "gate removal", "unsafe", "unsafe complete", "unsafe repair", "unsafe handoff"]) {
+for (const scenario of ["conflict", "fallback hold", "deferred replan", "supervisor replan", "dirty module", "module mutation", "gate mutation", "failed gate", "ahead", "repaired", "collision", "local decision", "gate removal", "unsafe", "unsafe complete", "unsafe repair", "unsafe handoff"]) {
   test("v5 isolates work and preserves the verification boundary: " + scenario, async t => {
     const { root, repo, git } = checkout(t);
     const worktree = join(root, "linked");
@@ -1017,13 +1084,14 @@ for (const scenario of ["conflict", "dirty module", "module mutation", "gate mut
       writeFileSync(join(worktree, "dep/build.log"), "generated");
     }
     const unsafeRepair = scenario === "unsafe repair" || scenario === "unsafe handoff";
-    const local = scenario === "local decision" || scenario === "gate removal";
+    const local = scenario === "deferred replan" || scenario === "local decision" || scenario === "gate removal";
     const overlap = ["ahead", "repaired", "collision"].includes(scenario);
     const ids = ["first", "second"];
     const tasks = ids.map(id => ({ ...task, id, dependsOn: overlap && id === "second" ? ["first"] : [],
       gates: [{ id, command: scenario === "module mutation" ? "test -f second && echo changed > dep/message"
         : scenario === "gate mutation" ? "test -f second || echo changed > message" : "test -f " + id }] }));
     const write = (file: string, content = file) => ({ workspace }) => {
+      if (scenario === "fallback hold") return { status: "gaps", work: "needs serial run", remaining: ["shared fixture"] };
       writeFileSync(join(workspace?.worktreePath ?? worktree, file), content);
       return { status: "complete", work: file, remaining: [] };
     };
@@ -1033,7 +1101,7 @@ for (const scenario of ["conflict", "dirty module", "module mutation", "gate mut
     };
     const clean = { blocked: false, summary: "ok", findings: [], followUps: [] };
     const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", review: overlap,
-      ...(local || unsafeRepair ? { thread: "origin" } : {}) }, {
+      ...(local || unsafeRepair || scenario === "fallback hold" || scenario === "supervisor replan" ? { thread: "origin" } : {}) }, {
       "planner-1": () => plan({
         changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
         acceptance: task.gates, guide: null, reason: "Greeting", select: "first", visual: [],
@@ -1089,6 +1157,27 @@ for (const scenario of ["conflict", "dirty module", "module mutation", "gate mut
     }, true);
     run.journal.set("wave-1-capacity", 2);
     run.journal.set("batch-1-1-ahead-capacity", 2);
+    if (scenario === "fallback hold" || scenario === "deferred replan") {
+      await run.run({ after: "wave-1-combine" });
+      const hold = scenario === "fallback hold";
+      const command = { run: run.journal.get("setup").commId, id: "now", action: hold ? "hold" : "replan", message: "Review" };
+      appendFileSync(join(worktree, ".ralph/comm.jsonl"), JSON.stringify(command) + "\n");
+      const expected = hold ? "comm-integrate-1-1-notice" : "task-wave-1-0-blocked-notice";
+      assert.deepEqual(await run.run({ before: expected }), { paused: { before: expected } });
+      assert.ok(!run.journal.has("task-1-worker-1") && !run.journal.has("planner-2"));
+      return;
+    }
+    if (scenario === "supervisor replan") {
+      await run.run({ after: "wave-1-combine" });
+      const file = join(worktree, ".ralph/comm.jsonl");
+      const command = { run: run.journal.get("setup").commId, id: "scope", action: "replan", message: "Recheck fixtures" };
+      appendFileSync(file, JSON.stringify(command) + "\n");
+      await run.run({ after: "planner-2" });
+      assert.match(run.trace.find(e => e.name === "planner-2").brief, /Recheck fixtures/);
+      assert.ok(run.journal.has("wave-1-release") && !run.journal.has("task-1-integrate"));
+      assert.equal(git("-C", worktree, "status", "--porcelain"), "");
+      return;
+    }
     if (scenario === "dirty module") {
       await run.run({ after: "task-1-commit" });
       assert.equal(readFileSync(join(worktree, "dep/build.log"), "utf8"), "generated");

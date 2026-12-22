@@ -55,7 +55,7 @@ Include a concise commitMessage on completion and any useful findings or handoff
 ${investigation("worker", provider)}${skills([["ponytail", "keep the change small"], ["verify-behavior", "verify the task"]], provider)}`;
 }
 
-export function execute(prefix: string, input: Input, verification = prefix) {
+export function execute(prefix: string, input: Input, verification = prefix, steer?: (name: string) => Generator<unknown, void>) {
   return Effect.gen(function* () {
     const { worktree, head, branch, worker, repair, ids, cycle } = input;
     let { backlog, thread } = input;
@@ -88,6 +88,7 @@ export function execute(prefix: string, input: Input, verification = prefix) {
         return head;
       }));
       const prepared = attempt === 1 ? input.prepared : undefined;
+      if (steer && (repair || attempt > 1)) yield* steer(`${verification}-worker-${attempt}`);
       const answer = prepared ? { outcome: "done" as const, thread: undefined,
         value: { ...prepared.reports[0], commitMessage: tasks.map(t => t.title).join("; ") } } : yield* call(`${verification}-worker-${attempt}`, {
         ...(thread ? { thread } : {
@@ -113,6 +114,7 @@ export function execute(prefix: string, input: Input, verification = prefix) {
         return { backlog: input.backlog, head, problem: why, escalate: true } as Result;
       }
 
+      if (steer) yield* steer(`${verification}-gates-${attempt}`);
       const checked = (yield* T3.step(`${verification}-gates-${attempt}`, { returns: Json }, io(async () => {
         // Recover a worker's own commits without moving a divergent branch.
         if (await headSha(worktree) !== head) {

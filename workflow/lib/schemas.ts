@@ -122,6 +122,7 @@ export const SupervisorReply = Schema.Struct({
 
 export const Setup = Schema.Struct({
   // Old journals must replay their original questions without new agent turns.
+  commId: Schema.optional(Schema.String),
   supervised: Schema.optional(Schema.Boolean),
   repo: Schema.String,
   specId: Schema.String,
