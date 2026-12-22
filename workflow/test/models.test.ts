@@ -4,19 +4,19 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { canBalance, DEFAULTS, MODELS_FILE, ralphModelsV4, readModelsFile, reviewSettings } from "../lib/models.ts";
+import { canBalance, DEFAULTS, MODELS_FILE, ralphModels, readModelsFile, reviewSettings } from "../lib/models.ts";
 
 const haiku = { instanceId: "claudeAgent", model: "claude-haiku-5-5" };
 const luna = { instanceId: "codex", model: "gpt-6-luna" };
 
 test("payload beats models.json beats the defaults", () => {
   const file = { ralph: { worker: luna }, review: { threshold: 9 } };
-  const ralph = ralphModelsV4(file, {});
+  const ralph = ralphModels(file, {});
   assert.deepEqual(ralph.dispatcher, DEFAULTS.ralph.dispatcher);
   assert.deepEqual(ralph.compliance, DEFAULTS.ralph.compliance);
   assert.deepEqual(ralph.worker, luna);
   assert.equal(ralph.review.threshold, 9);
-  assert.deepEqual(ralphModelsV4(file, { worker: haiku }).worker, haiku);
+  assert.deepEqual(ralphModels(file, { worker: haiku }).worker, haiku);
   const review = reviewSettings(file, { members: [haiku, luna] });
   assert.deepEqual(review.members, [haiku, luna]);
   assert.equal(review.synthesizer, null);
@@ -44,7 +44,7 @@ test("standalone and Ralph reviews use the configured reasoning effort with or w
   for (const file of [{}, await readModelsFile()]) {
     const [, astra, neon] = DEFAULTS.review.members;
     const opus = DEFAULTS.ralph.dispatcher;
-    const batch = ralphModelsV4(file, {});
+    const batch = ralphModels(file, {});
     assert.deepEqual(batch.dispatcher, opus);
     assert.equal(batch.adaptive, true);
     assert.deepEqual(batch.worker, DEFAULTS.ralph.worker);
@@ -61,9 +61,9 @@ test("standalone and Ralph reviews use the configured reasoning effort with or w
   }
 });
 
-test("v4 batch models can change independently of final review and an explicit worker stays fixed", () => {
+test("v7 batch models can change independently of final review and an explicit worker stays fixed", () => {
   const [, astra, neon] = DEFAULTS.review.members;
-  const models = ralphModelsV4({
+  const models = ralphModels({
     ralph: { taskMembers: [astra, neon], taskSynthesizer: neon, compliance: neon },
   }, { worker: DEFAULTS.ralph.worker });
   assert.equal(models.adaptive, false);

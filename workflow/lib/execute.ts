@@ -1,4 +1,4 @@
-// Ralph 4 owns this worktree exclusively. Stage once after checks and commit that exact index.
+// Ralph owns this worktree exclusively. Stage once after checks and commit that exact index.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as B from "./backlog.ts";
@@ -19,10 +19,10 @@ import { configureEffort } from "./worker-effort.ts";
 type Thread = { threadId: string };
 type Result = { failedIds?: string[]; drift?: string; recovered?: boolean; backlog: B.Backlog; head: string; thread?: Thread; problem?: string; unsafe?: boolean; escalate?: boolean; blocked?: boolean; technicalBlock?: boolean; stalled?: boolean };
 export type Input = {
-  prepared?: { tree: string; reports: B.WorkerResult[] };
-  metrics?: Record<string, number>; step?: typeof T3.step; cache?: Map<string, B.GateRun>; pool?: string;
+  prepared?: Pick<import("./waves.ts").Wave, "tree" | "reports" | "early">;
+  metrics?: Record<string, number>; step?: typeof T3.step; cache?: Map<string, B.GateRun>; pool: string;
   confirmIdle?: (name: string, reason: string) => Generator<unknown, void>;
-  v5?: boolean; v7?: boolean; agent?: typeof T3.agent.try;
+  scopedProbes?: boolean; agent?: typeof T3.agent.try;
   repo: string; worktree: string; branch: string; head: string; specPath: string; backlog: B.Backlog;
   ids: readonly string[]; cycle: number; worker: ModelChoice; providerPrompts: boolean; maxAttempts: number;
   repair?: { findings: readonly string[]; number: number }; thread?: Thread; adaptive: boolean; highRisk: boolean;
@@ -42,11 +42,11 @@ the initial view with references. Reuse runnable fixtures across repairs. Report
 observed differences and any unavailable checks in the handoff. Scenarios: ${JSON.stringify(scenes)}` : ""}
 ${repair ? "Check sibling states and affected callers for the same cause within scope. Reuse a focused regression fixture." : ""}
 ${[backlog.guide, ...B.humanNotes(backlog), ...backlog.findings].filter(Boolean).join("\n")}
-${input.pool ? "Do not start agents yourself. Request helpers through Ralph only when offered. Do not" : "Do not delegate,"} commit, push, change branches or edit workflow state. Use the simplest complete change: no code, abstraction, parsing, configurability or defensive
+Do not start agents yourself. Request helpers through Ralph only when offered. Do not commit, push, change branches or edit workflow state. Use the simplest complete change: no code, abstraction, parsing, configurability or defensive
 handling that no requirement needs. Reuse coverage.
 Before adding a permanent test, identify a realistic product bug it would catch that existing checks miss.
 Extend the closest test. If the added value is unclear, verify temporarily. Honor explicitly required tests.
-${input.v5 ? "Ralph owns the listed gates. Do not repeat them. Run only narrower probes needed for implementation or explicitly required measurements." : ""}
+Ralph owns the listed gates. Do not repeat them. Run only narrower probes needed for implementation or explicitly required measurements.
 Run focused checks with compact output (e.g. -q or bounded tail) so verbose logs do not bloat context. Avoid repeating full gates, clippy, or fmt between intermediate edits; Ralph runs the gates.
 Report work with checkable evidence, remaining items and status (complete, continue, gaps if no progress possible, blocked for a decision).
 A task or guide alone cannot require human approval. Check the original source and trigger.
@@ -81,7 +81,7 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
     }
     const local = localAgent(join(worktree, ".ralph"), input.agent ?? T3.agent.try, step);
     const call = (name: string, options: Parameters<typeof local>[1]) => Effect.gen(function* () {
-      if (!input.pool || repair || input.highRisk) return yield* local(name, options);
+      if (repair || input.highRisk) return yield* local(name, options);
       const limit = yield* step(name + "-budget", { returns: Schema.Number },
         io(() => capacity(worktree, worker.instanceId, 6)));
       return yield* objective(name, input, worktree, options.brief, limit, options);
@@ -113,9 +113,9 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
       if (answer.outcome === "failed") return { ...problem(answer.reason), unsafe: unsafeRetry(answer.reason) };
       thread = answer.thread;
       const result = answer.value as B.WorkerResult;
-      const workerReport = [...result.remaining, result.work, input.v5 && result.handoff].filter(Boolean).join("\n");
-      if (input.v5 && !prepared && activeProcess(workerReport)) {
-        if (input.pool && result.status === "complete" && input.confirmIdle) yield* input.confirmIdle(verification + "-idle-" + attempt, workerReport);
+      const workerReport = [...result.remaining, result.work, result.handoff].filter(Boolean).join("\n");
+      if (!prepared && activeProcess(workerReport)) {
+        if (result.status === "complete" && input.confirmIdle) yield* input.confirmIdle(verification + "-idle-" + attempt, workerReport);
         else if (result.status !== "complete") return { ...problem(workerReport, "blocked"), unsafe: true };
       }
       if (result.status === "blocked") return {
@@ -146,7 +146,7 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
         const before = await dirtyState(worktree);
         const saved: [string, number, number][] = [];
         const reports = await checkTasks(worktree, tasks, result.status === "complete",
-          prepared || input.pool ? input.backlog.plan?.assignments : undefined, input.cache, (...entry) => saved.push(entry), input.v7);
+          input.backlog.plan?.assignments, input.cache, (...entry) => saved.push(entry), prepared?.early, expected || undefined);
         await checkBase();
         const mutated = before !== await dirtyState(worktree);
         if (input.prepared && (await changedLinks(worktree, head))?.length !== 0) {

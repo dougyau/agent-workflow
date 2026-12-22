@@ -45,7 +45,7 @@ const payloadFields = {
   supervise: Schema.optional(Schema.Boolean),
 };
 
-export const PayloadV4 = Schema.Struct({
+export const RalphPayload = Schema.Struct({
   ...payloadFields,
   providerPrompts: Schema.optional(Schema.Boolean),
 });
@@ -57,6 +57,7 @@ export const Gate = Schema.Struct({
   timeoutMs: Schema.optional(Schema.Number),
   resources: Schema.optional(Schema.Array(Schema.String)),
   reusable: Schema.optional(Schema.Boolean),
+  inputs: Schema.optional(Schema.Array(Schema.String)),
 });
 
 export const Metric = Schema.Struct({ command: Schema.String, unit: Schema.String, target: Schema.Number });
@@ -93,7 +94,6 @@ export const Change = Schema.Union([
 ]);
 
 export const Selection = Schema.Struct({
-  select: Schema.NullOr(Schema.String),
   changes: Schema.Array(Change),
   acceptance: Schema.NullOr(Schema.Array(Gate)),
   guide: Schema.NullOr(Schema.String),
@@ -118,8 +118,7 @@ const requestFields = {
   ...workerFields,
   helpers: Schema.optional(Schema.Array(Schema.Struct({ goal: Schema.String, writes: Schema.Array(Schema.String) }))),
 };
-export const WorkerRequest = Schema.Struct(requestFields);
-export const WorkerRequestV7 = Schema.Struct({
+export const WorkerRequest = Schema.Struct({
   ...requestFields,
   probe: Schema.optional(Schema.Struct({ command: Schema.String, resources: Schema.Array(Schema.String) })),
 });
@@ -134,9 +133,9 @@ export const SupervisorReply = Schema.Struct({
 
 export const Setup = Schema.Struct({
   // Old journals must replay their original questions without new agent turns.
-  v7: Schema.optional(Schema.Boolean),
+  scopedProbes: Schema.optional(Schema.Boolean),
   codegraph: Schema.optional(Schema.Boolean),
-  poolId: Schema.optional(Schema.String),
+  poolId: Schema.String,
   commId: Schema.optional(Schema.String),
   supervised: Schema.optional(Schema.Boolean),
   repo: Schema.String,
@@ -164,7 +163,7 @@ const modelFields = {
   compliance: Model,
   review: ReviewSettings,
 };
-export const RalphModelsV4 = Schema.Struct({
+export const RalphModels = Schema.Struct({
   ...modelFields,
   adaptive: Schema.Boolean,
   taskFallback: Schema.optional(Model),

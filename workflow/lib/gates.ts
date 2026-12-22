@@ -23,7 +23,7 @@ const lastNumber = (stdout: string) => {
   return Number.isFinite(value) ? value : null;
 };
 
-const runGate = async (worktree: string, gate: Gate, measureCpu = false): Promise<GateRun> => {
+export const runGate = async (worktree: string, gate: Gate, measureCpu = false): Promise<GateRun> => {
   const result = await runShell(gate.command, {
     cwd: inside(worktree, gate.cwd),
     timeoutMs: gate.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -73,29 +73,62 @@ async function snapshot(cwd: string) {
   return createHash("sha256").update(JSON.stringify([cwd, process.env, index, await fingerprint(cwd), await dirtyState(cwd)])).digest("hex");
 }
 
+export type EarlyGate = { task: string; key: string; run: GateRun };
+
+export async function inputKey(cwd: string, tree: string, gate: Gate) {
+  const paths = gate.inputs!.map(p => ":(literal)" + p.replace(/\/\*\*$/, ""));
+  const entries = await mustRun("git", ["ls-tree", "-rz", "--full-tree", tree, "--", ...paths],
+    { cwd, timeoutMs: 60_000, maxOutput: Infinity });
+  // A gitlink or symlink says nothing about the files available through it in this checkout.
+  const rows = entries.split("\0").filter(Boolean);
+  if (rows.some(row => !row.startsWith("100"))) return;
+  const files = rows.map(row => row.slice(row.indexOf("\t") + 1));
+  if (gate.inputs!.some(p => p.endsWith("/**") ? !files.some(f => f.startsWith(p.slice(0, -2))) : !files.includes(p))) return;
+  return createHash("sha256").update(JSON.stringify([gate, process.env, entries])).digest("hex");
+}
+
+export function resourceQueue() {
+  type Key = string | symbol;
+  const held = new Set<Key>();
+  const waiting: { keys: readonly Key[]; priority: number; start: () => void }[] = [];
+  let active = 0;
+  function dispatch() {
+    if (held.has("idle-host")) return;
+    // A quiet measurement fences later arrivals, including lock-free commands.
+    const fence = waiting.findIndex(item => item.keys.includes("idle-host"));
+    if (fence === 0 && active) return;
+    const ready = waiting.slice(0, fence < 0 ? waiting.length : Math.max(1, fence));
+    for (const item of ready.sort((a, b) => a.priority - b.priority)) {
+      if (item.keys.some(key => held.has(key))) continue;
+      waiting.splice(waiting.indexOf(item), 1);
+      for (const key of item.keys) held.add(key);
+      active++;
+      queueMicrotask(item.start);
+    }
+  }
+  return function reserve<T>(keys: readonly Key[], command: () => Promise<T>, priority = 0) {
+    return new Promise<T>((resolve, reject) => {
+      waiting.push({ keys, priority, start: async () => {
+        try { resolve(await command()); } catch (error) { reject(error); }
+        finally {
+          active--;
+          for (const key of keys) held.delete(key);
+          dispatch();
+        }
+      } });
+      dispatch();
+    });
+  };
+}
+
 export async function checkTasks(worktree: string, tasks: readonly NewTask[], complete: boolean,
-  assignments?: import("./planner.ts").Plan["assignments"], cache?: Map<string, GateRun>,
-  remember?: (key: string, task: number, gate: number) => void, v7 = false) {
+  assignments?: import("./planner.ts").Plan["assignments"], cache = new Map<string, GateRun>(),
+  remember?: (key: string, task: number, gate: number) => void, early?: EarlyGate[], tree?: string) {
   const resources = tasks.map(t => assignments?.find(a => a.id === t.id)?.exclusive);
   const serial = resources.some(keys => !keys);
-  const owners = new Map<string, Promise<unknown>>();
-  // idle-host must drain even lock-free work and fence later commands in this batch.
-  const active = new Set<Promise<unknown>>();
-  function reserve<T>(keys: readonly string[], command: () => Promise<T>) {
-    const exclusiveHost = v7 && keys.includes("idle-host");
-    const waits = exclusiveHost ? [...active] : keys.map(k => owners.get(k));
-    if (v7 && !exclusiveHost) waits.push(owners.get("idle-host"));
-    const run = Promise.all(waits).then(command);
-    if (v7) {
-      active.add(run);
-      const release = () => active.delete(run);
-      run.then(release, release);
-    }
-    for (const key of keys) owners.set(key, run);
-    return run;
-  }
+  const reserve = resourceQueue();
   const checked = new Map<string, Promise<GateRun>>();
-  const reusable = cache && tasks.some((task, i) => task.gates.some(g => g.reusable && (g.resources ?? resources[i])?.length === 0));
+  const reusable = tasks.some((task, i) => task.gates.some(g => g.reusable && !g.inputs && (g.resources ?? resources[i])?.length === 0));
   const before = reusable ? await snapshot(worktree) : undefined;
 
   const candidates = new Map<string, [number, number]>();
@@ -104,8 +137,8 @@ export async function checkTasks(worktree: string, tasks: readonly NewTask[], co
     let metric: GateReport["metric"] = null;
     if (task.metric) {
       const command = task.metric.command;
-      const result = await reserve(cache && !serial ? exclusive : [],
-        () => runShell(command, { cwd: worktree, timeoutMs: DEFAULT_TIMEOUT_MS }));
+      const result = await reserve(!serial ? exclusive : [],
+        () => runShell(command, { cwd: worktree, timeoutMs: DEFAULT_TIMEOUT_MS }), i);
       metric = {
         value: result.timedOut ? null : lastNumber(result.stdout),
         timedOut: result.timedOut,
@@ -117,36 +150,38 @@ export async function checkTasks(worktree: string, tasks: readonly NewTask[], co
     const seen = new Set<string>();
     if (ran) for (const gate of task.gates) {
       const locks = gate.resources ?? exclusive;
-      const key = gateKey(gate) + (cache ? JSON.stringify([...locks].sort()) : "");
-      const share = !seen.has(key) && (cache ? gate.reusable : tasks.length > 1);
+      const key = gateKey(gate) + JSON.stringify([...locks].sort()) + (gate.inputs ? JSON.stringify(gate.inputs) : "");
+      const share = !seen.has(key) && gate.reusable;
       seen.add(key);
-      const prior = share && before && !locks.length && cache?.get(before + key);
+      const proof = early?.find(e => e.task === task.id && e.run.id === gate.id);
+      const verified = share && proof && tree && gate.inputs?.length && proof.key === await inputKey(worktree, tree, gate) ? proof.run : undefined;
+      const cacheable = share && !gate.inputs && before && !locks.length;
+      const prior = verified ?? (cacheable && cache.get(before + key));
       const pending = share && checked.get(key);
       const started = Date.now();
-      const run = prior ? Promise.resolve(prior) : pending || reserve(cache && !serial ? locks : [], async () => {
+      const run = prior ? Promise.resolve(prior) : pending || reserve(!serial ? locks : [], async () => {
         const waitMs = Date.now() - started;
-        const result = await runGate(worktree, gate, !!cache);
-        return cache ? { ...result, waitMs } : result;
-      });
+        const result = await runGate(worktree, gate, true);
+        return { ...result, waitMs };
+      }, i);
       if (share) checked.set(key, run);
-      if (share && before && !locks.length && !prior && !pending) candidates.set(key, [i, gates.length]);
+      if (cacheable && !prior && !pending) candidates.set(key, [i, gates.length]);
       const result = await run;
-      gates.push({ ...result, id: gate.id, ...(cache && (prior || pending)
+      gates.push({ ...result, id: gate.id, ...((prior || pending)
         ? { reused: true, cpuMs: 0, ms: 0, waitMs: Date.now() - started } : {}) });
     }
     return { ran, metric, gates };
   };
 
-  // Legacy plans reserve the entire task. V6 acquires only the current command's keys.
-  const runs = tasks.map((task, i) => cache && !serial ? check(task, i) :
-    reserve(serial ? ["serial"] : resources[i]!, () => check(task, i)));
+  const runs = tasks.map((task, i) => !serial ? check(task, i) :
+    reserve(["serial"], () => check(task, i)));
   // Drain all children before returning control to the integrator, even on an exception.
   const results = await Promise.allSettled(runs);
   const reports = results.map(result => {
     if (result.status === "rejected") throw result.reason;
     return result.value;
   });
-  if (cache && before && before === await snapshot(worktree)) {
+  if (before && before === await snapshot(worktree)) {
     for (const [key, [i, j]] of candidates) {
       const result = reports[i].gates[j];
       if (result.status === "pass") {

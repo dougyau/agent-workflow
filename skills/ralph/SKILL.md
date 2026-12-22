@@ -91,19 +91,28 @@ t3 workflow start ralph --key <key> --input '<json>'
 - `--key` names the run. Starting again with the same key returns the same run,
   even after it ended. Use `<spec-id>-<n>` and a new `n` for a new run of the same
   spec. If the start command itself has to be repeated, reuse the key.
-- New runs use v7. V4, v5 and v6 runs keep their versions. V6 and v7 use
+- Only v7 runs can start or resume. Ralph uses
   `T3.step.try`, available in T3 Code 0.1.17.
 - Ralph schedules up to six execution agents subject to capacity and quota.
   The owner can request helpers through Ralph when spare capacity exists.
   Helpers share the owner’s checkout and use disjoint write scopes. The owner
   verifies their work. Keep all delegation within Ralph’s budget.
-- Reserve the run checkout for Ralph. V6 and v7 reuse detached checkouts
-  in `.ralph/worktrees/<poolId>/` across objectives. V5 releases each wave's
-  checkouts before gates. V6 and v7 workers can build and probe locally. Use gates
+- Reserve the run checkout for Ralph. Ralph reuses detached checkouts
+  in `.ralph/worktrees/<poolId>/` across objectives.
+  Workers can build and probe locally. Use gates
   for shared resources and declare the same key for every competing command.
   V7 owners can request a `probe` through Ralph for an investigation needing
   shared resources. Keep required gates even when a probe succeeds. An
   explicit `resources: []` allows a local gate in the worker checkout.
+  Each owner advances through probes, local checks and repair independently.
+  T3 replay may wait for protected commands and their queued reservations.
+  Ralph stages results in a private index and reviews the batch together.
+  For checkout-independent deterministic gates, set `reusable: true` and list
+  every tracked input in `inputs` to allow early verification. Omit `inputs`
+  when dependencies are uncertain or the gate reads mutable state.
+  Use `local:<key>` only for state private to each detached checkout.
+  Keep shared preparation separate from private work. Put non-secret
+  project defaults in `probeEnv` as literal name/value pairs.
   Ralph prefers the installed mbx Cargo shim.
 - Count tasks at commit time. A repair may invalidate speculative work. After
   cancellation, confirm all writers have stopped and preserve useful edits,
@@ -142,10 +151,10 @@ server has T3 0.1.16 or later with `t3 thread configure` before resuming.
 Keep `.ralph/briefs/` available for oversized instructions. The backlog is
 `.ralph/<spec-id>.backlog.json` in the worktree. Keep it when continuing
 a spec. Ralph reviews committed ranges. For ignored deliverables, require
-explicit acceptance commands in the spec. V6 and v7 workers can publish
+explicit acceptance commands in the spec. Workers can publish
 regular ignored files up to 10,000,000 bytes each. Declare exact relative
 paths in `evidence`. V7 adds them to `writes` and requires coverage by
-`records` patterns. V6 requires exact paths in all three lists. Checks
+`records` patterns. Checks
 that depend on such files must run fresh. Ralph has no `reviewCachePaths`.
 
 ## Continuing a cancelled or partial run
@@ -153,8 +162,7 @@ that depend on such files must run fresh. Ralph has no `reviewCachePaths`.
 Inspect the worktree first. Preserve unfinished work and resolve any dirty
 files with the user before starting. Use a fresh key, the same spec and the
 same clean linked worktree. Ralph checks the original base and completed
-commits against branch history and plans the remaining tasks. This also
-works with a v1 backlog left by an older Ralph version. V6 and v7 can reuse a
+commits against branch history and plans the remaining tasks. Ralph can reuse a
 checkpoint when HEAD, notes, spec and backlog still match and no final gaps
 remain. V7 can update an existing plan incrementally from the first cycle
 when the spec matches. Use a paused run's existing journal when it can resume.
@@ -169,7 +177,7 @@ final check passes.
 
 ## Steer an active run
 
-For supervised v5, v6 and v7 runs with a `commId`, the originating thread
+For supervised runs with a `commId`, the originating thread
 alone may append to `.ralph/comm.jsonl` in the run worktree. Get the exact `worktree` and
 `commId` from the setup step in `t3 workflow show <run> --json` or the
 progress report's `run` object. Check that the run is active. Without

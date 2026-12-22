@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -21,7 +21,7 @@ test("Ralph serializes conflicting probes, resumes the right owner and never rep
   ];
   const ids = probes.map((_, i) => String(i));
   const assignments = ids.map(id => ({ id, exclusive: ["gpu", "db"] }));
-  const input = { worktree: join(root, "main"), backlog: { plan: { assignments } } } as unknown as Input;
+  const input = { scopedProbes: true, worktree: join(root, "main"), backlog: { plan: { assignments } } } as unknown as Input;
   const script = {};
   const answers = probes.map(([key, command], i) => {
     mkdirSync(join(root, String(i)));
@@ -36,7 +36,7 @@ test("Ralph serializes conflicting probes, resumes the right owner and never rep
   });
   const run = harness({ name: "probes", version: 7, payload: Schema.Json, body: () =>
     runProbes({ name: "wave", ids, answers, root, local: { input, slots: 4 } }) }, {}, script, true);
-  await run.run({ before: "wave-probe-1-0-resume" });
+  await run.run({ after: "wave-probe-1-3-resume" });
   assert.equal((await run.run()).length, 5);
   assert.equal(readFileSync(join(root, "3/audit"), "utf8"), "ran\n");
   assert.throws(() => readFileSync(join(root, "4/unexpected")), { code: "ENOENT" });
@@ -47,7 +47,7 @@ test("a serial owner can probe in the run checkout and continue without helper c
   const { objective } = await import("../lib/objective.ts");
   const worktree = mkdtempSync(join(tmpdir(), "ralph-serial-probe-"));
   t.after(() => rmSync(worktree, { recursive: true, force: true }));
-  const input = { worktree, ids: ["task", "other"], backlog: { plan: { assignments: [{ id: "other", exclusive: ["db"] }] } }, v7: true } as unknown as Input;
+  const input = { worktree, ids: ["task", "other"], backlog: { plan: { assignments: [{ id: "other", exclusive: ["db"] }] } }, scopedProbes: true } as unknown as Input;
   const run = harness({ name: "serial", version: 7, payload: Schema.Json, body: () =>
     objective("owner", input, worktree, "Look at timing", 1, { brief: "", timeout: "4 hours" }) }, {}, {
     owner: { status: "continue", work: "probe timing", remaining: [],
@@ -56,4 +56,44 @@ test("a serial owner can probe in the run checkout and continue without helper c
   });
   assert.equal((await run.run()).value.status, "complete");
   assert.equal(readFileSync(join(worktree, "sample"), "utf8"), "sample\n");
+});
+
+test("checkout-local probes overlap, release shared keys before resume and inherit literal project defaults", async t => {
+  await loadWorkflow("../ralph.ts");
+  const { runProbes } = await import("../lib/resources.ts");
+  const root = mkdtempSync(join(tmpdir(), "probe-owners-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const value = "tool's $(touch injected) $HOME";
+  const ids = ["a", "b", "c"];
+  const assignments = ids.map(id => ({ id, exclusive: ["local:output", "service"] }));
+  const input = { scopedProbes: true, worktree: join(root, "main"),
+    backlog: { plan: { assignments, probeEnv: [{ name: "PROJECT_TOOL", value }] } } } as unknown as Input;
+  const commands = [
+    'printf %s "$PROJECT_TOOL" > output',
+    'for i in {1..200}; do test -d ../resumed && break; sleep 0.01; done; test -d ../resumed && touch output',
+    'test -f ../0/output && touch done',
+  ];
+  const answers = commands.map((command, i) => {
+    mkdirSync(join(root, String(i)));
+    return { outcome: "done" as const, thread: { threadId: ids[i] }, value: {
+      status: "continue" as const, remaining: [], work: "trial",
+      probe: { command, resources: i === 1 ? ["local:output"] : ["local:output", "service"] },
+    } };
+  });
+  const complete = { status: "complete", remaining: [], work: "ok" };
+  const run = harness({ name: "early", version: 7, payload: Schema.Json, body: () =>
+    runProbes({ name: "wave", ids, answers, root, local: { input, slots: 3 } }) }, {}, {
+    "wave-probe-1-0-resume": async () => {
+      assert.equal(readFileSync(join(root, "0/output"), "utf8"), value);
+      mkdirSync(join(root, "resumed"));
+      for (let i = 0; i < 200 && !existsSync(join(root, "2/done")); i++)
+        await new Promise(resolve => setTimeout(resolve, 10));
+      assert.ok(existsSync(join(root, "2/done")));
+      return complete;
+    },
+    "wave-probe-1-1-resume": ({ brief }) => { assert.match(brief, /"code":0/); return complete; },
+    "wave-probe-1-2-resume": complete,
+  }, true);
+  await run.run();
+  assert.ok(!existsSync(join(root, "0/injected")));
 });

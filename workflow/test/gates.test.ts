@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { Gate, GateRun, NewTask } from "../lib/backlog.ts";
-import { checkTasks, runAcceptance } from "../lib/gates.ts";
+import { checkTasks, inputKey, runAcceptance } from "../lib/gates.ts";
 
 function scratch(t: TestContext) {
   const cwd = mkdtempSync(join(tmpdir(), "ralph-checks-"));
@@ -17,7 +17,7 @@ const task = (id: string, gates: Gate[]): NewTask => ({
   id, gates, title: id, goal: id, expectedResult: id, metric: null, dependsOn: [], specRefs: [id],
 });
 
-test("v6 holds a shared service for one command and releases it before a dependent probe", async t => {
+test("v7 holds a shared service for one command and releases it before a dependent probe", async t => {
   const cwd = scratch(t);
   const tasks = [
     task("a", [{ id: "start", command: "sleep 0.1; touch started" },
@@ -30,7 +30,7 @@ test("v6 holds a shared service for one command and releases it before a depende
   assert.ok(reports[1].gates[0].waitMs! > 0);
 });
 
-test("v6 reuses only successful deterministic gates for unchanged source, command and environment", async t => {
+test("v7 reuses only successful deterministic gates for unchanged source, command and environment", async t => {
   const cwd = scratch(t);
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd });
   git("init", "-q");
@@ -55,7 +55,23 @@ test("v6 reuses only successful deterministic gates for unchanged source, comman
   } finally {
     delete process.env.RALPH_TEST_FORCE_FAIL;
   }
+  const scoped = { ...gate, inputs: ["source"] };
+  const key = await inputKey(cwd, "HEAD", scoped);
+  assert.ok(key);
+  const early = [{ task: "a", key, run: first }];
+  const verify = async () => (await checkTasks(cwd, [task("a", [scoped])], true,
+    [{ id: "a", component: "app", highRisk: false, exclusive: ["service"] }], cache,
+    undefined, early, git("write-tree").toString().trim()))[0].gates[0];
+  writeFileSync(join(cwd, "peer"), "unrelated");
+  git("add", "peer");
+  assert.equal((await verify()).reused, true);
   writeFileSync(join(cwd, "source"), "broken");
+  git("add", "source");
+  assert.equal((await verify()).status, "fail");
+  git("update-index", "--add", "--cacheinfo", "160000," + git("rev-parse", "HEAD").toString().trim() + ",dep");
+  const tree = git("write-tree").toString().trim();
+  for (const path of ["dep/**", "dep/header.h", "missing"])
+    assert.equal(await inputKey(cwd, tree, { ...scoped, inputs: ["source", path] }), undefined);
   assert.equal((await run()).status, "fail");
 });
 
@@ -78,6 +94,22 @@ test("v7 reserves an idle host between otherwise independent checks", async t =>
     task("next", [{ id: "next", command: "test -f measured" }]),
   ];
   const reports = await checkTasks(cwd, tasks, true, tasks.map(({ id }) =>
-    ({ id, component: id, highRisk: false, exclusive: id === "time" ? ["idle-host"] : [] })), new Map(), undefined, true);
+    ({ id, component: id, highRisk: false, exclusive: id === "time" ? ["idle-host"] : [] })), new Map());
   assert.deepEqual(reports.map(r => r.gates[0].status), ["pass", "pass", "pass"]);
+});
+
+test("a released service goes to the critical path before a queued peer without crossing a quiet measurement", async () => {
+  const { resourceQueue } = await import("../lib/gates.ts");
+  const reserve = resourceQueue();
+  const order: string[] = [];
+  const enqueue = (id: string, key: string, priority: number) => reserve([key], async () => {
+    order.push(id);
+    if (id === "owner") throw new Error("failed check");
+  }, priority);
+  await Promise.all([
+    assert.rejects(enqueue("owner", "db", 2), /failed check/),
+    enqueue("later", "db", 2), enqueue("critical", "db", 1),
+    enqueue("quiet", "idle-host", 0), enqueue("after", "db", 0),
+  ]);
+  assert.deepEqual(order, ["owner", "critical", "later", "quiet", "after"]);
 });
