@@ -64,21 +64,40 @@ async function providers(origin: string, token: string): Promise<Provider[]> {
   }
 }
 
-export async function useOpus() {
+async function quotas() {
   const home = process.env.T3CODE_HOME || join(homedir(), ".t3");
   const cli = process.env.T3CODE_CLI_PATH || join(homedir(), ".t3", "bin", "t3");
   const session = (...args: string[]) => mustRun(cli, ["auth", "session", ...args], { cwd: home, timeoutMs: 5000 });
   try {
     const { origin } = JSON.parse(await readFile(join(home, "userdata/server-runtime.json"), "utf8"));
-    if (!/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(origin)) return false;
+    if (!/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(origin)) return [];
     const { token, sessionId } = JSON.parse(await session("issue", "--scope", "orchestration:read",
       "--ttl", "1m", "--label", "Ralph batch review", "--json"));
     try {
-      return preferOpus(await providers(origin, token));
+      return await providers(origin, token);
     } finally {
       await session("revoke", sessionId).catch(() => {}); // The session also expires after one minute.
     }
   } catch {
-    return false;
+    return [];
   }
+}
+
+export async function useOpus() {
+  return preferOpus(await quotas());
+}
+
+export async function workerLimit(provider: string, capacity: number) {
+  if (capacity <= 1) return 1;
+  return quotaLimit((await quotas()).find(p => p.instanceId === provider)?.usageLimits, capacity);
+}
+
+export function quotaLimit(usage: Provider["usageLimits"], capacity: number, now = Date.now()) {
+  const age = now - Date.parse(usage?.checkedAt ?? "");
+  const windows = Array.isArray(usage?.windows) && usage.windows.filter(w =>
+    Number.isFinite(w?.usedPercent) && w.usedPercent >= 0 && w.usedPercent <= 100 &&
+    (!w.resetsAt || Date.parse(w.resetsAt) > now));
+  if (!windows || !windows.length || usage?.unavailable || !(age >= 0 && age < 20 * 60_000)) return Math.min(2, capacity);
+  const used = Math.max(...windows.map(w => w.usedPercent));
+  return Math.min(capacity, used >= 80 ? 1 : used >= 50 ? 2 : 3);
 }

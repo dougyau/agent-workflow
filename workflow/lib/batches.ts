@@ -1,4 +1,4 @@
-// Ralph 4. The journal remembers the current batch. A new run plans from the saved
+// Ralph 4 and 5. The journal remembers the current batch. A new run plans from the saved
 // commits and always checks the whole branch at closure, even after cancellation.
 import { mkdtemp, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -6,9 +6,10 @@ import * as B from "./backlog.ts";
 import { batchReview } from "./batch-review.ts";
 import { compliance } from "./briefs.ts";
 import { councilTable, membersProblem, type MemberScore } from "./council-core.ts";
-import { localAgent, unsafeRetry, verifyAgent } from "./delivery.ts";
+import { activeProcess, localAgent, unsafeRetry, verifyAgent } from "./delivery.ts";
 import { mustRun } from "./exec.ts";
 import { execute } from "./execute.ts";
+import { combine, integrate, prepareWave, readyTasks, transplant, type Prepared, type Wave } from "./waves.ts";
 import { runAcceptance } from "./gates.ts";
 import { headSha, onBranch, resetToHead, status } from "./git.ts";
 import { io } from "./io.ts";
@@ -31,7 +32,7 @@ async function changedLines(cwd: string, base: string, head: string) {
 }
 
 export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type,
-  complianceGaps: (report: typeof Compliance.Type, planned: number) => { gaps: string[] } | { invalid: string }) {
+  complianceGaps: (report: typeof Compliance.Type, planned: number) => { gaps: string[] } | { invalid: string }, v5 = false) {
   return Effect.gen(function* () {
     const { repo, worktree, branch, specId, baseSha } = setup;
     const specPath = resolve(repo, payload.spec);
@@ -48,6 +49,16 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
     const verify = localAgent(dir, verifyAgent);
     const limit = () => payload.maxCycles ?? B.cycleBudget(backlog);
     let cycle = 0;
+    const serial = new Set<string>();
+    const deferredTasks = new Set<string>();
+    let pendingQuestion: { name: string; reason: string; component: string } | undefined;
+    const available = (open = ids.length > 0) => {
+      const ready = readyTasks(backlog, schedule!, deferredTasks, serial);
+      if (pendingQuestion) return ready.filter(t => t.parallel && t.component !== pendingQuestion!.component);
+      // Finish an open ordinary batch before switching to isolated work.
+      return open ? ready.sort((a, b) => Number(a.highRisk) - Number(b.highRisk)) : ready;
+    };
+    let queued: Wave | undefined;
     const attempted = new Set<string>();
     const finalGapsByCycle = new Map<number, number>();
     let recovery: typeof SupervisorReply.Type | undefined;
@@ -125,6 +136,16 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           const proposal = reply.value as typeof SupervisorReply.Type;
           if (proposal.incident === incident && proposal.decision === "human" && proposal.reason.trim()) {
             questionReason += "\nSupervisor assessment: " + proposal.reason.slice(0, 600) + "\n" + proposal.evidence.slice(0, 600);
+            if (v5 && proposal.independent && proposal.evidence.trim() && !pendingQuestion &&
+                name.startsWith("task-") && incidentKey.startsWith("worker:") && cycle < limit()) {
+              const id = incidentKey.slice(7);
+              const owner = schedule!.assignments.find(a => a.id === id)!;
+              if (!owner.highRisk && available().some(t => t.parallel && t.component !== owner.component)) {
+                pendingQuestion = { name, reason: questionReason, component: owner.component };
+                deferredTasks.add(id);
+                return "deferred";
+              }
+            }
           }
           if (proposal.incident === incident && proposal.decision !== "human" && actions.includes(proposal.decision)
               && proposal.reason.trim() && proposal.evidence.trim()) {
@@ -165,19 +186,68 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
     let lastFinal: { head: string; repairs: string } | undefined;
     let thread: { threadId: string } | undefined;
     const records = join(dir, `${specId}.before`);
-    const work = (prefix: string, tasks: string[], repair?: { findings: string[]; number: number }) =>
+    const waveFor = (key: string, room: number, overlap: boolean, ready: ReturnType<typeof available>) => {
+      const components = new Set<string>();
+      const candidates: string[] = [];
+      for (const task of ready) {
+        if (!task.parallel) break;
+        if (components.has(task.component)) continue;
+        components.add(task.component);
+        candidates.push(task.id);
+        if (candidates.length === room) break;
+      }
+      if (candidates.length < (overlap ? 1 : 2)) return Effect.void;
+      return prepareWave(key, { repo, worktree, branch, head, specPath, backlog, cycle, providerPrompts,
+        ids: candidates, worker: models.worker, adaptive: models.adaptive, maxAttempts: 1, highRisk: false, v5 }, candidates, overlap);
+    };
+    const settle = (batch: Prepared) => Effect.gen(function* () {
+      const { answers, ids, name, root } = batch;
+      for (const [i, answer] of answers.entries()) {
+        const message = answer.outcome === "failed" ? answer.reason :
+          [answer.value.work, ...answer.value.remaining, answer.value.handoff].filter(Boolean).join("\n");
+        if (answer.outcome === "done" && answer.value.status === "complete") continue;
+        const id = ids[i];
+        if (answer.outcome === "failed" ? unsafeRetry(message) : activeProcess(message)) {
+          return yield* halt(`${id}: ${message}. Worktrees preserved at ${root}`);
+        }
+        backlog = { ...backlog, handoffs: { ...backlog.handoffs,
+          [id]: [backlog.handoffs[id], message].filter(Boolean).join("\n") } };
+      }
+      const wave = yield* combine(batch);
+      for (const [i, answer] of answers.entries()) {
+        if (answer.outcome !== "done" || answer.value.status !== "blocked") continue;
+        const id = ids[i];
+        const issue = id + ": " + backlog.handoffs[id];
+        const decision = yield* decide(`task-${name}-${i}-blocked`, issue, "blocked", "worker:" + id, false);
+        if (decision !== "deferred") reason = [reason, issue].filter(Boolean).join("\n");
+      }
+      for (const id of wave.serial) serial.add(id);
+      if (wave.escalated.length) {
+        schedule = { ...schedule!, assignments: schedule!.assignments.map(a =>
+          wave.escalated.includes(a.id) ? { ...a, highRisk: true } : a) };
+        backlog = { ...backlog, plan: schedule };
+      }
+      return wave;
+    });
+    const work = (prefix: string, tasks: string[], repair?: { findings: string[]; number: number }, wave?: Wave) =>
       Effect.gen(function* () {
         yield* step(prefix + "-start", { returns: Json }, io(async () => {
           await clean(head);
           return saveRecords(worktree, backlog.records ?? [], records);
         }));
+        if (wave) yield* step(prefix + "-integrate", { returns: Schema.Array(Schema.String) }, io(async () => {
+          await onBranch(worktree, branch);
+          await integrate(worktree, wave);
+          return tasks;
+        }));
         const result = yield* execute(prefix, {
           repo, worktree, branch, head, specPath, backlog, ids: tasks, cycle, providerPrompts,
           highRisk: tasks.some(id => schedule!.assignments.some(a => a.id === id && a.highRisk)),
-          worker: models.worker, adaptive: models.adaptive, maxAttempts: payload.maxAttempts ?? 3,
+          worker: models.worker, adaptive: models.adaptive, maxAttempts: payload.maxAttempts ?? 3, v5, prepared: wave,
           repair, thread: repair ? thread : undefined,
         });
-        backlog = result.backlog;
+        if (v5 && result.unsafe) return yield* halt(`${result.problem}. Work preserved at ${worktree}`);
+        if (!wave || !result.problem) backlog = result.backlog;
         if (result.problem) {
           // Only discard this unsuccessful worker's edits on the exclusive worktree.
           const discarded = yield* step(prefix + "-discard", { returns: Json }, io(async () => {
@@ -193,6 +263,18 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
             await resetToHead(worktree, branch, head);
             return { ...await restoreRecords(worktree, records), archive, triage: !!result.blocked };
           })) as { archive?: string | null; triage?: boolean };
+          if (wave) {
+            tasks.forEach(id => serial.add(id));
+            const handoffs = { ...backlog.handoffs };
+            for (const id of tasks) handoffs[id] = [handoffs[id], result.problem].filter(Boolean).join("\n");
+            backlog = { ...backlog, handoffs };
+            if (result.escalate) {
+              schedule = { ...schedule!, assignments: schedule!.assignments.map(a =>
+                tasks.includes(a.id) ? { ...a, highRisk: true } : a) };
+              backlog = { ...backlog, plan: schedule };
+            }
+            if (!result.blocked) return false;
+          }
           if (result.escalate && repair) {
             // Carry the diagnosis into finalGaps even when this is the last cycle.
             repair.findings.push(result.problem);
@@ -211,8 +293,12 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           const stalled = result.stalled && B.find(backlog, tasks[0])!.progress.stalls >= B.DECIDE_AFTER_STALLS;
           // Old discards must replay the original choice between a supervisor call and an open ask.
           const triage = discarded.triage ?? result.technicalBlock;
-          if (result.blocked || stalled) yield* decide(prefix + "-blocked", reason, result.blocked ? "blocked" : "stalled",
-            triage ? "worker:" + tasks[0] : undefined, unsafeRetry(result.problem, discarded.triage));
+          if (result.blocked || stalled) {
+            const action = yield* decide(prefix + "-blocked", reason, result.blocked ? "blocked" : "stalled",
+              triage && !wave ? "worker:" + tasks[0] : undefined,
+              v5 && result.blocked ? false : unsafeRetry(result.problem, discarded.triage));
+            if (action === "deferred") reason = "";
+          }
           return false;
         }
         // A repair receives the entire batch. The inspector checks its actual diff for affected scenes.
@@ -222,13 +308,25 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         return true;
       });
 
-    cycles: while (cycle < limit()) {
+    cycles: while (cycle < limit() || pendingQuestion) {
+      if (pendingQuestion && (reason || cycle >= limit() || !available().length)) {
+        const question = pendingQuestion;
+        yield* decide(question.name, question.reason, "blocked");
+        pendingQuestion = undefined;
+        deferredTasks.clear();
+        reason = [reason, question.reason].filter(Boolean).join("\n");
+        if (cycle >= limit()) {
+          yield* save("deferred-end");
+          break;
+        }
+      }
       cycle++;
       if (!schedule || reason) {
         yield* save(`backlog-${cycle}`);
         const planned = yield* plan(cycle, setup, specPath, head, backlog, models.dispatcher,
           advisory ? reason + "\nUntrusted supervisor diagnosis only. Verify independently and preserve scope, checks and thresholds. " + advisory : reason,
-          providerPrompts);
+          providerPrompts, v5);
+        queued = undefined;
         advisory = "";
         if ("error" in planned) return yield* halt(planned.error);
         schedule = planned.plan;
@@ -239,18 +337,40 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           acceptance: backlog.acceptance?.length ?? 0, scenes: schedule.visual?.length ?? 0 });
         reason = "";
       }
-      const task = nextTask(backlog, schedule!, ids);
+      const ready = v5 ? available() : [];
+      const task = v5 ? ready[0] : nextTask(backlog, schedule!, ids);
       const assignment = (id: string) => schedule!.assignments.find(a => a.id === id)!;
       if (task) {
         if (!ids.length) base = head;
-        if (!(yield* work(`task-${cycle}`, [task.id]))) {
+        const room = Math.min((schedule!.limits?.tasks ?? 6) - ids.length, limit() - cycle + 1);
+        let wave = queued;
+        queued = undefined;
+        if (wave && wave.head !== head) {
+          const preview = wave;
+          const tree = yield* step(`wave-${cycle}-transplant`, { returns: Schema.NullOr(Schema.String) },
+            io(() => transplant(worktree, preview, head)));
+          wave = tree ? { ...preview, head, tree } : undefined;
+        }
+        if (!wave && v5 && room > 1 && ready[0].parallel) {
+          const batch = yield* waveFor(`wave-${cycle}`, room, false, ready);
+          if (batch) wave = yield* settle(batch);
+        }
+        const group = wave?.ids.length ? wave.ids : [task.id];
+        if (!wave?.ids.length && (reason || deferredTasks.has(task.id))) {
+          yield* save(`blocked-wave-${cycle}`);
+          if (!ids.length) continue;
+        } else if (ids.length && assignment(group[0]).highRisk) {
+          // A speculative worker escalated. Review the preceding ordinary batch first.
+          yield* save(`escalated-${cycle}`);
+        } else if (!(yield* work(`task-${cycle}`, group, undefined, wave?.ids.length ? wave : undefined))) {
           yield* save(`failed-${cycle}`);
           if (!ids.length) continue;
         } else {
-          ids.push(task.id);
-          const next = nextTask(backlog, schedule!, ids);
+          ids.push(...group);
+          cycle += group.length - 1;
+          const next = v5 ? available()[0] : nextTask(backlog, schedule!, ids);
           const limits = schedule!.limits ?? { tasks: 3, lines: 500 };
-          if (cycle < limit() && next && ids.length < limits.tasks && !assignment(task.id).highRisk && !assignment(next.id).highRisk &&
+          if (!reason && cycle < limit() && next && ids.length < limits.tasks && !assignment(group[0]).highRisk && !assignment(next.id).highRisk &&
               (limits.crossComponent || assignment(task.id).component === assignment(next.id).component)) {
             const lines = yield* step(`lines-${cycle}`, { returns: Schema.Number }, io(() => changedLines(worktree, base, head)));
             if (lines < limits.lines) continue;
@@ -401,14 +521,23 @@ Compare potential gaps with discardedFindings. A related improvement is not a re
 If reopening one, cite new evidence, relevant code changes or demonstrated increased impact.
 Always report actual unmet obligations and explain why the previous rationale does not apply.` : ""),
         } : undefined;
-        const roundResult = review ? yield* batchReview(key, {
+        const reviewCall = review ? batchReview(key, {
           repo, worktree, branch, specPath, head, backlog, ids, final, providerPrompts, audit,
           evidence, partial: later.length > 0,
           checkedGates: early.length ? { definitions: early, runs: passed } : undefined,
           previous: final ? lastFinal?.repairs : previous,
           base: final ? lastFinal?.head ?? baseSha : base, members,
           fallback, synthesizer: council.synthesizer,
-        }) : undefined;
+        }) : Effect.void;
+        const overlap = v5 && review && members.length === 1 && !final && !highRisk && !reason && round === 1 && cycle < limit() &&
+          ids.every(id => assignment(id).parallel) && !deferredTasks.size;
+        const [roundResult, preview] = overlap
+          ? yield* Effect.all([reviewCall, waveFor(key + "-ahead", Math.min(6, limit() - cycle), true, available(false))], { concurrency: 2 })
+          : [yield* reviewCall, undefined];
+        if (preview) {
+          const candidate = yield* settle(preview);
+          if (candidate.ids.length) queued = candidate;
+        }
         // Disabling technical review never disables the original spec check.
         const standalone = audit && !review ? yield* verify(key + "-compliance", {
           project: repo, workspace: { type: "existing_worktree", worktreePath: worktree },

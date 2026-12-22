@@ -93,7 +93,7 @@ An oversized synthesis leaves the round incomplete and still checks the checkout
 
 ### Provider prompts
 
-Ralph v4 enables role-specific guidance for `codex`, `claudeAgent` and
+Ralph enables role-specific guidance for `codex`, `claudeAgent` and
 `antigravity` by default. Set `"providerPrompts": false` to disable it.
 Standalone `review` opts in with `"providerPrompts": true`.
 Each agent gets its own skill names and reuses skills already active in the
@@ -116,11 +116,11 @@ Each agent role takes its model from, in order: the run's input, then
 | Workflow | Role | Shipped configuration |
 | --- | --- | --- |
 | `ralph` | `dispatcher` (writes only its answer file) | Claude Opus 5.6, xhigh |
-| `ralph` | `worker` (full access) | GPT-6.3 Astra, medium → medium → high in v4 |
+| `ralph` | `worker` (full access) | GPT-6.3 Astra, medium → medium → high |
 | `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.6, xhigh |
 | `ralph` ordinary batches | `ralph.taskMembers` | Gemini 4 Neon high, with Opus xhigh as `ralph.taskFallback` |
 | Standalone `review`, high-risk batches and final review | `review.members` | Claude Opus 5.6 xhigh, Astra high and Gemini 4 Neon high via Antigravity |
-| Ralph v4 | High-risk and final synthesis | Astra high |
+| Ralph | High-risk and final synthesis | Astra high |
 | Standalone `review` | `synthesizer` | `null`: the first member |
 | Standalone `review` | `threshold` (every question) | 10 |
 | `architecture` | `authors` (exactly two) | Claude Opus 5.6, xhigh, and GPT-6.3 Astra, medium |
@@ -146,7 +146,7 @@ plan mode, such as Pi.
 
 ### `ralph`: the ralph loop
 
-Only **Ralph v4** is available. Start a new run on the same worktree to
+**Ralph v5** is the default. Existing v4 journals resume on v4. Start a new run on the same worktree to
 continue a saved backlog. V2 and v3 journals remain readable by the
 measurement tool, but cannot be resumed.
 
@@ -174,17 +174,37 @@ t3 workflow start ralph --key <spec-id> \
   branch history. It replans the remaining work and keeps completed tasks.
   For a paused run use `t3 workflow resume <run>` to continue its journal.
 
-#### How v4 works
+#### Scheduling in v5
+
+Ralph picks ready tasks on the longest remaining dependency chain first.
+Only assignments marked `parallel: true` in distinct components can share a
+wave. The planner keeps benchmarks, GPU jobs, local outputs and shared
+resources serial. Ralph also excludes high-risk, metric and visual tasks.
+Each worker edits a private detached worktree. One integrator checks the
+combined change and commits passing tasks together. Identical commands with
+the same directory and timeout run once per candidate. Overlapping edits retry serially.
+A worker repairs failed checks on the combined edits before Ralph falls
+back to individual tasks.
+
+CPU, load, free memory and disk space bound concurrency. With fresh T3 quota
+data, Ralph allows three workers below 50% usage, two from 50% and one from
+80%. Unknown quota caps workers at two. A solo review can use one slot
+while workers prepare the next batch. The review waits for these workers
+before repairs, with a 15-minute timeout per concurrent worker. Ralph reapplies
+compatible edits after repairs and reruns gates on the new base. Final acceptance and compliance still run on the integrated branch.
+
+The planner can return a validated delta on the same spec. When the supervisor
+confirms a decision is local, independent components can finish before Ralph
+asks the user. Global or unsafe stops cannot be deferred.
+
+#### Planning, batches and review
 
 1. The planner maps spec obligations to tasks, dependencies, observable
    results and gates. It identifies components, high-risk tasks and acceptance
-   commands that can run early. Ralph checks the map and selects ready tasks
-   in backlog order. A blocked task, exhausted repairs or a final gap
+   commands that can run early. Ralph checks the map. V4 selects ready tasks in backlog order. A blocked task, exhausted repairs or a final gap
    can bring the planner back.
 2. A worker implements one task. Ralph runs its gates and commits passing
-   work. New plans group up to six ordinary tasks—continuing an open ordinary
-   batch with ready ordinary tasks (preferring the same component) before
-   switching to an independent high-risk task—and close the batch after a commit
+   work. New plans group up to six ordinary tasks and close the batch after a commit
    brings the cumulative diff to 1,000 changed lines or more.
    Replays keep the limits recorded at planning time.
    The planner reassesses each pending task by its expected changes. Tests of
@@ -278,7 +298,7 @@ t3 workflow start ralph --key <spec-id> \
    Older free-text follow-ups alone cannot authorize an exception.
    Include explicit checks for
    ignored deliverables in the acceptance commands. Git diffs omit those
-   files and v4 takes no ignored-file snapshots.
+   files and Ralph takes no ignored-file snapshots.
 
 The default worker uses medium effort for implementation and the first
 repair, then high for the second. High-risk tasks start at high. Gate retries keep the current
@@ -302,7 +322,7 @@ See the [Ralph skill](skills/ralph/SKILL.md) for inputs and decisions.
 
 Use only authorized local exports. From the repository root, pass one JSON
 file per run, keeping the original entry order. Each file has numeric
-`version` (2, 3 or 4), a unique string `runId` and an `entries` array of
+`version` (2, 3, 4 or 5), a unique string `runId` and an `entries` array of
 `{ "kind": "step", "name": "...", "result": ... }` or agent entries in the
 same shape. Keep `options.brief` or the harness's top-level `brief` when
 available. Progress notes are optional. Keep exports outside the repository.
@@ -319,10 +339,10 @@ cannot establish that total. The report groups `usage` by role and shows
 `known` out of `steps`. A partial group has `tokens: null`. Message bytes
 cannot establish provider usage or subscription cost.
 
-V4 groups usage by role and provider from `options.model.instanceId` or
+V4 and v5 group usage by role and provider from `options.model.instanceId` or
 `model.instanceId`. Keep thread IDs in exports to attribute continuations.
-Missing providers appear as `unknown`. V4 reports batch totals for committed tasks, review rounds
-and completed repairs. Its task-cycle metrics are empty because v4 reviews
+Missing providers appear as `unknown`. Both report batch totals for committed tasks, review rounds
+and completed repairs. Their task-cycle metrics are empty because Ralph reviews
 batches. Use the following task-level comparisons only for v2 and v3.
 
 The JSON report lists runs in argument order and numbers tasks within each
@@ -437,7 +457,7 @@ Four skills drive the workflows from a thread:
 - `council` is the review on its own: say "council" in a thread and that
   thread orchestrates three delegates by default from different providers, checks their
   findings and fixes in rounds. The `review` workflow does the same with code
-  in charge of the rounds. Ralph v4 reviews committed batches.
+  in charge of the rounds. Ralph reviews committed batches.
 - `architecture` anchors the problem, scouts the facts with read-only
   subagents, grills the user (`grilling`), writes the decision file and starts
   the `architecture` workflow with `thread` set, so the run's questions and its

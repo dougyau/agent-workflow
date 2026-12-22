@@ -1,4 +1,4 @@
-// Ralph 4 plans once and reviews committed batches. See lib/batches.ts.
+// V4 keeps its journal order. V5 schedules independent work before serial verification.
 // Start: t3 workflow start ralph --key <spec-id> --input '{"repo":"/abs/repo","spec":".ralph/plans/x.md"}'
 import { readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -44,10 +44,10 @@ const complianceGaps = (report: ComplianceReport, planned: number): { gaps: stri
 
 // ---- workflow ------------------------------------------------------------------------------
 
-export default workflow(
+const ralph = (version: 4 | 5) => workflow(
   "ralph",
   {
-    version: 4,
+    version,
     payload: PayloadV4,
     asks: {
       blocked: "Worker blocked",
@@ -100,6 +100,8 @@ export default workflow(
         };
       }),
     );
-    return yield* batches(payload, setup, complianceGaps);
+    return yield* batches(payload, setup, complianceGaps, version === 5);
   }),
 );
+
+export default [ralph(4), ralph(5)];

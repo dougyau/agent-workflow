@@ -1,0 +1,157 @@
+// V5 workers edit private trees. Only the journaled integrator touches the run branch.
+import { availableParallelism, freemem, loadavg } from "node:os";
+import { mkdtemp, statfs, stat, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import * as B from "./backlog.ts";
+import { localAgent } from "./delivery.ts";
+import { mustRun, runCommand } from "./exec.ts";
+import { instructions, type Input } from "./execute.ts";
+import { headSha, status } from "./git.ts";
+import { io } from "./io.ts";
+import type { Plan } from "./planner.ts";
+import { workerLimit } from "./quota.ts";
+import { Json, WorkerResult } from "./schemas.ts";
+
+export function readyTasks(backlog: B.Backlog, plan: Plan, excluded: Set<string>, serial: Set<string>) {
+  const pending = backlog.tasks.filter(t => t.status === "pending");
+  const successors = new Map<string, string[]>();
+  for (const t of pending) for (const dep of t.dependsOn) {
+    if (!successors.has(dep)) successors.set(dep, []);
+    successors.get(dep)!.push(t.id);
+  }
+  const depth = new Map<string, number>();
+  const length = (id: string): number => {
+    if (!depth.has(id)) depth.set(id, 1 + Math.max(0, ...(successors.get(id) ?? []).map(length)));
+    return depth.get(id)!;
+  };
+  const done = new Set(backlog.tasks.filter(t => t.status === "done").map(t => t.id));
+  const assignments = new Map(plan.assignments.map(a => [a.id, a]));
+  return pending.filter(t => !excluded.has(t.id) && t.dependsOn.every(d => done.has(d)))
+    .sort((a, b) => length(b.id) - length(a.id)).map(t => {
+      const a = assignments.get(t.id)!;
+      return { id: t.id, component: a.component, highRisk: a.highRisk,
+        parallel: !!a.parallel && !a.highRisk && !t.metric && !serial.has(t.id) &&
+          !plan.visual?.some(scene => scene.tasks.includes(t.id)) };
+    });
+}
+
+export type Wave = { head: string; tree: string; ids: string[]; reports: B.WorkerResult[]; serial: string[]; escalated: string[] };
+
+async function capacity(cwd: string, provider: string) {
+  const disk = await statfs(cwd);
+  const cpus = availableParallelism();
+  const slots = Math.min(3, Math.floor(cpus / 2), Math.floor(freemem() / 2 ** 30),
+    Math.floor(disk.bavail * disk.bsize / 2 ** 30));
+  return loadavg()[0] > cpus ? 1 : workerLimit(provider, slots);
+}
+
+const git = (cwd: string, ...args: string[]) =>
+  mustRun("git", args, { cwd, timeoutMs: 120_000, maxOutput: Infinity });
+
+export function prepareWave(name: string, input: Input, candidates: string[], overlap: boolean) {
+  return Effect.gen(function* () {
+    const { worktree, head, worker, backlog } = input;
+    const limit = yield* T3.step(name + "-capacity", { returns: Schema.Number },
+      io(() => capacity(worktree, worker.instanceId)));
+    const ids = candidates.slice(0, Math.max(0, limit - Number(overlap)));
+    if (ids.length < (overlap ? 1 : 2)) return undefined;
+    const root = yield* T3.step(name + "-root", { returns: Schema.String },
+      io(() => mkdtemp(join(dirname(worktree), ".ralph-wave-"))));
+    yield* T3.step(name + "-trees", { returns: Schema.Null }, io(async () => {
+      // No workers launch until this step is durable. Rebuild interrupted checkouts in place.
+      for (const i of ids.keys()) {
+        const cwd = join(root, String(i));
+        if (await stat(cwd).catch(() => null)) await git(worktree, "worktree", "remove", "--force", cwd);
+        await git(worktree, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--force", "--detach", cwd, head);
+      }
+      return null;
+    }));
+    const answers = yield* Effect.all(ids.map((id, i) => {
+      const cwd = join(root, String(i));
+      return localAgent(join(worktree, ".ralph"))(name + "-worker-" + (i + 1), {
+        project: input.repo, workspace: { type: "existing_worktree", worktreePath: cwd },
+        runtimeMode: "full-access", title: `ralph ${backlog.specId}: ${id}`, model: worker,
+        brief: instructions({ ...input, ids: [id] }, [B.find(backlog, id)!]) + `
+Edit only tracked source or new source files inside ${cwd}. This is an isolated implementation.
+Read notes and context from ${worktree} only. Do not run builds, benchmarks or shared checks.
+Ralph runs all gates after integration. If local outputs are needed, return gaps for serial work.`,
+        returns: WorkerResult, timeout: overlap ? "15 minutes" : "4 hours",
+      });
+    }), { concurrency: ids.length });
+    return { name, worktree, root, head, ids, answers };
+  });
+}
+
+export type Prepared = {
+  name: string; worktree: string; root: string; head: string; ids: string[];
+  answers: readonly ({ outcome: "done"; value: B.WorkerResult } | { outcome: "failed"; reason: string })[];
+};
+
+export function combine({ name, worktree, root, head, ids, answers }: Prepared) {
+  return Effect.gen(function* () {
+    const wave = (yield* T3.step(name + "-combine", { returns: Json }, io(async () => {
+      const result: Wave = { head, tree: "", ids: [], reports: [], serial: [], escalated: [] };
+      const index = ["GIT_INDEX_FILE=" + join(root, "index"), "git"];
+      const opts = { cwd: worktree, timeoutMs: 120_000 };
+      await mustRun("env", [...index, "read-tree", head], opts);
+      const touched = new Set<string>();
+      for (const [i, id] of ids.entries()) {
+        const cwd = join(root, String(i));
+        const answer = answers[i];
+        if (answer.outcome === "failed" && name.endsWith("-ahead")) continue;
+        const report = answer.outcome === "done" ? answer.value : undefined;
+        if (report?.status === "escalate") result.escalated.push(id);
+        if (report?.status !== "complete" || (await headSha(cwd) !== head &&
+            (await runCommand("git", ["merge-base", "--is-ancestor", head, "HEAD"], { cwd })).code !== 0)) {
+          result.serial.push(id);
+          continue;
+        }
+        await git(cwd, "add", "--all");
+        const files = (await git(cwd, "diff", "--cached", "--name-only", "--no-renames", "-z", head)).split("\0").filter(Boolean);
+        const patch = join(root, i + ".patch");
+        await git(cwd, "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--output=" + patch, head);
+        if (!files.length || files.some(f => touched.has(f)) ||
+            (await runCommand("env", [...index, "apply", "--cached", patch], opts)).code !== 0) {
+          result.serial.push(id);
+          continue;
+        }
+        files.forEach(f => touched.add(f));
+        result.ids.push(id);
+        result.reports.push(report);
+      }
+      result.tree = await mustRun("env", [...index, "write-tree"], opts);
+      return result;
+    }))) as unknown as Wave;
+    yield* T3.step(name + "-release", { returns: Schema.Null }, io(async () => {
+      for (const i of ids.keys()) {
+        const cwd = join(root, String(i));
+        if (await stat(cwd).catch(() => null)) await git(worktree, "worktree", "remove", "--force", cwd);
+      }
+      await rm(root, { recursive: true, force: true });
+      return null;
+    }));
+    return wave;
+  });
+}
+
+export async function integrate(cwd: string, wave: Wave) {
+  if (await headSha(cwd) !== wave.head) throw new Error("Wave base changed");
+  if (await git(cwd, "write-tree") === wave.tree && !await git(cwd, "diff", "--name-only") &&
+      !await git(cwd, "ls-files", "--others", "--exclude-standard")) return;
+  if (await status(cwd)) throw new Error("Integration checkout changed. Work preserved.");
+  await git(cwd, "read-tree", "-m", "-u", wave.head, wave.tree);
+}
+
+// A repaired base can retain speculative edits only on disjoint paths.
+export async function transplant(cwd: string, wave: Wave, head: string) {
+  const root = await mkdtemp(join(cwd, ".ralph", "preview-"));
+  try {
+    const index = ["GIT_INDEX_FILE=" + join(root, "index"), "git"];
+    const opts = { cwd, timeoutMs: 120_000 };
+    await mustRun("env", [...index, "read-tree", "-i", "-m", "--aggressive", wave.head, head, wave.tree], opts);
+    if (await mustRun("env", [...index, "ls-files", "-u"], opts)) return null;
+    return await mustRun("env", [...index, "write-tree"], opts);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}

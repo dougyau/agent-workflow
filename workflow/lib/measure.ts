@@ -4,7 +4,7 @@ import * as Core from "./council-core.ts";
 
 type AgentInfo = { model?: { instanceId?: string }; thread?: { threadId: string } };
 type Entry = AgentInfo & { totalTokens?: number; kind: string; name?: string; options?: AgentInfo & { brief?: string }; brief?: string; result?: any };
-type Journal = { version: 2 | 3 | 4; runId: string; entries: Entry[] };
+type Journal = { version: 2 | 3 | 4 | 5; runId: string; entries: Entry[] };
 
 function event(entry?: Entry) {
   const brief = entry?.options?.brief ?? entry?.brief;
@@ -231,7 +231,7 @@ function usage(entries: Entry[], byProvider: boolean) {
 }
 
 export function measure({ version, runId, entries }: Journal) {
-  if (![2, 3, 4].includes(version) || !runId || !Array.isArray(entries)) throw new Error("Expected version, runId and entries");
+  if (![2, 3, 4, 5].includes(version) || !runId || !Array.isArray(entries)) throw new Error("Expected version, runId and entries");
   const steps = new Map<string, Entry>();
   const ids = new Set<number>();
   for (const entry of entries) {
@@ -246,12 +246,13 @@ export function measure({ version, runId, entries }: Journal) {
   const counts = cycles.flatMap(c => c.repairs === null ? [] : [c.repairs]);
   const reviews = cycles.flatMap(c => c.rounds);
   return {
-    ...(version === 4 ? { batches: {
-      committedTasks: ordered.filter(e => /^task-\d+-commit$/.test(e.name!)).length,
+    ...(version >= 4 ? { batches: {
+      committedTasks: ordered.filter(e => /^task-\d+-commit$/.test(e.name!)).reduce((sum, e) =>
+        sum + (steps.get(e.name!.replace(/-commit$/, "-integrate"))?.result?.length ?? 1), 0),
       reviewRounds: ordered.filter(e => /^(batch|final)-\d+-\d+-prepare$/.test(e.name!)).length,
       completedRepairs: ordered.filter(e => e.name!.endsWith("-repair-commit")).length,
     } } : {}),
-    version, cycles, usage: usage(ordered, version === 4), coveredCycles: counts.length,
+    version, cycles, usage: usage(ordered, version >= 4), coveredCycles: counts.length,
     coverage: {
       prepares: reviews.length, unchecked: reviews.filter(r => !r.checked).length,
       unprovenDelivery: reviews.filter(r => !r.delivered).length,

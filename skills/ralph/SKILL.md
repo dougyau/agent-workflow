@@ -1,17 +1,16 @@
 ---
 name: ralph
-description: Start the ralph loop, a durable T3 Code workflow that implements a spec one task at a time (planner, worker, gates, commit, batch review) in the thread's worktree or on its own branch and worktree. Use when the user requests Ralph or asks to run a spec through the Ralph loop. Also use to check on a run, pass it notes or findings, answer questions or resume it.
+description: Start the ralph loop, a durable T3 Code workflow that implements a spec in verified batches (planner, worker, gates, commit, batch review) in the thread's worktree or on its own branch and worktree. Use when the user requests Ralph or asks to run a spec through the Ralph loop. Also use to check on a run, pass it notes or findings, answer questions or resume it.
 ---
 
 # Ralph
 
-Ralph runs as a durable T3 Code workflow. V4 plans the backlog once,
-selects ready tasks in dependency order and replans on exceptions. Ralph
-commits each worker's change after its gates pass. Ralph groups up to
-six ordinary tasks in a batch—finishing ready ordinary tasks (preferring
-the same component) before switching to an independent high-risk task—and
-closes the batch at about 1,000 changed lines. Each plan reassesses pending
-tasks by the behavior they will change.
+Ralph runs as a durable T3 Code workflow. V5 prioritizes ready tasks on the
+longest dependency chain and replans on exceptions. The planner opts in
+independent components with `parallel: true`. One integrator runs gates on the
+combined edits and commits passing work. Ralph reviews up to six ordinary
+tasks together and closes the batch at about 1,000 changed lines. Each plan
+reassesses pending tasks by the behavior they will change.
 An ordinary worker can return `escalate` before a sensitive change. Ralph
 discards that attempt and retries the task in isolation after reviewing
 earlier commits. Escalated repairs return to planning. High-risk tasks get
@@ -85,7 +84,14 @@ t3 workflow start ralph --key <key> --input '<json>'
 - `--key` names the run. Starting again with the same key returns the same run,
   even after it ended. Use `<spec-id>-<n>` and a new `n` for a new run of the same
   spec. If the start command itself has to be repeated, reuse the key.
-- Only v4 is available. Continue an older backlog with a new run on the same worktree.
+- New runs use v5. Existing v4 runs resume on v4. Continue an older backlog
+  with a new key on the same worktree. V5 can run up to three isolated workers
+  for independent tasks, subject to capacity and quota. Leave temporary
+  worktrees to Ralph. The run branch is the source of integrated progress.
+  Count tasks at commit time. Work started during review may be discarded
+  when it conflicts with a repair. After cancellation, inspect any remaining
+  `.ralph-wave-*` worktrees from the run. Confirm workers have stopped and
+  preserve useful edits before removing those worktrees.
 - Input (JSON):
 
   | Field | Required | Meaning |
@@ -112,15 +118,15 @@ t3 workflow start ralph --key <key> --input '<json>'
   file (`readlink -f ~/.t3/workflows/ralph.ts`). Change models there unless
   the user asks for this run only.
 
-The default v4 worker uses medium effort through the first repair,
+The default worker uses medium effort through the first repair,
 then high for the second. High-risk tasks start at high. Gate retries keep the current effort. An explicit
 worker keeps its own settings. If an effort step pauses, check that the
 server has T3 0.1.16 or later with `t3 thread configure` before resuming.
 
 Keep `.ralph/briefs/` available for oversized instructions. The backlog is
 `.ralph/<spec-id>.backlog.json` in the worktree. Keep it when continuing
-a spec. V4 reviews committed ranges. For ignored deliverables, require
-explicit acceptance commands in the spec. V4 has no `reviewCachePaths`.
+a spec. Ralph reviews committed ranges. For ignored deliverables, require
+explicit acceptance commands in the spec. Ralph has no `reviewCachePaths`.
 
 ## Continuing a cancelled or partial run
 
@@ -148,7 +154,7 @@ confirm the worktree from the run's startup report or
 the file if needed. Preserve other entries, label hypotheses and name the
 relevant task or gate. Verify the addition and report the file path.
 
-Ralph 4 instructs each worker and the planner to read this file when they
+Ralph instructs each worker and the planner to read this file when they
 start. An agent already running may miss the update. The council does
 not automatically receive notes. Pass notes without restarting Ralph.
 If a finding needs a new task, tell the user it must wait for the planner
@@ -228,8 +234,7 @@ Read the result with `t3 workflow show <run> --json` (`run.result`):
 - `outcome`: `complete` (the final phase passed: acceptance, review and
   compliance, or a person explicitly accepted the listed deviations), or `partial` (cycles ran out). A run that a person stopped has
   status `stopped` instead.
-- `done`, `pending`, `obsolete`: task ids. Each done task is one commit on the
-  branch. A batch repair can add a separate commit.
+- `done`, `pending`, `obsolete`: task ids. Several done tasks may share a commit. A batch repair can add a separate commit.
 - `final`: the final review and compliance report
   (each obligation with its evidence) and `followUps`: real defects the reviews
   kept for later. If `final.acceptedBy` exists, report the authorization

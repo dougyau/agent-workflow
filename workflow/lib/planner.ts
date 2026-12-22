@@ -12,7 +12,7 @@ import { investigation, skills } from "./skills.ts";
 
 const Coverage = Schema.Struct({
   obligations: Schema.Array(Schema.Struct({ requirement: Schema.String, source: Schema.String, tasks: Schema.Array(Schema.String) })),
-  assignments: Schema.Array(Schema.Struct({ id: Schema.String, component: Schema.String, highRisk: Schema.Boolean })),
+  assignments: Schema.Array(Schema.Struct({ id: Schema.String, component: Schema.String, highRisk: Schema.Boolean, parallel: Schema.optional(Schema.Boolean) })),
   visual: Schema.Array(Schema.Struct({
     id: Schema.String, surface: Schema.Literals(["web", "tui", "desktop"]),
     references: Schema.optional(Schema.Array(Schema.String)),
@@ -124,12 +124,13 @@ export function applyPlan(backlog: B.Backlog, raw: any, specDigest: string, cycl
 }
 
 export function plan(cycle: number, setup: typeof Setup.Type, specPath: string, head: string, backlog: B.Backlog,
-  model: ModelChoice, reason: string, providerPrompts: boolean) {
+  model: ModelChoice, reason: string, providerPrompts: boolean, v5 = false) {
   return Effect.gen(function* () {
     const { worktree, specId, specDigest } = setup;
     const dir = join(worktree, ".ralph");
     const file = join(dir, `${specId}.plan.json`);
     const provider = providerPrompts ? model.instanceId : undefined;
+    const incremental = v5 && cycle > 1 && backlog.plan && backlog.specDigest === setup.specDigest;
     const brief = `Plan all work for ${specId}. Reason for planning: ${reason}
 Read the full spec at ${specPath} and the current backlog at ${B.fileOf(worktree, specId)}.
 Read all human notes, finalGaps, findings and relevant history. Check .ralph/notes.md if present.
@@ -141,6 +142,17 @@ Keep approved settings and checks intact. Never retry to erase a failure.
 Inspect the checkout as needed. Only write ${file}. Do not edit code, commit or delegate.
 Return { summary } after writing one complete JSON object to that file.
 
+${v5 ? `Mark an assignment parallel:true only for independent tracked edits in a fresh worktree.
+Use distinct components only for disjoint files. Keep benchmarks, GPU, metrics, shared resources,
+submodules, visual work, local fixtures and ignored outputs serial. Declare dependencies explicitly.
+The scheduler prioritizes the longest remaining chain. Use cheap focused task gates and put shared
+expensive checks at checkpoints or acceptance when the spec allows it. Do not weaken a required gate.` : ""}
+${incremental ? `For a local correction prefer a delta. Return delta:true, select, reason, changes and
+only changed plan fields. Omitted coverage, checkpoints and settings stay in force. Assignments
+for completed tasks drop automatically. Each supplied list replaces the whole field. Include all
+obligations, acceptance gates, visual scenes and checkpoints when replacing those lists. New tasks
+require full pending assignments and updated obligations. Preserve prior requirements and sources.
+Use a full plan for changes to existing acceptance commands or broad scope changes.` : ""}
 Write the selection fields defined below and add obligations, assignments, visual and optional checkpoints
 at the same top level. The schema describes the selection portion only.
 ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
@@ -154,9 +166,9 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(Selection))}
   For the same spec, respect discardedFindings even at closure. Cite new evidence, relevant code
   changes or increased impact to reopen one. A discard never waives a verified spec gap.
   Keep deferredMinors out of the plan unless finalGaps requests repair or new evidence changes their impact.
-- select: any ready task ID, or null if no pending tasks. The scheduler picks the first ready task
+- select: any ready task ID, or null if no pending tasks. ${v5 ? "Ralph chooses the longest dependency chain first." : `The scheduler picks the first ready task
   in backlog order, continuing an open ordinary batch with ready ordinary tasks (preferring the same
-  component) before switching to a highRisk task. Each task needs focused bash gates that leave git status unchanged.
+  component) before switching to a highRisk task.`} Each task needs focused bash gates that leave git status unchanged.
   Validate any required ignored outputs explicitly.
 - acceptance: full project checks that leave git status unchanged. guide: shared constraints. records: patterns for required outputs
   outside git. Use null to keep existing values. Acceptance is required now.
@@ -232,8 +244,26 @@ ${investigation("dispatcher", provider)}${skills([
         if (B.digest(await readFile(specPath, "utf8")) !== specDigest) throw new Error("Spec changed during planning.");
         try {
           const raw = JSON.parse(await readFile(file, "utf8"));
-          const applied = applyPlan(backlog, raw, specDigest, cycle);
+          const pending = new Set(backlog.tasks.filter(t => t.status === "pending").map(t => t.id));
+          const answer = incremental && raw.delta === true ? {
+            ...backlog.plan, assignments: backlog.plan!.assignments.filter(a => pending.has(a.id)),
+            guide: null, acceptance: null, ...raw,
+          } : raw;
+          const applied = applyPlan(backlog, answer, specDigest, cycle);
           if (!("error" in applied)) {
+            if (incremental && raw.delta === true) {
+              for (const old of backlog.acceptance ?? []) {
+                if (!applied.backlog.acceptance?.some(g => g.id === old.id && g.command === old.command &&
+                    g.cwd === old.cwd && g.timeoutMs === old.timeoutMs)) {
+                  return { error: "Delta changed or dropped acceptance gate: " + old.id };
+                }
+              }
+              for (const old of backlog.plan!.obligations) {
+                if (!applied.plan.obligations.some(o => o.requirement === old.requirement && o.source === old.source)) {
+                  return { error: "Delta dropped an obligation: " + old.requirement };
+                }
+              }
+            }
             for (const scene of applied.plan.visual) {
               for (const path of scene.references ?? []) {
                 const file = await stat(resolve(worktree, path)).catch(() => null);
