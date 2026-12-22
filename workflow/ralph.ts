@@ -1,5 +1,6 @@
 // V4 keeps its journal order. V5 schedules independent work before serial verification.
 // Start: t3 workflow start ralph --key <spec-id> --input '{"repo":"/abs/repo","spec":".ralph/plans/x.md"}'
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import * as B from "./lib/backlog.ts";
@@ -91,6 +92,7 @@ const ralph = (version: 4 | 5) => workflow(
           repo,
           specId,
           specText,
+          ...(version === 5 && payload.thread && payload.supervise !== false ? { commId: randomUUID() } : {}),
           supervised: Boolean(payload.thread && payload.supervise !== false),
           specDigest,
           worktree: worktree.path,
