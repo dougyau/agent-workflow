@@ -69,3 +69,15 @@ test("locked reusable gates share only within a verification and with matching l
     assert.deepEqual(reports.map(r => !!r.gates[0].reused), [false, true, false]);
   }
 });
+
+test("v7 reserves an idle host between otherwise independent checks", async t => {
+  const cwd = scratch(t);
+  const tasks = [
+    task("build", [{ id: "build", command: "sleep 0.1 && touch built" }]),
+    task("time", [{ id: "time", command: "test -f built && sleep 0.1 && touch measured" }]),
+    task("next", [{ id: "next", command: "test -f measured" }]),
+  ];
+  const reports = await checkTasks(cwd, tasks, true, tasks.map(({ id }) =>
+    ({ id, component: id, highRisk: false, exclusive: id === "time" ? ["idle-host"] : [] })), new Map(), undefined, true);
+  assert.deepEqual(reports.map(r => r.gates[0].status), ["pass", "pass", "pass"]);
+});

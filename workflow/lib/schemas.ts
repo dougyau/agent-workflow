@@ -114,9 +114,14 @@ const workerFields = {
   commitMessage: Schema.optional(Schema.String),
 };
 export const WorkerResult = Schema.Struct(workerFields);
-export const WorkerRequest = Schema.Struct({
+const requestFields = {
   ...workerFields,
   helpers: Schema.optional(Schema.Array(Schema.Struct({ goal: Schema.String, writes: Schema.Array(Schema.String) }))),
+};
+export const WorkerRequest = Schema.Struct(requestFields);
+export const WorkerRequestV7 = Schema.Struct({
+  ...requestFields,
+  probe: Schema.optional(Schema.Struct({ command: Schema.String, resources: Schema.Array(Schema.String) })),
 });
 
 export const SupervisorReply = Schema.Struct({
@@ -129,6 +134,8 @@ export const SupervisorReply = Schema.Struct({
 
 export const Setup = Schema.Struct({
   // Old journals must replay their original questions without new agent turns.
+  v7: Schema.optional(Schema.Boolean),
+  codegraph: Schema.optional(Schema.Boolean),
   poolId: Schema.optional(Schema.String),
   commId: Schema.optional(Schema.String),
   supervised: Schema.optional(Schema.Boolean),

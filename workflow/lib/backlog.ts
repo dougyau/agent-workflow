@@ -264,6 +264,7 @@ export const applySelection = (
   specDigest: string,
   cycle: number,
   problems: string[],
+  autoSelect = false,
 ): Backlog => {
   if (!selection.reason?.trim()) problems.push("selection needs a reason");
   if (backlog.specDigest !== specDigest && backlog.tasks.length > 0 && selection.changes.length === 0) {
@@ -341,6 +342,7 @@ export const applySelection = (
     }
   }
 
+  if (autoSelect) return next;
   const open = next.tasks.filter((task) => task.status === "pending");
   if (selection.select === null) {
     if (open.length > 0) {
@@ -521,12 +523,12 @@ export const fileOf = (worktree: string, specId: string) => join(worktree, ".ral
 /** What the run's agents learned about the repository, kept across tasks, cycles and runs in this worktree. */
 export const notesOf = (worktree: string) => join(worktree, ".ralph", "notes.md");
 
-export async function checkpoint(worktree: string, head: string, backlog: Backlog) {
+export async function checkpoint(worktree: string, head: string, backlog: Backlog, v7 = false) {
   const notes = await readFile(notesOf(worktree), "utf8").catch(error => {
     if (error.code !== "ENOENT") throw error;
     return "";
   });
-  return digest(JSON.stringify([head, notes, { ...backlog, checkpoint: undefined }]));
+  return (v7 ? "v7:" : "") + digest(JSON.stringify([head, notes, { ...backlog, checkpoint: undefined }]));
 }
 
 export const load = async (worktree: string, specId: string, specDigest: string): Promise<Backlog> => {

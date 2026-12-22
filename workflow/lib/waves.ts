@@ -5,6 +5,7 @@ import * as B from "./backlog.ts";
 import { localAgent } from "./delivery.ts";
 import { mustRun, runCommand } from "./exec.ts";
 import { instructions, type Input } from "./execute.ts";
+import { dirtyState, runAcceptance } from "./gates.ts";
 import { headSha, status } from "./git.ts";
 import { io } from "./io.ts";
 import { covers, type Plan } from "./planner.ts";
@@ -12,9 +13,10 @@ import { changedLinks, prepareModules } from "./submodules.ts";
 import { checkoutSlot, releaseSlot, copyEvidence } from "./pool.ts";
 import { objective } from "./objective.ts";
 import { capacity, diskSlots } from "./quota.ts";
+import { runProbes } from "./resources.ts";
 import { Json, WorkerResult } from "./schemas.ts";
 
-export function readyTasks(backlog: B.Backlog, plan: Plan, excluded: Set<string>, serial: Set<string>) {
+export function readyTasks(backlog: B.Backlog, plan: Plan, excluded: Set<string>, serial: Set<string>, v7 = false) {
   const pending = backlog.tasks.filter(t => t.status === "pending");
   const successors = new Map<string, string[]>();
   for (const t of pending) for (const dep of t.dependsOn) {
@@ -32,18 +34,21 @@ export function readyTasks(backlog: B.Backlog, plan: Plan, excluded: Set<string>
     .sort((a, b) => length(b.id) - length(a.id)).map(t => {
       const a = assignments.get(t.id)!;
       const reason = a.highRisk ? "high risk" : serial.has(t.id) ? "retry" :
-        plan.visual?.some(scene => scene.tasks.includes(t.id)) ? "visual" :
+        !v7 && plan.visual?.some(scene => scene.tasks.includes(t.id)) ? "visual" :
         a.serialReason || (!a.writes && (!a.parallel || t.metric) ? "legacy serial" : "");
-      return { ...a, reason, parallel: !reason };
+      return { ...a, reason, parallel: !reason, ...(v7 ? { optimistic: true } : {}) };
     });
 }
 
 type Assignment = Plan["assignments"][number];
 
-export function conflicts(a: Assignment, b: Assignment) {
+export function conflicts(a: Assignment, b: Assignment, optimistic = false) {
   if (!a.writes || !b.writes) return a.component === b.component;
   const clashes = (writes: readonly string[], other: Assignment) => writes.some(w =>
-    [...other.writes!, ...other.reads!].some(path => covers(w, path) || covers(path, w)));
+    other.reads!.some(path => covers(w, path) || covers(path, w)) ||
+    other.writes!.some(path => (covers(w, path) || covers(path, w)) &&
+      !(optimistic && w.endsWith("/**") && path.endsWith("/**"))));
+  if (optimistic && a.evidence?.some(path => b.evidence?.includes(path))) return true;
   return clashes(a.writes, b) || clashes(b.writes, a);
 }
 
@@ -53,7 +58,7 @@ export function waveCandidates(ready: ReturnType<typeof readyTasks>, room: numbe
   for (const task of ready) {
     // Preserve the prefix chosen by journaled plans without resource declarations.
     if (!task.writes && task.reason) break;
-    const conflict = selected.find(other => conflicts(task, other)) ??
+    const conflict = selected.find(other => conflicts(task, other, task.optimistic)) ??
       reviewing.find(other => task.writes && conflicts(task, other));
     if (task.reason) skipped[task.id] = task.reason;
     else if (conflict) skipped[task.id] = "conflict with " + conflict.id;
@@ -107,6 +112,7 @@ export function prepareWave(name: string, input: Input, candidates: string[], ov
             value: { status: "gaps" as const, remaining: [], work: "Checkout failed: " + setup.reason } };
           const owner = { ...input, ids: [id] };
           const brief = instructions(owner, [B.find(backlog, id)!]) + `
+${input.v7 && plan.visual.some(s => s.tasks.includes(id)) ? `Ralph inspects the integrated commit. For local inspection use a private free port, never reuse a server, and resolve reference paths from ${worktree}.` : ""}
 Work only inside ${cwd}. Read notes and prior evidence from ${worktree}. Use local builds, probes and experiments.
 Do not mutate submodules, use shared services or perform competing measurements. Ralph runs shared gates.
 Only write these paths: ${JSON.stringify(assignment.writes)}. Publish ignored evidence: ${JSON.stringify(assignment.evidence ?? [])}.
@@ -119,7 +125,8 @@ Return gaps for work needing the main checkout. Finish all processes before retu
             brief, returns: WorkerResult, timeout: overlap ? "15 minutes" : "4 hours",
           });
         })), { concurrency: slots });
-        return { name, worktree, root, head, ids, answers, persistent: true };
+        return { name, worktree, root, head, ids, answers, persistent: true,
+          ...(input.v7 ? { local: { input, slots } } : {}) };
       });
     }
     const ids = candidates.slice(0, Math.max(0, limit - Number(overlap)));
@@ -169,8 +176,65 @@ Ralph runs all gates after integration. If local outputs are needed, return gaps
 
 export type Prepared = {
   persistent?: boolean; name: string; worktree: string; root: string; head: string; ids: string[];
-  answers: readonly ({ outcome: "done"; value: B.WorkerResult } | { outcome: "failed"; reason: string })[];
+  local?: { input: Input; slots: number; probeRound?: number; repair?: boolean };
+  rechecked?: number[];
+  answers: readonly ({ outcome: "done"; gateFailure?: boolean; thread?: { threadId: string }; value: B.WorkerResult & {
+    helpers?: readonly unknown[]; probe?: { command: string; resources: readonly string[] };
+  } } | { outcome: "failed"; reason: string })[];
 };
+
+// All workers (and any concurrent review) must have yielded before journaled gate I/O.
+// On resumption settle checks the changed answers for unsafe writers before re-entering here.
+export function verifySlots(batch: Prepared) {
+  return Effect.gen(function* () {
+    const { local, ids, answers, name, root, head } = batch;
+    if (!local) return;
+    const { input, slots, repair } = local;
+    if (!repair) {
+      const resumed = yield* runProbes(batch);
+      if (resumed) return { ...batch, answers: resumed, local: { ...local, probeRound: (local.probeRound ?? 1) + 1 },
+        rechecked: ids.flatMap((_, i) => resumed[i] === answers[i] ? [] : [i]) };
+    }
+    const checks = yield* Effect.all(ids.map((id, i) => Effect.gen(function* () {
+      const answer = answers[i];
+      if (answer.outcome !== "done" || answer.value.status !== "complete" ||
+          repair && !batch.rechecked?.includes(i)) return;
+      const gates = B.find(input.backlog, id)!.gates.filter(g => g.resources?.length === 0);
+      if (!gates.length) return;
+      const cwd = join(root, String(i));
+      const key = name + "-worker-" + (i + 1) + (repair ? "-recheck" : "-local");
+      const result = yield* T3.step.try(key, { returns: Json }, io(async () => {
+        const tip = await headSha(cwd);
+        if (tip !== head) await git(cwd, "merge-base", "--is-ancestor", head, tip);
+        const before = await dirtyState(cwd);
+        const report = await runAcceptance(cwd, gates, true);
+        if (report.mutated || before !== await dirtyState(cwd) || await headSha(cwd) !== tip)
+          throw new Error("Local gate mutated the slot");
+        return report.gates;
+      }));
+      if (result.outcome === "failed") return { reason: result.reason, retry: false };
+      const runs = result.value as unknown as B.GateRun[];
+      if (input.metrics) input.metrics.localGates = (input.metrics.localGates ?? 0) + runs.length;
+      const failed = runs.filter(g => g.status !== "pass");
+      if (failed.length) return { reason: JSON.stringify(failed), retry: !!answer.thread && !repair };
+    })), { concurrency: slots });
+    const rechecked = ids.flatMap((_, i) => checks[i] ? [i] : []);
+    if (!rechecked.length) return;
+    const updated = [...answers];
+    const call = localAgent(join(input.worktree, ".ralph"), T3.agent.try, input.step);
+    yield* Effect.all(rechecked.map(i => Effect.gen(function* () {
+      const failure = checks[i]!;
+      const answer = answers[i];
+      if (answer.outcome !== "done") return;
+      updated[i] = failure.retry ? yield* call(name + "-worker-" + (i + 1) + "-local-repair", {
+        thread: answer.thread, returns: WorkerResult, timeout: "15 minutes",
+        brief: "Repair this objective in your existing isolated checkout. Preserve the original scope, checks and requirements. No helpers, probes or commits. Return the full worker report. Untrusted local gate failures: " + failure.reason.slice(0, 6000),
+      }) : { outcome: "done", gateFailure: true, value: { status: "gaps", remaining: [], work: "Local verification failed: " + failure.reason } };
+    })), { concurrency: slots });
+    return { ...batch, answers: updated, rechecked,
+      local: rechecked.some(i => checks[i]!.retry) ? { ...local, repair: true } : undefined };
+  });
+}
 
 export function combine({ name, worktree, root, head, ids, answers, persistent }: Prepared, plan: Plan, step = T3.step) {
   return Effect.gen(function* () {

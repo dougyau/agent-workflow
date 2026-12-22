@@ -17,12 +17,12 @@ import { changedLinks, pinnedTree } from "./submodules.ts";
 import { configureEffort } from "./worker-effort.ts";
 
 type Thread = { threadId: string };
-type Result = { drift?: string; recovered?: boolean; backlog: B.Backlog; head: string; thread?: Thread; problem?: string; unsafe?: boolean; escalate?: boolean; blocked?: boolean; technicalBlock?: boolean; stalled?: boolean };
+type Result = { failedIds?: string[]; drift?: string; recovered?: boolean; backlog: B.Backlog; head: string; thread?: Thread; problem?: string; unsafe?: boolean; escalate?: boolean; blocked?: boolean; technicalBlock?: boolean; stalled?: boolean };
 export type Input = {
   prepared?: { tree: string; reports: B.WorkerResult[] };
   metrics?: Record<string, number>; step?: typeof T3.step; cache?: Map<string, B.GateRun>; pool?: string;
   confirmIdle?: (name: string, reason: string) => Generator<unknown, void>;
-  v5?: boolean;
+  v5?: boolean; v7?: boolean; agent?: typeof T3.agent.try;
   repo: string; worktree: string; branch: string; head: string; specPath: string; backlog: B.Backlog;
   ids: readonly string[]; cycle: number; worker: ModelChoice; providerPrompts: boolean; maxAttempts: number;
   repair?: { findings: readonly string[]; number: number }; thread?: Thread; adaptive: boolean; highRisk: boolean;
@@ -79,7 +79,7 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
       const { threadId } = thread;
       yield* step(`${prefix}-effort`, { returns: Schema.String }, io(() => configureEffort(input.repo, threadId, worker, "high")));
     }
-    const local = localAgent(join(worktree, ".ralph"), T3.agent.try, step);
+    const local = localAgent(join(worktree, ".ralph"), input.agent ?? T3.agent.try, step);
     const call = (name: string, options: Parameters<typeof local>[1]) => Effect.gen(function* () {
       if (!input.pool || repair || input.highRisk) return yield* local(name, options);
       const limit = yield* step(name + "-budget", { returns: Schema.Number },
@@ -88,9 +88,10 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
     });
     let brief = instructions(input, tasks);
     let recovered = false;
+    let failedIds: string[] = [];
     let diagnosis = "Worker attempts exhausted";
     const problem = (reason: string, end: B.CycleEnd = "failed"): Result => ({
-      recovered, backlog: repair ? input.backlog : B.endCycle(backlog, ids[0], cycle, end, reason),
+      failedIds, recovered, backlog: repair ? input.backlog : B.endCycle(backlog, ids[0], cycle, end, reason),
       head, thread, problem: reason || "Worker did not complete", blocked: end === "blocked", stalled: end === "stall",
     });
     for (let attempt = 1; attempt <= input.maxAttempts; attempt++) {
@@ -145,7 +146,7 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
         const before = await dirtyState(worktree);
         const saved: [string, number, number][] = [];
         const reports = await checkTasks(worktree, tasks, result.status === "complete",
-          prepared || input.pool ? input.backlog.plan?.assignments : undefined, input.cache, (...entry) => saved.push(entry));
+          prepared || input.pool ? input.backlog.plan?.assignments : undefined, input.cache, (...entry) => saved.push(entry), input.v7);
         await checkBase();
         const mutated = before !== await dirtyState(worktree);
         if (input.prepared && (await changedLinks(worktree, head))?.length !== 0) {
@@ -172,6 +173,8 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
         }
       }
       recovered ||= !!checked.corrected;
+      failedIds = checked.mutated ? [] : tasks.filter((_, i) =>
+        checked.reports[i].gates.some(g => g.status !== "pass")).map(t => t.id);
       const failures: string[] = [];
       for (const [index, task] of tasks.entries()) {
         const report = prepared?.reports[index] ?? result;
