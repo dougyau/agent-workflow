@@ -475,6 +475,7 @@ test("Ralph closes at 1,000 lines or six tasks and isolates a worker escalation 
   };
   const solo = { blocked: false, summary: "OK", findings: [], followUps: [] };
   const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
+    "planner-1-optimize": { updates: [] },
     "planner-1": () => {
       writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
         changes: ids.map(id => ({ kind: "add", reason: "Greeting", task: { ...task, id,
@@ -591,6 +592,7 @@ test("Ralph finishes ready ordinary tasks across components before switching to 
     return { status: "complete", work: file, remaining: [] };
   };
   const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
+    "planner-1-optimize": { updates: [] },
     "planner-1": () => {
       writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
         changes: ids.map(id => ({ kind: "add", reason: "Greeting", task: { ...task, id,
@@ -907,7 +909,7 @@ test("supervisor priority, hold and late findings survive replay without repeati
     writeFileSync(join(worktree, id), id);
     return { status: "complete", work: id, remaining: [] };
   };
-  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", thread: "origin", review: false }, {
+  const run = harness(await loadWorkflow("../ralph.ts", 6), { repo, worktree, spec: "hello.md", thread: "origin", review: false }, {
     "planner-1": () => plan({
       changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
       acceptance: tasks.flatMap(t => t.gates), guide: null, reason: "Greeting", select: "a",
@@ -1290,7 +1292,7 @@ test("v6 resumes a valid plan, delegates, integrates evidence and reuses slots u
   git("worktree", "add", "-q", "-b", "greeting", worktree);
   appendFileSync(join(repo, ".git/info/exclude"), "\nproof.txt\nwarm\n");
   writeFileSync(join(repo, "hello.md"), "Greeting");
-  const definition = await loadWorkflow("../ralph.ts");
+  const definition = await loadWorkflow("../ralph.ts", 6);
   assert.equal(definition.version, 6);
   const input = { repo, worktree, spec: "hello.md", review: false };
   const ids = ["a", "b", "c", "d"];
@@ -1372,3 +1374,90 @@ for (const cleared of [true, false]) {
     if (!cleared) assert.match(result.stopped, /setup failed.*ENOENT/);
   });
 }
+
+test("v7 dispatches six owners while reporting and repairs one failed slot before integration", async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const workflow = await loadWorkflow("../ralph.ts");
+  assert.equal(workflow.version, 7);
+  const ids = ["a", "b", "c", "d", "e", "f"];
+  const slots = new Map<string, string>();
+  let reporting = false;
+  const started = Promise.withResolvers<void>();
+  const run = harness(workflow, { repo, worktree, spec: "hello.md", review: false, thread: "origin" }, {
+    "planner-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+        changes: ids.map(id => ({ kind: "add", reason: id, task: { ...task, id,
+          gates: [{ id, command: "grep -qx ok " + id, resources: [] }] } })),
+        acceptance: [{ id: "all", command: "cat a b c d e f" }], reason: "Greeting", visual: [],
+        obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
+        assignments: ids.map(id => ({ id, component: "app", highRisk: false, reads: [], exclusive: [], writes: [id] })),
+      }));
+      return { summary: "ready" };
+    },
+    "progress-plan": async () => {
+      reporting = true;
+      await started.promise;
+      return "ok";
+    },
+    ...Object.fromEntries(ids.map((id, i) => ["wave-1-worker-" + (i + 1), ({ workspace }) => {
+      const cwd = workspace.worktreePath;
+      slots.set(id, cwd);
+      writeFileSync(join(cwd, id), id === "b" ? "broken" : "ok");
+      if (slots.size === 6) started.resolve();
+      return { status: "complete", work: id, remaining: [] };
+    }])),
+    "wave-1-worker-2-local-repair": ({ thread }) => {
+      assert.equal(thread.threadId, "wave-1-worker-2");
+      writeFileSync(join(slots.get("b")!, "b"), "ok");
+      return { status: "complete", work: "fixed b", remaining: [] };
+    },
+    "final-6-1-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
+      { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "all six" },
+    ] },
+    "progress-end": "ok",
+  }, true);
+  run.journal.set("wave-1-capacity", 6);
+  run.journal.set("wave-1-disk", 6);
+  await run.run({ after: "wave-1-combine" });
+  assert.ok(reporting);
+  assert.equal(new Set(slots.values()).size, 6);
+  assert.equal((await run.run()).outcome, "complete");
+  assert.equal(git("rev-list", "--count", "main..greeting"), "1");
+  for (const id of ids) assert.equal(readFileSync(join(worktree, id), "utf8"), "ok");
+  assert.equal(git("worktree", "list").includes(".ralph/worktrees"), false);
+});
+
+test("v7 isolates all failed owners when integrated gates stall together", async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const ids = ["a", "b", "c", "d"];
+  const edit = (id: string) => ({ workspace }) => {
+    writeFileSync(join(workspace.worktreePath, id), id);
+    return { status: "complete", work: id, remaining: [] };
+  };
+  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", maxAttempts: 5 }, {
+    "planner-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+        changes: ids.map(id => ({ kind: "add", reason: id, task: { ...task, id,
+          gates: [{ id, command: id === "c" || id === "d" ? "test -f missing" : "test -f " + id }] } })),
+        acceptance: [{ id: "all", command: "cat a b c d" }], reason: "Greeting", visual: [],
+        obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
+        assignments: ids.map(id => ({ id, component: "app", highRisk: false, reads: [], exclusive: [], writes: [id] })),
+      }));
+      return { summary: "ready" };
+    },
+    "wave-1-worker-1": edit("a"), "wave-1-worker-2": edit("b"), "wave-1-worker-3": edit("c"),
+    "wave-1-worker-4": edit("d"),
+    ...Object.fromEntries([2, 3, 4].map(n => ["task-1-worker-" + n, { status: "complete", work: "retry", remaining: [] }])),
+    "wave-2-worker-1": edit("a"), "wave-2-worker-2": edit("b"),
+  });
+  run.journal.set("wave-1-capacity", 4);
+  run.journal.set("wave-2-capacity", 3);
+  await run.run({ after: "wave-2-combine" });
+  assert.deepEqual(run.journal.get("wave-2-combine").ids, ["a", "b"]);
+});

@@ -2,18 +2,29 @@ import { covers, validResource } from "./planner.ts";
 import { join } from "node:path";
 import { activeProcess, localAgent, unsafeRetry } from "./delivery.ts";
 import type { Input } from "./execute.ts";
-import { WorkerRequest, WorkerResult } from "./schemas.ts";
+import { probeBrief, probeKeys, runProbes } from "./resources.ts";
+import { WorkerRequest, WorkerRequestV7, WorkerResult } from "./schemas.ts";
 
 // The owner yields its permit before helpers start. Only Ralph launches children.
 export function objective(name: string, input: Input, cwd: string, brief: string, limit: number,
   options: Parameters<typeof T3.agent.try>[1]) {
   return Effect.gen(function* () {
     const call = localAgent(join(input.worktree, ".ralph"), T3.agent.try, input.step);
-    const first = yield* call(name, { ...options, returns: WorkerRequest, brief: brief + (limit > 1 ?
+    const owner = input.agent ? localAgent(join(input.worktree, ".ralph"), input.agent, input.step) : call;
+    const returns = input.v7 ? WorkerRequestV7 : WorkerRequest;
+    const first = yield* owner(name, { ...options, returns, brief: brief + (input.v7 ? probeBrief(probeKeys(input)) : "") + (limit > 1 ?
       `\nYou own the full objective. If it saves time, return status continue with helpers (up to ${limit - 1}
 independent {goal,writes} requests). Use [] for read-only and disjoint subsets of assigned writes for edits.
 Stop all commands before yielding. Ralph waits for them and resumes you to verify and consolidate.` : "") });
-    if (first.outcome !== "done" || first.value.status !== "continue" || !first.value.helpers?.length || limit <= 1) return first;
+    const finish = (answer: typeof first) => Effect.gen(function* () {
+      if (input.v7 && cwd === input.worktree && answer.outcome === "done" && answer.value.probe) {
+        const resumed = yield* runProbes({ name, ids: [...input.ids], answers: [answer], root: cwd, local: { input, slots: 1 } });
+        if (resumed) return resumed[0];
+      }
+      return answer;
+    });
+    if (first.outcome !== "done" || first.value.status !== "continue" || !first.value.helpers?.length ||
+        first.value.probe || limit <= 1) return yield* finish(first);
     const report = JSON.stringify([first.value.work, first.value.remaining, first.value.handoff]);
     if (activeProcess(report)) {
       if (!input.confirmIdle) return { outcome: "failed" as const, reason: "Process still running before delegation" };
@@ -51,9 +62,10 @@ Preserve peers' edits. ${writes.length ? "Only edit " + JSON.stringify(writes) :
       if (!input.confirmIdle) return { outcome: "failed" as const, reason: "Helper may still be running" };
       yield* input.confirmIdle(name + "-helpers-idle", ambiguous.join("\n"));
     }
-    return yield* call(name + "-consolidate", { thread: first.thread, returns: WorkerResult, timeout: options.timeout,
+    const consolidated = yield* call(name + "-consolidate", { thread: first.thread, returns: input.v7 ? WorkerRequestV7 : WorkerResult, timeout: options.timeout,
       brief: "Verify helper work, finish outstanding scope yourself and report the whole objective. No further delegation. Results: " +
         JSON.stringify(results.map((r, i) => ({ goal: requests[i].goal, result: r.outcome === "done" ? r.value : r.reason }))) +
         " Complete any requested goals absent from these results yourself." });
+    return yield* finish(consolidated);
   });
 }

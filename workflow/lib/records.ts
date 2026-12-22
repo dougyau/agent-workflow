@@ -26,6 +26,23 @@ export const patternsProblems = (patterns: ReadonlyArray<string>): string[] => [
 const nameRegex = (segment: string) =>
   new RegExp(`^${segment.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")}$`);
 
+// Match a planned file before it exists, with the same segment rules as matchRecords.
+export function recordCovers(pattern: string, path: string) {
+  const names = path.split("/");
+  let offsets = new Set([0]);
+  const segments = pattern.split("/");
+  for (const [index, segment] of segments.entries()) {
+    if (segment === "**") {
+      if (index === segments.length - 1) return [...offsets].some(i => i < names.length);
+      for (const offset of offsets) if (offset < names.length - 1) offsets.add(offset + 1);
+    } else {
+      const match = nameRegex(segment);
+      offsets = new Set([...offsets].filter(i => i < names.length && match.test(names[i])).map(i => i + 1));
+    }
+  }
+  return offsets.has(names.length);
+}
+
 /** Files under `cwd` matching any pattern: `*` and `?` within a name, `**` for any number of folders. */
 export const matchRecords = async (cwd: string, patterns: ReadonlyArray<string>) => {
   const found = new Set<string>();

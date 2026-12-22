@@ -75,12 +75,22 @@ async function snapshot(cwd: string) {
 
 export async function checkTasks(worktree: string, tasks: readonly NewTask[], complete: boolean,
   assignments?: import("./planner.ts").Plan["assignments"], cache?: Map<string, GateRun>,
-  remember?: (key: string, task: number, gate: number) => void) {
+  remember?: (key: string, task: number, gate: number) => void, v7 = false) {
   const resources = tasks.map(t => assignments?.find(a => a.id === t.id)?.exclusive);
   const serial = resources.some(keys => !keys);
   const owners = new Map<string, Promise<unknown>>();
+  // idle-host must drain even lock-free work and fence later commands in this batch.
+  const active = new Set<Promise<unknown>>();
   function reserve<T>(keys: readonly string[], command: () => Promise<T>) {
-    const run = Promise.all(keys.map(k => owners.get(k))).then(command);
+    const exclusiveHost = v7 && keys.includes("idle-host");
+    const waits = exclusiveHost ? [...active] : keys.map(k => owners.get(k));
+    if (v7 && !exclusiveHost) waits.push(owners.get("idle-host"));
+    const run = Promise.all(waits).then(command);
+    if (v7) {
+      active.add(run);
+      const release = () => active.delete(run);
+      run.then(release, release);
+    }
     for (const key of keys) owners.set(key, run);
     return run;
   }

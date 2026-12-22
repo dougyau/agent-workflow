@@ -11,7 +11,7 @@ A `git pull` updates already linked skills and workflows.
 Rerun `scripts/install.sh` to link new skills, workflows or agent directories.
 
 1. **Check the requirements.** `t3 --version` must work (T3 Code 0.1.16 or
-   later). For Ralph v6, use a build with `T3.step.try` such as
+   later). For Ralph v6 and v7, use a build with `T3.step.try` such as
    T3 Code 0.1.17. Ralph uses Git 2.45+
    for offline submodule preparation. `t3 workflow list` must not say "Workflows are off"; if it does, ask
    the user to turn on **Settings → Labs → Workflows** in T3 Code. Do not edit
@@ -148,7 +148,7 @@ plan mode, such as Pi.
 
 ### `ralph`: the ralph loop
 
-**Ralph v6** is the default. Existing v4 and v5 runs resume on the version
+**Ralph v7** is the default. Existing v4, v5 and v6 runs resume on the version
 that started them. Start a new run on the same worktree to
 continue a saved backlog. V2 and v3 journals remain readable by the
 measurement tool, but cannot be resumed.
@@ -174,29 +174,36 @@ t3 workflow start ralph --key <spec-id> \
 - To continue a cancelled run, inspect any uncommitted work first. Start a
   **new key** with the same spec and clean linked worktree, keeping the original
   backlog. Ralph checks that the base and completed commits belong to the
-  branch history. V6 can reuse a saved plan when HEAD, spec, notes and backlog
-  still match its checkpoint and no final gaps remain. Otherwise it replans.
+  branch history. V6 and v7 can reuse a saved plan when HEAD, spec, notes
+  and backlog still match its checkpoint and no final gaps remain. Otherwise
+  Ralph replans.
   For a paused run, [diagnose the failed step](skills/ralph/SKILL.md#paused-runs)
   before resuming its journal.
 
-#### Scheduling in v6
+#### Scheduling in v7
 
-The planner defines independently verifiable objectives. Each worker decides
-how to meet its objective. Ralph scans ready tasks in longest-chain order and
-can schedule a compatible group ahead of a serial task. Declare significant
-shared inputs in `reads` and every edited file in `writes`. Use exact relative
-paths or directory prefixes ending in `/**`. Logical names can supplement
-paths. Shared reads are safe. Overlapping writes or a write to another
-worker's input prevent concurrent edits. Use dependencies for ordering.
-Use `serialReason` when implementation needs the run checkout or has no
-writes. High-risk and visual tasks remain isolated.
+The planner defines independently verifiable objectives. Workers decide
+how to meet them. Ralph chooses ready tasks in longest-chain order. Use
+`dependsOn` when a task needs another task's result. Declare critical shared
+inputs in `reads` and authorized edit scopes in `writes`. Use exact relative
+paths or directory prefixes ending in `/**`. Shared reads are safe. Two
+workers can share a directory scope in isolated checkouts. A claim on
+a specific file blocks another worker from claiming it, even through a
+directory scope. Writes also conflict with another worker's declared inputs.
+Ralph checks the actual changed files against the scopes and each other
+before integration.
+
+Use `serialReason` for work that cannot run in isolation or has no declared
+writes. A shared verification step alone does not require serial execution.
+High-risk work stays isolated. V7 can implement independent visual changes
+together and inspect them on the integrated commit.
 
 Ralph queues up to six compatible objectives. As a slot opens, another
 queued worker can start. Ralph still collects the group's results before
 integration. Each detached checkout under `.ralph/worktrees/<poolId>/`
-belongs to this run. V6 resets tracked files between objectives and can
+belongs to this run. Ralph resets tracked files between objectives and can
 retain ignored build caches. Local builds and probes are allowed there.
-Put shared checks and measurements in gates.
+Put required shared checks and measurements in gates.
 
 A worker can request helpers through Ralph when capacity allows. Helpers share
 the worker's checkout. They can investigate read-only or edit disjoint parts
@@ -205,8 +212,10 @@ owner to verify and consolidate their work. Helpers use spare capacity within
 the execution budget. Workers must not launch other agents directly.
 
 To return an ignored file, list its exact relative path in the assignment's
-`evidence` and `writes` and the plan's `records`. Use regular files up to
-10,000,000 bytes each. Ralph copies the declared outputs into the run
+`evidence`. In v7 Ralph adds the file to `writes` and checks that a pattern
+in `records` covers it. V6 requires the same literal path in all three
+lists. Use regular files up to 10,000,000 bytes each.
+Ralph copies the declared outputs into the run
 checkout for validation. Keep explicit acceptance gates for these outputs.
 
 Each assignment lists `exclusive` resource names for validation. Two workers
@@ -215,6 +224,14 @@ narrow its reservation with `resources`, a subset of `exclusive`. Use `[]`
 only for independent commands. For idle-host measurements, give every
 competing check the same key. Reservations depend on consistent names within
 the run. They cannot exclude unrelated processes on the host.
+
+When a worker needs a shared resource to investigate a change, the v7
+owner can return `status: "continue"` with a `probe` instead of helpers.
+Give the foreground Bash `command` and a nonempty list of `resources`
+from `exclusive`. The reserved key `idle-host` excludes all other probes
+in the run. Ralph runs up to three probes per owner in its checkout, with
+a 15-minute timeout each. It returns the result to the owner. A probe
+cannot replace a required gate.
 
 Set `reusable: true` only on deterministic, read-only task gates. Gates with
 identical resource locks can share a result within one verification. Inputs must be tracked sources and a fixed environment.
@@ -244,10 +261,11 @@ clean submodule matches the base and all other edits match the candidate.
 It reports recovery to the originating thread. Unresolved verification
 drift preserves the checkout and opens a retry or stop decision.
 
-One integrator checks the combined change in the run checkout and commits
-passing tasks together. A task that repeats a check after changing state
-runs it again. Overlapping edits retry serially. A worker repairs failed
-checks on the combined edits before Ralph falls back to individual tasks.
+In v7, task gates with explicit `resources: []` can run in the worker
+checkout before integration. If a gate fails, Ralph can send that worker
+one repair request while retaining the other results. One integrator checks the
+combined change in the run checkout and commits passing tasks together.
+If a combined failure persists, Ralph can retry tasks separately.
 
 Gate and metric shells prefer the Cargo shim at
 `$HOME/.local/share/mbx/bin/cargo` when it is executable. This lets plain
@@ -255,15 +273,14 @@ Gate and metric shells prefer the Cargo shim at
 Without the shim Ralph keeps the login shell's PATH.
 
 CPU, load, free memory and disk space bound concurrency. With fresh T3 quota
-data, v6 allows up to six execution agents below 50% usage, two from 50%
+data, v6 and v7 allow up to six execution agents below 50% usage, two from 50%
 and one from 80%. Unknown quota caps concurrency at two. A solo review can use one slot
 while workers prepare the next batch. The review waits for these workers
 before repairs, with a 15-minute timeout per concurrent worker. Ralph reapplies
 compatible edits after repairs and reruns gates on the new base. Final acceptance and compliance still run on the integrated branch.
 
-The planner can return a validated delta on the same spec. When the supervisor
-confirms a decision is local, independent components can finish before Ralph
-asks the user. Global or unsafe stops cannot be deferred.
+When the supervisor confirms a decision is local, independent components can
+finish before Ralph asks the user. Global or unsafe stops cannot be deferred.
 
 #### Planning, batches and review
 
@@ -272,8 +289,19 @@ asks the user. Global or unsafe stops cannot be deferred.
    validates the plan after each submission, including corrections.
    The planner maps spec obligations to tasks, dependencies, observable
    results and gates. It identifies components, high-risk tasks and acceptance
-   commands that can run early. Ralph checks the map. V4 selects ready tasks in backlog order. A blocked task, exhausted repairs or a final gap
-   can bring the planner back.
+   commands that can run early. Ralph checks the map. V4 selects ready tasks
+   in backlog order. A blocked task, exhausted repairs or a final gap can
+   bring the planner back.
+
+   V7 gives the planner pending work and summaries of completed tasks.
+   The full spec and backlog remain available. When the checkout has a
+   CodeGraph index, Ralph asks the planner to use it first to locate code
+   and callers.
+   With a prior plan for the same spec, even the first cycle can use
+   `delta: true`. Omitted fields carry forward and each supplied list
+   replaces the previous list. Ralph can ask once for a better grouping
+   when conflicts or serial assignments leave ready work waiting.
+
 2. A worker implements one task. Ralph runs its gates and commits passing
    work. New plans group up to six ordinary tasks and close the batch after a commit
    brings the cumulative diff to 1,000 changed lines or more.
@@ -304,10 +332,11 @@ asks the user. Global or unsafe stops cannot be deferred.
    require neither synthesis nor repair. One worker handles the batch's
    accepted findings together. Ralph reruns the affected gates and gives
    the reviewer the repair diff to check.
-   For UI work the planner maps each reference or interaction to tasks in
-   `visual` with a stable ID, surface (`web`, `tui`, `desktop`) and scenario.
-   Ralph checks that listed reference files exist and are nonempty. The planner
-   and inspector check which states they show. For uncovered states the inspector
+   For visible changes and explicit visual requirements, the planner maps
+   each reference or interaction to tasks in `visual` with a stable ID,
+   surface (`web`, `tui`, `desktop`) and scenario.
+   Ralph checks that listed reference files exist and are nonempty. The
+   inspector checks which states they show. For uncovered states the inspector
    checks fresh captures against observable requirements. Missing comparisons
    required by the spec or user still block closure. Waiting notifications include
    the full reason alongside the short title.
@@ -378,7 +407,9 @@ fixed. Defaults are `maxAttempts: 3` per task, `maxRepairs: 2` per batch and
 a growing cycle budget of two per task plus three unless `maxCycles` is
 set. With `review: false`, acceptance and compliance still run.
 Pass `thread` for visual progress in T3 and read-only investigation of worker
-blocks. The thread checks the source of any claimed approval requirement and
+blocks. In v7 the first worker can start while the thread renders the plan.
+Steering sent after dispatch takes effect at a later safe point.
+The thread checks the source of any claimed approval requirement and
 can replan diagnosis of failed tests without relaxing checks. Ralph snapshots
 declared records from unsuccessful attempts except risk escalations under
 `.ralph/attempt-*/` before restoring the checkout. The usual record size
@@ -387,7 +418,7 @@ blocked task or per verification category on a commit. Ralph can repeat
 verification or send a diagnosis to the planner. Unresolved conflicts,
 exceptions and uncertain decisions go to **Needs you**. Set `supervise: false`
 for notifications only. Older journals retain their original decision flow.
-V6 also records failures of supervised operations in the journal. The
+V6 and v7 record failures of supervised operations in the journal. The
 originating thread can propose one retry after verifying safe recovery.
 Ralph checks the incident ID, reason and evidence. When the issue persists,
 the reply is missing or the operation is unsafe to retry automatically, Ralph
@@ -397,7 +428,7 @@ the workflow, the supervisor cannot act inside the paused run. Check the
 journal and follow the [recovery procedure](skills/ralph/SKILL.md#paused-runs)
 from the originating thread.
 
-#### Steering a supervised v5 or v6 run
+#### Steering supervised runs from v5 onward
 
 Use [the supervisor procedure](skills/ralph/SKILL.md#steer-an-active-run)
 to append `finding`, `replan`, `prioritize` or `hold` to `.ralph/comm.jsonl`.
@@ -422,7 +453,7 @@ in place. A new run ignores those messages.
 
 Use only authorized local exports. From the repository root, pass one JSON
 file per run, keeping the original entry order. Each file has numeric
-`version` (2 through 6), a unique string `runId` and an `entries` array of
+`version` (2 through 7), a unique string `runId` and an `entries` array of
 `{ "kind": "step", "name": "...", "result": ... }` or agent entries in the
 same shape. Keep `options.brief` or the harness's top-level `brief` when
 available. Progress notes are optional. Keep exports outside the repository.
@@ -439,7 +470,7 @@ cannot establish that total. The report groups `usage` by role and shows
 `known` out of `steps`. A partial group has `tokens: null`. Message bytes
 cannot establish provider usage or subscription cost.
 
-V4 through v6 group usage by role and provider from `options.model.instanceId` or
+V4 through v7 group usage by role and provider from `options.model.instanceId` or
 `model.instanceId`. Keep thread IDs in exports to attribute continuations.
 Missing providers appear as `unknown`. These versions report batch totals for
 committed tasks, review rounds and completed repairs. Their task-cycle

@@ -5,11 +5,13 @@ description: Start the ralph loop, a durable T3 Code workflow that implements a 
 
 # Ralph
 
-Ralph runs as a durable T3 Code workflow. V6 prioritizes ready tasks on the
+Ralph runs as a durable T3 Code workflow. V7 prioritizes ready tasks on the
 longest dependency chain and replans on exceptions. The planner declares
-`reads`, `writes` and `exclusive` for each task. Ralph groups compatible edits
-across the ready queue and checks actual writes before integration. Use
-`serialReason` for implementation that needs the run checkout. One integrator
+critical inputs in `reads`, authorized edits in `writes` and shared resources
+in `exclusive`. Workers can edit disjoint files under a shared directory
+scope. Ralph checks actual writes before integration. Use `serialReason`
+for work that cannot run in isolation or has no declared writes. Independent
+visual changes can run together. One integrator
 validates combined edits, serializing checks that share exclusive resources,
 and commits passing work. Report worker usage and conflicts from scheduling
 data. Ralph reviews up to six ordinary
@@ -35,8 +37,9 @@ the repair delta and integration risks. Reuse validated evidence only for
 unaffected requirements. Independent gates can wait for a clean repair review.
 Every acceptance gate must pass on the final commit before delivery.
 
-For UI work include references, target sizes, runnable synthetic fixtures
-and interaction scenarios in the spec. Ralph inspects affected batches and
+For visible changes or explicit visual requirements, include references,
+target sizes, runnable synthetic fixtures and interaction scenarios in the
+spec. Ralph inspects affected batches and
 the integrated UI. Check `final.visual` for observations, capture paths and
 commit IDs. Preserve the ignored captures through completion. If inspection
 is blocked, report the missing tool, fixture or reference and retry once
@@ -88,16 +91,19 @@ t3 workflow start ralph --key <key> --input '<json>'
 - `--key` names the run. Starting again with the same key returns the same run,
   even after it ended. Use `<spec-id>-<n>` and a new `n` for a new run of the same
   spec. If the start command itself has to be repeated, reuse the key.
-- New runs use v6. V4 and v5 runs resume on their original versions. V6 uses
+- New runs use v7. V4, v5 and v6 runs keep their versions. V6 and v7 use
   `T3.step.try`, available in T3 Code 0.1.17.
 - Ralph schedules up to six execution agents subject to capacity and quota.
   The owner can request helpers through Ralph when spare capacity exists.
   Helpers share the owner’s checkout and use disjoint write scopes. The owner
   verifies their work. Keep all delegation within Ralph’s budget.
-- Reserve the run checkout for Ralph. V6 reuses detached worker checkouts in
-  `.ralph/worktrees/<poolId>/` across objectives. V5 releases each wave's
-  checkouts before gates. V6 workers can build and probe locally. Use gates
+- Reserve the run checkout for Ralph. V6 and v7 reuse detached checkouts
+  in `.ralph/worktrees/<poolId>/` across objectives. V5 releases each wave's
+  checkouts before gates. V6 and v7 workers can build and probe locally. Use gates
   for shared resources and declare the same key for every competing command.
+  V7 owners can request a `probe` through Ralph for an investigation needing
+  shared resources. Keep required gates even when a probe succeeds. An
+  explicit `resources: []` allows a local gate in the worker checkout.
   Ralph prefers the installed mbx Cargo shim.
 - Count tasks at commit time. A repair may invalidate speculative work. After
   cancellation, confirm all writers have stopped and preserve useful edits,
@@ -136,10 +142,11 @@ server has T3 0.1.16 or later with `t3 thread configure` before resuming.
 Keep `.ralph/briefs/` available for oversized instructions. The backlog is
 `.ralph/<spec-id>.backlog.json` in the worktree. Keep it when continuing
 a spec. Ralph reviews committed ranges. For ignored deliverables, require
-explicit acceptance commands in the spec. A v6 worker can publish a regular
-ignored file up to 10,000,000 bytes by declaring its exact relative path in
-`evidence`, `writes` and `records`. Checks that depend on such files must run
-fresh. Ralph has no `reviewCachePaths`.
+explicit acceptance commands in the spec. V6 and v7 workers can publish
+regular ignored files up to 10,000,000 bytes each. Declare exact relative
+paths in `evidence`. V7 adds them to `writes` and requires coverage by
+`records` patterns. V6 requires exact paths in all three lists. Checks
+that depend on such files must run fresh. Ralph has no `reviewCachePaths`.
 
 ## Continuing a cancelled or partial run
 
@@ -147,9 +154,10 @@ Inspect the worktree first. Preserve unfinished work and resolve any dirty
 files with the user before starting. Use a fresh key, the same spec and the
 same clean linked worktree. Ralph checks the original base and completed
 commits against branch history and plans the remaining tasks. This also
-works with a v1 backlog left by an older Ralph version. V6 can reuse a
+works with a v1 backlog left by an older Ralph version. V6 and v7 can reuse a
 checkpoint when HEAD, notes, spec and backlog still match and no final gaps
-remain. Use a paused run's existing journal when it can resume.
+remain. V7 can update an existing plan incrementally from the first cycle
+when the spec matches. Use a paused run's existing journal when it can resume.
 
 ## After starting
 
@@ -161,8 +169,8 @@ final check passes.
 
 ## Steer an active run
 
-For supervised v5 and v6 runs with a `commId`, the originating thread alone may append to
-`.ralph/comm.jsonl` in the run worktree. Get the exact `worktree` and
+For supervised v5, v6 and v7 runs with a `commId`, the originating thread
+alone may append to `.ralph/comm.jsonl` in the run worktree. Get the exact `worktree` and
 `commId` from the setup step in `t3 workflow show <run> --json` or the
 progress report's `run` object. Check that the run is active. Without
 `commId`, use the existing notes and question procedures.
@@ -226,6 +234,8 @@ use the signal procedure below to relay the user's decision.
 Show a short dashboard with T3 `html_preview` then `html_render` for the
 plan, reviewed batches, gaps, decisions and outcome. Use only reported data.
 Distinguish queued work, active workers, commits and reviewed batches.
+The v7 plan report may arrive after dispatch. Check the journal before
+assuming a steering request can still affect the first group.
 Show the reported capacity, conflicts, recovery attempts, cycle budget,
 repairs and trend across final checks when available. A missing capacity
 measurement is unknown. Check for unresolved cleanup warnings. Fall back to text.
