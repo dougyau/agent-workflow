@@ -10,7 +10,7 @@ import { councilTable, membersProblem, type MemberScore } from "./council-core.t
 import { activeProcess, localAgent, unsafeRetry, verifyAgent } from "./delivery.ts";
 import { mustRun } from "./exec.ts";
 import { execute } from "./execute.ts";
-import { combine, integrate, prepareWave, readyTasks, transplant, type Prepared, type Wave } from "./waves.ts";
+import { combine, conflicts, integrate, prepareWave, readyTasks, waveCandidates, transplant, type Prepared, type Wave } from "./waves.ts";
 import { runAcceptance } from "./gates.ts";
 import { headSha, onBranch, resetToHead, status } from "./git.ts";
 import { io } from "./io.ts";
@@ -52,14 +52,14 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
     let cycle = 0;
     const serial = new Set<string>();
     const deferredTasks = new Set<string>();
-    let pendingQuestion: { name: string; reason: string; component: string } | undefined;
+    let pendingQuestion: { name: string; reason: string; owner: Plan["assignments"][number] } | undefined;
     const comm = setup.commId ? inbox(dir, setup.commId) : undefined;
     const pending: Command[] = [];
     let priority = "";
     const available = (open = ids.length > 0) => {
       const ready = readyTasks(backlog, schedule!, deferredTasks, serial);
       if (priority) ready.sort((a, b) => Number(b.id === priority) - Number(a.id === priority));
-      if (pendingQuestion) return ready.filter(t => t.parallel && t.component !== pendingQuestion!.component);
+      if (pendingQuestion) return ready.filter(t => t.parallel && !conflicts(t, pendingQuestion!.owner));
       // Finish an open ordinary batch before switching to isolated work.
       return open ? ready.sort((a, b) => Number(a.highRisk) - Number(b.highRisk)) : ready;
     };
@@ -68,9 +68,10 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
     const finalGapsByCycle = new Map<number, number>();
     let recovery: typeof SupervisorReply.Type | undefined;
     let advisory = "";
+    let scheduling: { capacity: number | null; workers: string[]; skipped: Record<string, string> } | undefined;
     const progress = (event: Progress.Event) => {
       const note = Progress.note({ specId, specPath, branch, worktree, commId: setup.commId }, cycle, limit(), event, backlog);
-      return Progress.brief({ ...note, gapTrend: [...finalGapsByCycle.values()], recovery });
+      return Progress.brief({ ...note, scheduling, gapTrend: [...finalGapsByCycle.values()], recovery });
     };
     const notify = (name: string, event: Progress.Event) => payload.thread
       ? call(name, { thread: { threadId: payload.thread }, timeout: "10 minutes",
@@ -175,8 +176,8 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
                 name.startsWith("task-") && incidentKey.startsWith("worker:") && cycle < limit()) {
               const id = incidentKey.slice(7);
               const owner = schedule!.assignments.find(a => a.id === id)!;
-              if (!owner.highRisk && available().some(t => t.parallel && t.component !== owner.component)) {
-                pendingQuestion = { name, reason: questionReason, component: owner.component };
+              if (!owner.highRisk && available().some(t => t.parallel && !conflicts(t, owner))) {
+                pendingQuestion = { name, reason: questionReason, owner };
                 deferredTasks.add(id);
                 return "deferred";
               }
@@ -222,18 +223,24 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
     let thread: { threadId: string } | undefined;
     const records = join(dir, `${specId}.before`);
     const waveFor = (key: string, room: number, overlap: boolean, ready: ReturnType<typeof available>) => {
-      const components = new Set<string>();
-      const candidates: string[] = [];
-      for (const task of ready) {
-        if (!task.parallel) break;
-        if (components.has(task.component)) continue;
-        components.add(task.component);
-        candidates.push(task.id);
-        if (candidates.length === room) break;
+      const { candidates, skipped } = waveCandidates(ready, room, overlap ? ids.map(id =>
+        schedule!.assignments.find(a => a.id === id)!) : []);
+      if (overlap && ready[0]?.id === priority && candidates[0] !== priority) return Effect.void;
+      const report = (capacity: number | null, workers: string[]) => {
+        if (overlap && !workers.length) return;
+        for (const id of candidates.slice(workers.length)) skipped[id] = candidates.length < 2 && !overlap ? "no compatible peer" : "capacity";
+        if (!workers.length && !overlap && ready.length) {
+          workers = [ready[0].id];
+          delete skipped[ready[0].id];
+        }
+        scheduling = { capacity, workers, skipped };
+      };
+      if (candidates.length < (overlap ? 1 : 2)) {
+        report(null, []);
+        return Effect.void;
       }
-      if (candidates.length < (overlap ? 1 : 2)) return Effect.void;
       return prepareWave(key, { repo, worktree, branch, head, specPath, backlog, cycle, providerPrompts,
-        ids: candidates, worker: models.worker, adaptive: models.adaptive, maxAttempts: 1, highRisk: false, v5 }, candidates, overlap, schedule!);
+        ids: candidates, worker: models.worker, adaptive: models.adaptive, maxAttempts: 1, highRisk: false, v5 }, candidates, overlap, schedule!, report);
     };
     const settle = (batch: Prepared) => Effect.gen(function* () {
       const { answers, ids, name, root } = batch;
@@ -248,7 +255,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         backlog = { ...backlog, handoffs: { ...backlog.handoffs,
           [id]: [backlog.handoffs[id], message].filter(Boolean).join("\n") } };
       }
-      const wave = yield* combine(batch);
+      const wave = yield* combine(batch, schedule!);
       for (const [i, answer] of answers.entries()) {
         if (answer.outcome !== "done" || answer.value.status !== "blocked") continue;
         const id = ids[i];
@@ -401,15 +408,16 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       if (task) {
         if (!ids.length) base = head;
         const room = Math.min((schedule!.limits?.tasks ?? 6) - ids.length, limit() - cycle + 1);
-        let wave = queued;
+        let wave = task.id === priority && queued?.ids[0] !== priority ? undefined : queued;
         queued = undefined;
         if (wave && wave.head !== head) {
           const preview = wave;
           const tree = yield* step(`wave-${cycle}-transplant`, { returns: Schema.NullOr(Schema.String) },
-            io(() => transplant(worktree, preview, head)));
+            io(() => transplant(worktree, preview, head, schedule!)));
           wave = tree ? { ...preview, head, tree } : undefined;
         }
-        if (!wave && v5 && room > 1 && ready[0].parallel) {
+        if (!wave && v5 && room > 1 && (ready[0].parallel ||
+            ready[0].writes && !task.highRisk && task.id !== priority)) {
           const batch = yield* waveFor(`wave-${cycle}`, room, false, ready);
           if (batch) wave = yield* settle(batch);
         }
@@ -593,7 +601,8 @@ Always report actual unmet obligations and explain why the previous rationale do
         }) : Effect.void;
         yield* steer(key + "-review");
         const overlap = !pending.length && v5 && review && members.length === 1 && !final && !highRisk && !reason && round === 1 && cycle < limit() &&
-          ids.every(id => assignment(id).parallel) && !deferredTasks.size;
+          ids.every(id => assignment(id).writes ? !assignment(id).serialReason && !serial.has(id) &&
+            !schedule!.visual?.some(scene => scene.tasks.includes(id)) : assignment(id).parallel) && !deferredTasks.size;
         const [roundResult, preview] = overlap
           ? yield* Effect.all([reviewCall, waveFor(key + "-ahead", Math.min(6, limit() - cycle), true, available(false))], { concurrency: 2 })
           : [yield* reviewCall, undefined];

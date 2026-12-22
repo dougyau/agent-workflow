@@ -6,7 +6,7 @@ import { retry } from "./briefs.ts";
 import type { ModelChoice } from "./council-core.ts";
 import { activeProcess, localAgent, unsafeRetry } from "./delivery.ts";
 import { mustRun } from "./exec.ts";
-import { checkTask, dirtyState } from "./gates.ts";
+import { checkTasks, dirtyState } from "./gates.ts";
 import { headSha, onBranch, status, uncommitTo } from "./git.ts";
 import { io } from "./io.ts";
 import { Json, WorkerResult } from "./schemas.ts";
@@ -131,9 +131,8 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
         }
         const corrected = !!prepared && expected !== prepared.tree;
         const before = await dirtyState(worktree);
-        const reports = [];
-        const shared = tasks.length > 1 ? new Map<string, B.GateRun>() : undefined;
-        for (const task of tasks) reports.push(await checkTask(worktree, task, result.status === "complete", shared));
+        const reports = await checkTasks(worktree, tasks, result.status === "complete",
+          prepared ? input.backlog.plan?.assignments : undefined);
         await checkBase();
         const mutated = before !== await dirtyState(worktree);
         if (input.prepared && (await changedLinks(worktree, head))?.length !== 0) {

@@ -6,9 +6,12 @@ description: Start the ralph loop, a durable T3 Code workflow that implements a 
 # Ralph
 
 Ralph runs as a durable T3 Code workflow. V5 prioritizes ready tasks on the
-longest dependency chain and replans on exceptions. The planner opts in
-independent components with `parallel: true`. One integrator runs gates on the
-combined edits and commits passing work. Ralph reviews up to six ordinary
+longest dependency chain and replans on exceptions. The planner declares
+`reads`, `writes` and `exclusive` for each task. Ralph groups compatible edits
+across the ready queue and checks actual writes before integration. Use
+`serialReason` for implementation that needs the run checkout. One integrator
+validates combined edits, serializing checks that share exclusive resources,
+and commits passing work. Report worker usage and conflicts from scheduling data. Ralph reviews up to six ordinary
 tasks together and closes the batch at about 1,000 changed lines. Each plan
 reassesses pending tasks by the behavior they will change.
 An ordinary worker can return `escalate` before a sensitive change. Ralph

@@ -177,10 +177,24 @@ t3 workflow start ralph --key <spec-id> \
 
 #### Scheduling in v5
 
-Ralph picks ready tasks on the longest remaining dependency chain first.
-Only assignments marked `parallel: true` in distinct components can share a
-wave. The planner keeps benchmarks, GPU jobs, local outputs and shared
-resources serial. Ralph also excludes high-risk, metric and visual tasks.
+Ralph scans ready tasks in longest-chain order. Compatible groups can run before a serial task.
+V5 assignments cover all inputs in `reads` and edited files in `writes` with
+exact relative paths or directory prefixes ending in `/**`. Logical resource
+names can supplement these paths. Ralph scans ready tasks
+for compatible edits, including within a component. Shared reads are safe.
+Overlapping writes or a write to another worker's input prevent a shared wave.
+Use dependencies for ordering. Use `serialReason` for work that needs the run
+checkout itself, including tasks without edits. High-risk and visual tasks
+remain isolated. Existing journaled plans retain their legacy scheduling.
+
+Each assignment also lists `exclusive` names for validation. For example, two
+edits using the same test database can run together, then take turns validating
+against it. Include shared build outputs, services and measurement environments.
+For idle-host measurements, give every competing check the same key.
+An empty list permits concurrent checks. Reservations cover the task's metric
+and ordered gates within one integrated wave. Tasks in a wave share identical checks.
+Acceptance, repairs and legacy validation remain serial. The supervisor reports
+worker capacity, selected tasks and scheduling conflicts.
 Ralph owns the run checkout exclusively. Parallel workers edit detached
 worktrees under `.ralph/worktrees/` inside that checkout. After collecting
 their edits, Ralph removes each wave's worktrees before running gates.
