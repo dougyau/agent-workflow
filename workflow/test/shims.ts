@@ -75,6 +75,7 @@ const gen = (body: () => Generator<Operation>) => effect(async (context) => {
 });
 
 const all = (operations: Operation[]) => effect(async (context) => {
+  if (context.parallel) return Promise.all(operations.map(op => op.run(context)));
   const results = [];
   for (const op of operations) results.push(await op.run(context));
   return results;

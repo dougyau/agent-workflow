@@ -87,13 +87,14 @@ export async function loadWorkflow(file: string | URL | Definition[], version?: 
   return definition;
 }
 
-export function harness(definition: Definition, input: object, script: Script) {
+export function harness(definition: Definition, input: object, script: Script, parallel = false) {
   const { body, ...contract } = definition;
   const payload = Schema.decodeUnknownSync(contract.payload)(json(input));
   const trace: any[] = [{ kind: "workflow", ...contract }];
   const journal = new Map<string, unknown>();
   async function run(until?: { before: string } | { after: string }) {
     const context = {
+      parallel,
       trace,
       answer(call: Call) {
         assert.ok(Object.hasOwn(script, call.name), `Unscripted call: ${call.name}`);

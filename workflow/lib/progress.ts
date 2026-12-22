@@ -82,6 +82,8 @@ Never retry to hide failure. Choose human for a binding stop, uncertain authorit
 conflicts, product choices, permissions, secrets, destructive operations, active agents, exceptions
 or a recurrence of the same problem after the last recovery.
 For human, identify the exact decision, its source and why safe work cannot resolve it.
+Set independent true only if the decision is local to this task and unrelated work may safely
+continue before asking. Never do this for a global stop, uncertain scope or active processes.
 Do not ask the user here. Ralph validates the proposal and opens Needs you if necessary.`
 : `This is a progress report. Briefly explain progress and next steps in the user's language.
 For waiting, explain event.reason and direct the user to Needs you once the question opens.

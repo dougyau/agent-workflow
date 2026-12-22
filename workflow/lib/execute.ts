@@ -4,7 +4,7 @@ import { join } from "node:path";
 import * as B from "./backlog.ts";
 import { retry } from "./briefs.ts";
 import type { ModelChoice } from "./council-core.ts";
-import { localAgent } from "./delivery.ts";
+import { activeProcess, localAgent, unsafeRetry } from "./delivery.ts";
 import { mustRun } from "./exec.ts";
 import { checkTask, dirtyState } from "./gates.ts";
 import { headSha, onBranch, status, uncommitTo } from "./git.ts";
@@ -14,14 +14,16 @@ import { investigation, skills } from "./skills.ts";
 import { configureEffort } from "./worker-effort.ts";
 
 type Thread = { threadId: string };
-type Result = { backlog: B.Backlog; head: string; thread?: Thread; problem?: string; escalate?: boolean; blocked?: boolean; technicalBlock?: boolean; stalled?: boolean };
-type Input = {
+type Result = { backlog: B.Backlog; head: string; thread?: Thread; problem?: string; unsafe?: boolean; escalate?: boolean; blocked?: boolean; technicalBlock?: boolean; stalled?: boolean };
+export type Input = {
+  prepared?: { tree: string; reports: B.WorkerResult[] };
+  v5?: boolean;
   repo: string; worktree: string; branch: string; head: string; specPath: string; backlog: B.Backlog;
   ids: readonly string[]; cycle: number; worker: ModelChoice; providerPrompts: boolean; maxAttempts: number;
   repair?: { findings: readonly string[]; number: number }; thread?: Thread; adaptive: boolean; highRisk: boolean;
 };
 
-function instructions(input: Input, tasks: B.Task[]) {
+export function instructions(input: Input, tasks: B.Task[]) {
   const { repair, backlog, worker, specPath, worktree } = input;
   const provider = input.providerPrompts ? worker.instanceId : undefined;
   const scope = tasks.map(({ id, goal, expectedResult, specRefs, gates, metric }) =>
@@ -39,6 +41,7 @@ Do not delegate, commit, push, change branches or edit workflow state. Use the s
 handling that no requirement needs. Reuse coverage.
 Before adding a permanent test, identify a realistic product bug it would catch that existing checks miss.
 Extend the closest test. If the added value is unclear, verify temporarily. Honor explicitly required tests.
+${input.v5 ? "Ralph owns the listed gates. Do not repeat them. Run only narrower probes needed for implementation or explicitly required measurements." : ""}
 Run focused checks with compact output (e.g. -q or bounded tail) so verbose logs do not bloat context. Avoid repeating full gates, clippy, or fmt between intermediate edits; Ralph runs the gates.
 Report work with checkable evidence, remaining items and status (complete, continue, gaps if no progress possible, blocked for a decision).
 A task or guide alone cannot require human approval. Check the original source and trigger.
@@ -82,7 +85,9 @@ export function execute(prefix: string, input: Input) {
         await checkBase();
         return head;
       }));
-      const answer = yield* call(`${prefix}-worker-${attempt}`, {
+      const prepared = attempt === 1 ? input.prepared : undefined;
+      const answer = prepared ? { outcome: "done" as const, thread: undefined,
+        value: { ...prepared.reports[0], commitMessage: tasks.map(t => t.title).join("; ") } } : yield* call(`${prefix}-worker-${attempt}`, {
         ...(thread ? { thread } : {
           project: input.repo, workspace: { type: "existing_worktree" as const, worktreePath: worktree },
           runtimeMode: "full-access" as const, title: `ralph ${backlog.specId}: ${ids.join(", ")}`,
@@ -90,18 +95,22 @@ export function execute(prefix: string, input: Input) {
         }),
         brief, returns: WorkerResult, timeout: "4 hours",
       });
-      if (answer.outcome === "failed") return problem(answer.reason);
+      if (answer.outcome === "failed") return { ...problem(answer.reason), unsafe: unsafeRetry(answer.reason) };
       thread = answer.thread;
       const result = answer.value as B.WorkerResult;
+      const workerReport = [...result.remaining, result.work, input.v5 && result.handoff].filter(Boolean).join("\n");
+      if (input.v5 && result.status !== "complete" && activeProcess(workerReport)) {
+        return { ...problem(workerReport, "blocked"), unsafe: true };
+      }
+      if (result.status === "blocked") return {
+        ...problem(workerReport, "blocked"), technicalBlock: result.technicalBlock === true,
+      };
       if (result.status === "escalate") {
         const why = `High risk for ${ids.join(", ")}: ${result.work}`;
         if (input.highRisk && !repair) return problem(why, "gaps");
         return { backlog: input.backlog, head, problem: why, escalate: true } as Result;
       }
-      if (result.status === "blocked") return {
-        ...problem([...result.remaining, result.work].filter(Boolean).join("\n"), "blocked"),
-        technicalBlock: result.technicalBlock === true,
-      };
+
       const checked = (yield* T3.step(`${prefix}-gates-${attempt}`, { returns: Json }, io(async () => {
         // Recover a worker's own commits without moving a divergent branch.
         if (await headSha(worktree) !== head) {
@@ -109,6 +118,11 @@ export function execute(prefix: string, input: Input) {
           await uncommitTo(worktree, branch, head);
         }
         await checkBase();
+        // Match serial workers: gates such as git diff --check must see unstaged edits.
+        if (prepared && await git("write-tree") !== await git("rev-parse", "HEAD^{tree}")) {
+          if (!await unchanged(prepared.tree)) throw new Error("Integrated changes drifted before verification");
+          await git("reset", "--mixed", "--intent-to-add", "--quiet", head);
+        }
         const before = await dirtyState(worktree);
         const reports = [];
         const shared = tasks.length > 1 ? new Map<string, B.GateRun>() : undefined;
@@ -119,13 +133,16 @@ export function execute(prefix: string, input: Input) {
           return { tree: null, reports, mutated };
         }
         await git("add", "--all");
-        return { tree: await git("write-tree"), reports, mutated };
+        const tree = await git("write-tree");
+        if (prepared && tree !== prepared.tree) throw new Error("Integrated changes drifted during verification");
+        return { tree, reports, mutated };
       }))) as unknown as { tree: string | null; reports: Omit<B.GateReport, "mutated">[]; mutated: boolean };
       const failures: string[] = [];
       for (const [index, task] of tasks.entries()) {
+        const report = prepared?.reports[index] ?? result;
         const settled = B.recordAttempt(backlog, task.id, {
-          ...result, findings: index ? [] : result.findings,
-          handoff: [result.work, result.handoff, repair && input.backlog.handoffs[task.id]].filter(Boolean).join("\n"),
+          ...report, findings: index && !prepared ? [] : report.findings,
+          handoff: [report.work, report.handoff, repair && input.backlog.handoffs[task.id]].filter(Boolean).join("\n"),
         }, { ...checked.reports[index], mutated: checked.mutated });
         backlog = settled.backlog;
         if (settled.stalled) return problem(`Stalled on ${task.id}: ${settled.diagnosis}`, "stall");
@@ -135,12 +152,13 @@ export function execute(prefix: string, input: Input) {
       if (!tree) {
         diagnosis = failures.join("\n");
         if (result.status === "gaps") return problem(result.remaining.join("\n") || diagnosis, "gaps");
-        brief = retry(attempt + 1, result, diagnosis);
+        brief = (prepared ? instructions(input, tasks) + "\nRepair the combined edits for all listed tasks in place.\n" : "") +
+          retry(attempt + 1, result, diagnosis);
         continue;
       }
 
       const message = B.commitMessage(repair ? { title: `Repair ${ids.join(", ")}` } : tasks[0], result);
-      const saved = (sha: string) => repair ? backlog : B.markCommitted(backlog, ids[0], cycle, sha);
+      const saved = (sha: string) => repair ? backlog : ids.reduce((b, id) => B.markCommitted(b, id, cycle, sha), backlog);
       const committed = yield* T3.step(`${prefix}-commit`, { returns: Schema.String }, io(async () => {
         await onBranch(worktree, branch);
         let sha = await headSha(worktree);

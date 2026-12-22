@@ -113,6 +113,7 @@ export const WorkerResult = Schema.Struct({
 });
 
 export const SupervisorReply = Schema.Struct({
+  independent: Schema.optional(Schema.Boolean),
   incident: Schema.String,
   decision: Schema.Literals(["retry", "replan", "human"]),
   reason: Schema.String,

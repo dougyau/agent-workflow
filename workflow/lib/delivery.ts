@@ -33,6 +33,10 @@ export const localAgent = (dir: string, run = T3.agent.try) => (name: string, op
     return yield* run(name, { ...options, brief });
   });
 
+// Worker prose about callers or product cancellation is not an agent lifecycle event.
+export const activeProcess = (message: string) =>
+  /could not be stopped|\bstill running\b|\bmay still be (?:running|active|writing)\b/i.test(message);
+
 export const unsafeRetry = (reason: string, workerReported = false) =>
   (!workerReported && /cancel/i.test(reason)) || /could not be stopped|may still be|still running/i.test(reason);
 

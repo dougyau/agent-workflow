@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { preferOpus } from "../lib/quota.ts";
+import { preferOpus, quotaLimit } from "../lib/quota.ts";
 
 test("ordinary review protects Neon below half only when Opus has more headroom", () => {
   const now = Date.now();
@@ -21,4 +21,18 @@ test("ordinary review protects Neon below half only when Opus has more headroom"
   session.usedPercent = 0;
   assert.equal(preferOpus(providers, now + 21 * 60_000), false);
   assert.equal(preferOpus(providers.slice(0, 1), now), false);
+});
+
+test("worker concurrency respects the tightest fresh quota and host capacity", () => {
+  const now = Date.now();
+  const usage = { checkedAt: new Date(now).toISOString(),
+    windows: [{ id: "session", usedPercent: 20 }, { id: "week", usedPercent: 49 }] };
+  assert.equal(quotaLimit(usage, 3, now), 3);
+  assert.equal(quotaLimit(usage, 1, now), 1);
+  usage.windows[1].usedPercent = 50;
+  assert.equal(quotaLimit(usage, 3, now), 2);
+  usage.windows[1].usedPercent = 80;
+  assert.equal(quotaLimit(usage, 3, now), 1);
+  assert.equal(quotaLimit(usage, 3, now + 21 * 60_000), 2);
+  assert.equal(quotaLimit(undefined, 3), 2);
 });

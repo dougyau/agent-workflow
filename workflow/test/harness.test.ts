@@ -76,7 +76,7 @@ test("Ralph 4 setup preserves v1 history, progress and stall eligibility", async
   assert.deepEqual(problems, []);
   const stalled = B.endCycle(added, task.id, 1, "stall", "No progress");
   await B.save(worktree, stalled);
-  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {});
+  const run = harness(await loadWorkflow("../ralph.ts", 4), { repo, worktree, spec: "hello.md" }, {});
   await run.run({ after: "setup" });
   const loaded = run.trace.at(-1).result.backlog;
   assert.deepEqual(loaded, { ...stalled, base: git("rev-parse", "HEAD") });
@@ -266,7 +266,7 @@ test("Ralph 4 plans once, commits in dependency order, reviews batches and repla
     { requirement: "Greeting", planRefs: [1], source: "Greeting", status: "fulfilled", evidence: "message" },
     { requirement: "Show hint", planRefs: [], source: "UI", status: "gap", evidence: "No hint", unchangedMinor: 1 },
   ] };
-  const current = await loadWorkflow("../ralph.ts");
+  const current = await loadWorkflow("../ralph.ts", 4);
   assert.equal(current.version, 4);
   const run = harness(current, { repo, worktree, spec: "hello.md" }, {
     "planner-1": () => {
@@ -391,7 +391,7 @@ test("Ralph 4 keeps discarded findings and reviews only the repair after a final
     return { status: "complete", work: file, remaining: [] };
   };
   const help = { planRefs: [], requirement: "Help", source: "Spec", status: "gap", evidence: "Missing help file" };
-  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
+  const run = harness(await loadWorkflow("../ralph.ts", 4), { repo, worktree, spec: "hello.md" }, {
     "planner-1": plan(task), "task-1-worker-1": write("message"),
     ...council("final-1-1"),
     "final-1-1-member-1": { scores, summary: "Suggestion", findings: [
@@ -717,11 +717,12 @@ for (const scenario of ["exhausted", "replan", "stale", "unavailable", "product"
       block.remaining = ["Choose which guarantee to remove"];
       proposal.reason = "Scope decision required";
     }
-    if (scenario === "replan") block.work += " during cancel_order";
+    if (scenario === "replan") block.work += " during cancel_order. Callers may still be using old signatures.";
     if (scenario === "cancelled") block.work += " (agent may still be running)";
     if (scenario === "stale") proposal.incident = "previous";
     if (scenario === "empty evidence") proposal.evidence = " ";
-    const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", thread: "origin", maxAttempts: 1 }, {
+    // V4 journals still ask after discard. V5 preserves active checkouts (unsafe repair below).
+    const run = harness(await loadWorkflow("../ralph.ts", scenario === "cancelled" ? 4 : 5), { repo, worktree, spec: "hello.md", thread: "origin", maxAttempts: 1 }, {
       "progress-plan": "ok", "planner-1": plan, "task-1-worker-1": () => {
         if (scenario === "replan" || scenario === "exhausted") writeFileSync(join(worktree, "report.md"), "9 timeouts");
         if (scenario === "exhausted") return { status: "complete", work: "report", remaining: [] };
@@ -869,3 +870,157 @@ test("three consecutive closures failing the same scene require a decision befor
   assert.match(JSON.parse(readFileSync(B.fileOf(worktree, "hello"), "utf8")).followUps.at(-1), /Icon 3/);
   assert.equal(run.trace.filter(e => e.kind === "ask").length, 1);
 });
+
+test("v5 integrates three independent edits once, prioritizes the critical path and shares exact gates across replay", async t => {
+  const { root, repo, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const ids = ["a", "b", "critical", "child"];
+  const gate = `test -f a && test -f b && test -f critical && echo checked >> '${root}/count'`;
+  const tasks = ids.map(id => ({ ...task, id, dependsOn: id === "child" ? ["critical"] : [],
+    gates: [{ id, command: id === "child" ? "test -f child" : gate }] }));
+  const paths = new Set<string>();
+  const edit = (id: string) => async ({ workspace, brief }) => {
+    assert.ok(brief.includes(`"id":"${id}"`));
+    const cwd = workspace.worktreePath;
+    if (id !== "child") {
+      assert.notEqual(cwd, worktree);
+      paths.add(cwd);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(paths.size, 3);
+    }
+    writeFileSync(join(cwd, id), id);
+    if (id === "critical") {
+      execFileSync("git", ["add", id], { cwd });
+      execFileSync("git", ["commit", "-qm", "private"], { cwd });
+    }
+    return { status: "complete", work: id, remaining: [] };
+  };
+  const definition = await loadWorkflow("../ralph.ts");
+  assert.equal(definition.version, 5);
+  const run = harness(definition, { repo, worktree, spec: "hello.md", review: false }, {
+    "planner-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+        changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
+        acceptance: [{ id: "all", command: "test -f a && test -f b && test -f critical && test -f child" }],
+        guide: null, reason: "Greeting", select: "a", visual: [],
+        obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
+        assignments: ids.map(id => ({ id, component: id, highRisk: false, parallel: true })),
+      }));
+      return { summary: "ready" };
+    },
+    "wave-1-worker-1": edit("critical"), "wave-1-worker-2": edit("a"), "wave-1-worker-3": edit("b"),
+    "task-4-worker-1": edit("child"),
+    "final-4-1-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
+      { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "files" },
+    ] },
+  }, true);
+  run.journal.set("wave-1-capacity", 3);
+  await run.run({ after: "wave-1-root" });
+  git("worktree", "add", "--detach", "-q", join(run.journal.get("wave-1-root") as string, "0"), "HEAD");
+  await run.run({ after: "task-1-integrate" });
+  await run.run({ after: "task-1-gates-1" });
+  assert.equal((await run.run()).outcome, "complete");
+  assert.equal(readFileSync(join(root, "count"), "utf8"), "checked\n");
+  assert.equal(git("rev-list", "--count", "main..greeting"), "2");
+  assert.equal(git("worktree", "list", "--porcelain").includes(".ralph-wave-"), false);
+  assert.equal(measure({ version: 5, runId: "wave", entries: run.trace }).batches!.committedTasks, 4);
+});
+
+for (const scenario of ["conflict", "failed gate", "ahead", "repaired", "collision", "local decision", "gate removal", "unsafe", "unsafe repair", "unsafe handoff"]) {
+  test("v5 isolates work and preserves the verification boundary: " + scenario, async t => {
+    const { root, repo, git } = checkout(t);
+    const worktree = join(root, "linked");
+    git("worktree", "add", "-q", "-b", "greeting", worktree);
+    writeFileSync(join(repo, "hello.md"), "Greeting");
+    const unsafeRepair = scenario === "unsafe repair" || scenario === "unsafe handoff";
+    const local = scenario === "local decision" || scenario === "gate removal";
+    const overlap = ["ahead", "repaired", "collision"].includes(scenario);
+    const ids = ["first", "second"];
+    const tasks = ids.map(id => ({ ...task, id, dependsOn: overlap && id === "second" ? ["first"] : [],
+      gates: [{ id, command: "test -f " + id }] }));
+    const write = (file: string, content = file) => ({ workspace }) => {
+      writeFileSync(join(workspace?.worktreePath ?? worktree, file), content);
+      return { status: "complete", work: file, remaining: [] };
+    };
+    const plan = (data: object) => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify(data));
+      return { summary: "planned" };
+    };
+    const clean = { blocked: false, summary: "ok", findings: [], followUps: [] };
+    const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", review: overlap,
+      ...(local || unsafeRepair ? { thread: "origin" } : {}) }, {
+      "planner-1": () => plan({
+        changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
+        acceptance: task.gates, guide: null, reason: "Greeting", select: "first", visual: [],
+        obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
+        assignments: ids.map(id => ({ id, component: id, highRisk: false, parallel: true })),
+      }),
+      "wave-1-worker-1": local || scenario === "unsafe" ? { status: "blocked",
+        work: local ? "cancel_order callers may still be using old signatures" : "process still running", remaining: ["choose"] } : write("first"),
+      "wave-1-worker-2": write(scenario === "conflict" ? "first" : local ? "second" : "wrong"),
+      "task-1-worker-1": write("first", "a\n".repeat(1000)),
+      "task-1-worker-2": call => {
+        if (scenario === "unsafe handoff") return {
+          status: "blocked", work: "repair incomplete", remaining: [], handoff: "process still running",
+        };
+        if (scenario === "unsafe repair") return { outcome: "failed", reason: "agent could not be stopped" };
+        assert.equal(readFileSync(join(worktree, "first"), "utf8"), "first");
+        assert.match(call.brief, /test -f second/);
+        rmSync(join(worktree, "wrong"));
+        return write("second")(call);
+      },
+      "task-2-worker-1": write("second"),
+      "batch-1-1-member-1": scenario !== "ahead" ? { ...clean, findings: [
+        { severity: "major", requirement: "Greeting", issue: "typo", evidence: "first:1", fix: "edit" },
+      ] } : clean,
+      "batch-1-1-ahead-worker-1": write("second", "preview"),
+      "batch-1-1-repair-worker-1": call => {
+        if (scenario === "collision") writeFileSync(join(worktree, "second"), "repaired");
+        return write("first", "fixed")(call);
+      },
+      "batch-1-2-member-1": clean,
+      "progress-end": "ok", "progress-plan": "ok", "batch-1-1-notice": "ok",
+      "task-wave-1-0-blocked-supervisor": { incident: "task-wave-1-0-blocked@" + git("rev-parse", "HEAD"),
+        decision: scenario === "gate removal" ? "replan" : "human", independent: true, evidence: "local to first", reason: "choose" },
+      "task-wave-1-0-blocked-notice": "ok", "task-wave-1-0-blocked": { choice: "replan", reason: "use first" },
+      "planner-2": () => plan({ delta: true, changes: [], select: "first", reason: "use first",
+        ...(scenario === "gate removal" ? { acceptance: [{ id: "other", command: "true" }] }
+          : { obligations: [{ requirement: "Different", source: "Spec", tasks: ["first"] }] }) }),
+      "planner-2-retry": ({ brief }) => {
+        assert.match(brief, scenario === "gate removal" ? /dropped acceptance gate/ : /Delta dropped an obligation/);
+        return plan({ delta: true, changes: [], select: "first", reason: "use first" });
+      },
+    }, true);
+    run.journal.set("wave-1-capacity", 2);
+    run.journal.set("batch-1-1-ahead-capacity", 2);
+    if (unsafeRepair) {
+      assert.match((await run.run()).stopped, /could not be stopped|process still running/);
+      assert.ok(run.journal.has("progress-end") && !run.journal.has("task-1-discard"));
+      assert.equal(readFileSync(join(worktree, "first"), "utf8"), "first");
+      return;
+    }
+    if (scenario === "unsafe") {
+      assert.match((await run.run()).stopped, /process still running/);
+      assert.ok(!run.journal.has("wave-1-release") && !run.journal.has("task-1-commit"));
+      return;
+    }
+    const last = local || scenario === "failed gate" ? 1 : 2;
+    await run.run(local ? { after: "planned-2" } : { after: `task-${last}-commit` });
+    assert.ok(run.journal.has(`task-${last}-commit`));
+    assert.equal(readFileSync(join(worktree, "second"), "utf8"), overlap && scenario !== "collision" ? "preview" : "second");
+    if (overlap) assert.ok(run.journal.has("batch-1-1-ahead-worker-1"));
+    if (local) {
+      assert.ok(run.journal.has("planned-2"));
+      const order = [...run.journal.keys()];
+      assert.ok(order.indexOf("wave-1-release") < order.indexOf("task-wave-1-0-blocked-supervisor"));
+      if (scenario === "local decision") assert.ok(order.indexOf("task-1-commit") < order.indexOf("task-wave-1-0-blocked"));
+      else assert.ok(!run.journal.has("task-wave-1-0-blocked"));
+    } else {
+      assert.equal(readFileSync(join(worktree, "first"), "utf8"), overlap && scenario !== "ahead" ? "fixed"
+        : overlap ? "a\n".repeat(1000) : "first");
+      assert.throws(() => readFileSync(join(worktree, "wrong")), { code: "ENOENT" });
+    }
+  });
+}
