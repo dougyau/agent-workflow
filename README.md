@@ -180,11 +180,20 @@ Ralph picks ready tasks on the longest remaining dependency chain first.
 Only assignments marked `parallel: true` in distinct components can share a
 wave. The planner keeps benchmarks, GPU jobs, local outputs and shared
 resources serial. Ralph also excludes high-risk, metric and visual tasks.
-Each worker edits a private detached worktree. One integrator checks the
-combined change and commits passing tasks together. Identical commands with
+Ralph owns the run checkout exclusively. Parallel workers edit detached
+worktrees under `.ralph/worktrees/` inside that checkout. After collecting
+their edits, Ralph removes each wave's worktrees before running gates.
+If a worker may still be writing, Ralph stops and preserves the worktrees.
+One integrator checks the combined change in the run checkout and commits
+passing tasks together. Identical commands with
 the same directory and timeout run once per candidate. Overlapping edits retry serially.
 A worker repairs failed checks on the combined edits before Ralph falls
 back to individual tasks.
+
+Gate and metric shells prefer the Cargo shim at
+`$HOME/.local/share/mbx/bin/cargo` when it is executable. This lets plain
+`cargo` commands use the mbx cache even when login scripts put rustup first.
+Without the shim Ralph keeps the login shell's PATH.
 
 CPU, load, free memory and disk space bound concurrency. With fresh T3 quota
 data, Ralph allows three workers below 50% usage, two from 50% and one from
