@@ -1,6 +1,6 @@
 // Keep successful step results unchanged. A failed operation becomes a durable incident
 // before control goes back to the supervisor. Never rerun an agent or waive a gate here.
-import { SupervisorReply, type PayloadV4 } from "./schemas.ts";
+import { SupervisorReply, type RalphPayload } from "./schemas.ts";
 
 export function supported(reply: typeof SupervisorReply.Type, incident: string) {
   return reply.incident === incident && !!reply.reason.trim() && !!reply.evidence.trim();
@@ -8,7 +8,7 @@ export function supported(reply: typeof SupervisorReply.Type, incident: string) 
 
 const failure = Schema.Struct({ ralphOperationFailure: Schema.String });
 
-export function supervisedStep(payload: typeof PayloadV4.Type) {
+export function supervisedStep(payload: typeof RalphPayload.Type) {
   const run = (name: string, options: Parameters<typeof T3.step>[1], operation: Parameters<typeof T3.step>[2]) => {
     return Effect.gen(function* () {
       for (let attempt = 0; ; attempt++) {

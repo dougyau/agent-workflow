@@ -52,28 +52,25 @@ const failing: B.GateReport = {
 
 const complete: B.WorkerResult = { work: "w", status: "complete", remaining: [] };
 
-test("builds the backlog and selects a task whose dependencies are done", () => {
+test("builds the backlog with pending dependencies", () => {
   const start = B.empty("spec", "d1");
   const result = applied(start, {
-    select: "a",
     changes: [add(task("a")), add(task("b", { dependsOn: ["a"] }))],
     reason: "first",
   });
   assert.deepEqual(B.summary(result.backlog).pending, ["a", "b"]);
-  assert.match(rejected(result.backlog, { select: "b", changes: [], reason: "x" }), /waits on a/);
 });
 
 test("rejects invalid changes", () => {
-  const start = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], reason: "x" }).backlog;
-  assert.match(rejected(start, { select: "a", changes: [add(task("a"))], reason: "x" }), /already exists/);
-  assert.match(rejected(start, { select: "a", changes: [add(task("n", { gates: [] }))], reason: "x" }), /gate/);
-  assert.match(rejected(start, { select: "a", changes: [add(task("n", { dependsOn: ["zz"] }))], reason: "x" }), /unknown/);
-  assert.match(rejected(start, { select: null, changes: [], reason: "x" }), /still pending/);
-  assert.match(rejected(start, { select: "a", changes: [], reason: " " }), /reason/);
+  const start = applied(B.empty("spec", "d1"), { changes: [add(task("a"))], reason: "x" }).backlog;
+  assert.match(rejected(start, { changes: [add(task("a"))], reason: "x" }), /already exists/);
+  assert.match(rejected(start, { changes: [add(task("n", { gates: [] }))], reason: "x" }), /gate/);
+  assert.match(rejected(start, { changes: [add(task("n", { dependsOn: ["zz"] }))], reason: "x" }), /unknown/);
+  assert.match(rejected(start, { changes: [], reason: " " }), /reason/);
 });
 
 test("a passing complete attempt is ready; committing marks it done", () => {
-  const start = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], reason: "x" }).backlog;
+  const start = applied(B.empty("spec", "d1"), { changes: [add(task("a"))], reason: "x" }).backlog;
   const failed = B.recordAttempt(start, "a", complete, failing);
   assert.equal(failed.ready, false);
   assert.match(failed.diagnosis, /gate test: fail[\s\S]*boom/);
@@ -87,10 +84,9 @@ test("a passing complete attempt is ready; committing marks it done", () => {
   assert.equal(B.find(done, "a")?.status, "done");
   assert.equal(B.find(done, "a")?.commit, "abc123");
   assert.equal(B.find(done, "a")?.reviews?.[0]?.[0]?.scores?.scope, 9);
-  assert.match(rejected(done, { select: null, changes: [], reason: "all done" }), /no acceptance commands/);
-  const finished = applied(done, { select: null, changes: [], acceptance: suite, reason: "all done" });
+  const finished = applied(done, { changes: [], acceptance: suite, reason: "all done" });
   assert.deepEqual(finished.backlog.acceptance, suite);
-  applied(finished.backlog, { select: null, changes: [], reason: "still done" });
+  applied(finished.backlog, { changes: [], reason: "still done" });
 });
 
 test("the commit message is the worker's, or the task's title when it wrote none", () => {
@@ -103,29 +99,29 @@ test("the commit message is the worker's, or the task's title when it wrote none
 
 test("acceptance commands must be valid gates", () => {
   const start = B.empty("spec", "d1");
-  const select = { select: null, changes: [], reason: "x" };
+  const select = { changes: [], reason: "x" };
   assert.match(rejected(start, { ...select, acceptance: [] }), /acceptance needs at least one gate/);
   assert.match(rejected(start, { ...select, acceptance: [...suite, ...suite] }), /repeats a gate id/);
   assert.match(rejected(start, { ...select, acceptance: [{ id: "x", command: " " }] }), /without a command/);
 });
 
 test("final-phase gaps must become tasks before anything else", () => {
-  const start = applied(B.empty("spec", "d1"), { select: null, changes: [], acceptance: suite, reason: "x" }).backlog;
+  const start = applied(B.empty("spec", "d1"), { changes: [], acceptance: suite, reason: "x" }).backlog;
   const gapped = B.recordFinalGaps(start, ["Compliance: median of an empty list (spec 2.1). Not handled."]);
-  assert.match(rejected(gapped, { select: null, changes: [], reason: "fine as is" }), /final phase found gaps/);
-  const fixed = applied(gapped, { select: "empty", changes: [add(task("empty"))], reason: "close the gap" });
+  assert.match(rejected(gapped, { changes: [], reason: "fine as is" }), /final phase found gaps/);
+  const fixed = applied(gapped, { changes: [add(task("empty"))], reason: "close the gap" });
   assert.deepEqual(fixed.backlog.finalGaps, []);
 });
 
 test("gates that write files never count as done", () => {
-  const start = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], reason: "x" }).backlog;
+  const start = applied(B.empty("spec", "d1"), { changes: [add(task("a"))], reason: "x" }).backlog;
   const result = B.recordAttempt(start, "a", complete, { ...pass(["test"]), mutated: true });
   assert.equal(result.ready, false);
   assert.match(result.diagnosis, /changed files/);
 });
 
 test("three attempts without improvement stall; a stalled task needs a new definition", () => {
-  let backlog = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], reason: "x" }).backlog;
+  let backlog = applied(B.empty("spec", "d1"), { changes: [add(task("a"))], reason: "x" }).backlog;
   const results = [1, 2, 3, 4].map(() => {
     const result = B.recordAttempt(backlog, "a", complete, failing);
     backlog = result.backlog;
@@ -135,9 +131,8 @@ test("three attempts without improvement stall; a stalled task needs a new defin
   assert.deepEqual(results, [false, false, false, true]);
   backlog = B.endCycle(backlog, "a", 1, "stall", "no progress");
   assert.equal(B.find(backlog, "a")?.progress.stalls, 1);
-  assert.match(rejected(backlog, { select: "a", changes: [], reason: "again" }), /without changing its definition/);
+  assert.match(rejected(backlog, { changes: [], reason: "again" }), /Revise the stalled task/);
   const replanned = applied(backlog, {
-    select: "a",
     changes: [{ kind: "update", id: "a", patch: { goal: "smaller goal" }, reason: "narrow it" }],
     reason: "retry narrowed",
   });
@@ -145,7 +140,7 @@ test("three attempts without improvement stall; a stalled task needs a new defin
 });
 
 test("repairs after a review do not count toward a stall, and a discarded cycle starts from no progress", () => {
-  let backlog = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], reason: "x" }).backlog;
+  let backlog = applied(B.empty("spec", "d1"), { changes: [add(task("a"))], reason: "x" }).backlog;
   // Like ws-seg-09b: four ready attempts (the first, then three repairs), then one gate failure.
   const reports = [pass(["test"]), pass(["test"]), pass(["test"]), pass(["test"]), failing];
   const stalled = reports.map((report) => {
@@ -161,9 +156,8 @@ test("repairs after a review do not count toward a stall, and a discarded cycle 
 });
 
 test("split replaces a pending task with children", () => {
-  const start = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], reason: "x" }).backlog;
+  const start = applied(B.empty("spec", "d1"), { changes: [add(task("a"))], reason: "x" }).backlog;
   const result = applied(start, {
-    select: "a1",
     changes: [{ kind: "split", id: "a", tasks: [task("a1"), task("a2", { dependsOn: ["a1"] })], reason: "too big" }],
     reason: "x",
   });
@@ -172,19 +166,19 @@ test("split replaces a pending task with children", () => {
 });
 
 test("a changed spec requires at least one change", () => {
-  const start = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], reason: "x" }).backlog;
+  const start = applied(B.empty("spec", "d1"), { changes: [add(task("a"))], reason: "x" }).backlog;
   const problems: string[] = [];
-  B.applySelection(start, full({ select: "a", changes: [], reason: "x" }), "d2", 2, problems);
+  B.applySelection(start, full({ changes: [], reason: "x" }), "d2", 2, problems);
   assert.match(problems.join("\n"), /spec changed/);
 });
 
 test("a gate cwd must stay inside the checkout", () => {
   const start = B.empty("spec", "d1");
   const outside = (cwd: string) =>
-    rejected(start, { select: "a", changes: [add(task("a", { gates: [{ id: "g", command: "true", cwd }] }))], reason: "x" });
+    rejected(start, { changes: [add(task("a", { gates: [{ id: "g", command: "true", cwd }] }))], reason: "x" });
   assert.match(outside("/abs/path"), /cwd must be a folder inside the checkout/);
   assert.match(outside("../sibling"), /cwd must be a folder inside the checkout/);
-  applied(start, { select: "a", changes: [add(task("a", { gates: [{ id: "g", command: "true", cwd: "crates/x" }] }))], reason: "x" });
+  applied(start, { changes: [add(task("a", { gates: [{ id: "g", command: "true", cwd: "crates/x" }] }))], reason: "x" });
 });
 
 test("start notes are added once", () => {
@@ -213,24 +207,24 @@ test("bounded gate output still names every failed gate", () => {
 
 test("the guide is set once and kept until replaced", () => {
   const start = B.empty("spec", "d1");
-  const set = applied(start, { select: "a", changes: [add(task("a"))], guide: "Records go in audit/<crate>.md.", reason: "x" });
+  const set = applied(start, { changes: [add(task("a"))], guide: "Records go in audit/<crate>.md.", reason: "x" });
   assert.equal(set.backlog.guide, "Records go in audit/<crate>.md.");
-  assert.equal(applied(set.backlog, { select: "a", changes: [], reason: "keep" }).backlog.guide, "Records go in audit/<crate>.md.");
-  assert.match(rejected(start, { select: "a", changes: [add(task("a"))], guide: "x".repeat(B.MAX_GUIDE + 1), reason: "x" }), /keep it to at most/);
+  assert.equal(applied(set.backlog, { changes: [], reason: "keep" }).backlog.guide, "Records go in audit/<crate>.md.");
+  assert.match(rejected(start, { changes: [add(task("a"))], guide: "x".repeat(B.MAX_GUIDE + 1), reason: "x" }), /keep it to at most/);
 });
 
 test("the cycle budget follows the backlog", () => {
   const start = B.empty("spec", "d1");
   assert.equal(B.cycleBudget(start), 3);
-  const two = applied(start, { select: "a", changes: [add(task("a")), add(task("b"))], reason: "x" }).backlog;
+  const two = applied(start, { changes: [add(task("a")), add(task("b"))], reason: "x" }).backlog;
   assert.equal(B.cycleBudget(two), 7);
 });
 
 test("the dispatcher sets record patterns; null keeps them and a bad pattern is rejected", () => {
-  const start = applied(B.empty("spec", "d1"), { select: "a", changes: [add(task("a"))], records: ["out/*.md"], reason: "x" }).backlog;
+  const start = applied(B.empty("spec", "d1"), { changes: [add(task("a"))], records: ["out/*.md"], reason: "x" }).backlog;
   assert.deepEqual(start.records, ["out/*.md"]);
-  assert.deepEqual(applied(start, { select: "a", changes: [], records: null, reason: "keep" }).backlog.records, ["out/*.md"]);
-  assert.match(rejected(start, { select: "a", changes: [], records: ["../out/*.md"], reason: "bad" }), /relative to the checkout root/);
+  assert.deepEqual(applied(start, { changes: [], records: null, reason: "keep" }).backlog.records, ["out/*.md"]);
+  assert.match(rejected(start, { changes: [], records: ["../out/*.md"], reason: "bad" }), /relative to the checkout root/);
 });
 
 test("follow-ups are kept once", () => {

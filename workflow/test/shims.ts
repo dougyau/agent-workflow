@@ -82,7 +82,7 @@ const all = (operations: Operation[]) => effect(async (context) => {
 });
 
 export const Effect = {
-  gen, all,
+  gen, all, uninterruptible: (op: Operation) => op,
   succeed: (value: unknown) => effect(() => value),
   catch: (recover: (cause: unknown) => Operation) => (op: Operation) => effect(async context => {
     try { return await op.run(context); } catch (error) { return recover(error).run(context); }

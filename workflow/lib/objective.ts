@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { activeProcess, localAgent, unsafeRetry } from "./delivery.ts";
 import type { Input } from "./execute.ts";
 import { probeBrief, probeKeys, runProbes } from "./resources.ts";
-import { WorkerRequest, WorkerRequestV7, WorkerResult } from "./schemas.ts";
+import { WorkerRequest, WorkerResult } from "./schemas.ts";
 
 // The owner yields its permit before helpers start. Only Ralph launches children.
 export function objective(name: string, input: Input, cwd: string, brief: string, limit: number,
@@ -11,13 +11,13 @@ export function objective(name: string, input: Input, cwd: string, brief: string
   return Effect.gen(function* () {
     const call = localAgent(join(input.worktree, ".ralph"), T3.agent.try, input.step);
     const owner = input.agent ? localAgent(join(input.worktree, ".ralph"), input.agent, input.step) : call;
-    const returns = input.v7 ? WorkerRequestV7 : WorkerRequest;
-    const first = yield* owner(name, { ...options, returns, brief: brief + (input.v7 ? probeBrief(probeKeys(input)) : "") + (limit > 1 ?
+    const returns = WorkerRequest;
+    const first = yield* owner(name, { ...options, returns, brief: brief + probeBrief(probeKeys(input), input.backlog.plan?.probeEnv) + (limit > 1 ?
       `\nYou own the full objective. If it saves time, return status continue with helpers (up to ${limit - 1}
 independent {goal,writes} requests). Use [] for read-only and disjoint subsets of assigned writes for edits.
 Stop all commands before yielding. Ralph waits for them and resumes you to verify and consolidate.` : "") });
     const finish = (answer: typeof first) => Effect.gen(function* () {
-      if (input.v7 && cwd === input.worktree && answer.outcome === "done" && answer.value.probe) {
+      if (cwd === input.worktree && answer.outcome === "done" && answer.value.probe) {
         const resumed = yield* runProbes({ name, ids: [...input.ids], answers: [answer], root: cwd, local: { input, slots: 1 } });
         if (resumed) return resumed[0];
       }
@@ -62,7 +62,7 @@ Preserve peers' edits. ${writes.length ? "Only edit " + JSON.stringify(writes) :
       if (!input.confirmIdle) return { outcome: "failed" as const, reason: "Helper may still be running" };
       yield* input.confirmIdle(name + "-helpers-idle", ambiguous.join("\n"));
     }
-    const consolidated = yield* call(name + "-consolidate", { thread: first.thread, returns: input.v7 ? WorkerRequestV7 : WorkerResult, timeout: options.timeout,
+    const consolidated = yield* call(name + "-consolidate", { thread: first.thread, returns: WorkerRequest, timeout: options.timeout,
       brief: "Verify helper work, finish outstanding scope yourself and report the whole objective. No further delegation. Results: " +
         JSON.stringify(results.map((r, i) => ({ goal: requests[i].goal, result: r.outcome === "done" ? r.value : r.reason }))) +
         " Complete any requested goals absent from these results yourself." });

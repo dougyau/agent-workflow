@@ -15,6 +15,7 @@ export interface Gate {
   readonly timeoutMs?: number;
   readonly resources?: readonly string[];
   readonly reusable?: boolean;
+  readonly inputs?: readonly string[];
 }
 
 /** A command whose last stdout line is a number; the task aims for `target`. */
@@ -122,7 +123,6 @@ export type Change =
     };
 
 export interface Selection {
-  readonly select: string | null;
   readonly changes: ReadonlyArray<Change>;
   /** Replaces the backlog's acceptance commands; null keeps them. */
   readonly acceptance: ReadonlyArray<Gate> | null;
@@ -254,7 +254,7 @@ const newProblems = (task: NewTask, taken: Set<string>): string[] => [
 ];
 
 /**
- * Validate the dispatcher's output and apply it. Mirrors Pitako's `apply` + `selectTask`.
+ * Validate and apply the planner's backlog changes.
  * Adds every problem to `problems`, so one correction can fix them all; the backlog it returns is
  * usable only when there are none.
  */
@@ -264,7 +264,6 @@ export const applySelection = (
   specDigest: string,
   cycle: number,
   problems: string[],
-  autoSelect = false,
 ): Backlog => {
   if (!selection.reason?.trim()) problems.push("selection needs a reason");
   if (backlog.specDigest !== specDigest && backlog.tasks.length > 0 && selection.changes.length === 0) {
@@ -340,29 +339,10 @@ export const applySelection = (
     for (const missing of task.dependsOn.filter((dep) => !taken.has(dep))) {
       problems.push(`task "${task.id}" depends on unknown task "${missing}"`);
     }
-  }
-
-  if (autoSelect) return next;
-  const open = next.tasks.filter((task) => task.status === "pending");
-  if (selection.select === null) {
-    if (open.length > 0) {
-      problems.push(`select is null but ${open.map((task) => task.id).join(", ")} are still pending`);
+    if (task.status === "pending") {
+      const stall = task.history.findLast(h => h.event === "stall");
+      if (stall && stall.definition === definitionOf(task)) problems.push(`Revise the stalled task ${task.id} before retrying.`);
     }
-    if ((next.acceptance ?? []).length === 0) {
-      problems.push("select is null but the backlog has no acceptance commands for the final phase; set acceptance");
-    }
-    return next;
-  }
-  const chosen = find(next, selection.select);
-  if (chosen?.status !== "pending") {
-    problems.push(`select: "${selection.select}" is not a pending task`);
-    return next;
-  }
-  const blockedBy = chosen.dependsOn.filter((dep) => find(next, dep)?.status !== "done");
-  if (blockedBy.length > 0) problems.push(`select: "${chosen.id}" waits on ${blockedBy.join(", ")}`);
-  const lastStall = [...chosen.history].reverse().find((entry) => entry.event === "stall");
-  if (lastStall && lastStall.definition === definitionOf(chosen)) {
-    problems.push(`select: "${chosen.id}" stalled and was re-selected without changing its definition`);
   }
   return next;
 };
@@ -523,12 +503,12 @@ export const fileOf = (worktree: string, specId: string) => join(worktree, ".ral
 /** What the run's agents learned about the repository, kept across tasks, cycles and runs in this worktree. */
 export const notesOf = (worktree: string) => join(worktree, ".ralph", "notes.md");
 
-export async function checkpoint(worktree: string, head: string, backlog: Backlog, v7 = false) {
+export async function checkpoint(worktree: string, head: string, backlog: Backlog, scopedProbes = false) {
   const notes = await readFile(notesOf(worktree), "utf8").catch(error => {
     if (error.code !== "ENOENT") throw error;
     return "";
   });
-  return (v7 ? "v7:" : "") + digest(JSON.stringify([head, notes, { ...backlog, checkpoint: undefined }]));
+  return (scopedProbes ? "v7:scoped:" : "v7:") + digest(JSON.stringify([head, notes, { ...backlog, checkpoint: undefined }]));
 }
 
 export const load = async (worktree: string, specId: string, specDigest: string): Promise<Backlog> => {

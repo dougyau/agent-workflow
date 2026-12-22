@@ -1,4 +1,3 @@
-// V4 keeps its journal order. V5 schedules independent work before serial verification.
 // Start: t3 workflow start ralph --key <spec-id> --input '{"repo":"/abs/repo","spec":".ralph/plans/x.md"}'
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -8,7 +7,7 @@ import * as B from "./lib/backlog.ts";
 import { batches } from "./lib/batches.ts";
 import { ensureExcluded, ensureWorktree, ralphBase, useWorktree } from "./lib/git.ts";
 import { io } from "./lib/io.ts";
-import { Compliance, PayloadV4, Setup } from "./lib/schemas.ts";
+import { Compliance, RalphPayload, Setup } from "./lib/schemas.ts";
 
 import { supervisedStep } from "./lib/recovery.ts";
 
@@ -48,11 +47,11 @@ const complianceGaps = (report: ComplianceReport, planned: number): { gaps: stri
 
 // ---- workflow ------------------------------------------------------------------------------
 
-const ralph = (version: 4 | 5 | 6 | 7) => workflow(
+export default workflow(
   "ralph",
   {
-    version,
-    payload: PayloadV4,
+    version: 7,
+    payload: RalphPayload,
     asks: {
       blocked: "Worker blocked",
       "dispatcher-failed": "Dispatcher could not run",
@@ -62,7 +61,7 @@ const ralph = (version: 4 | 5 | 6 | 7) => workflow(
     },
   },
   Effect.fn(function* (payload) {
-    const step = version >= 6 ? supervisedStep(payload) : T3.step;
+    const step = supervisedStep(payload);
     const setup = yield* step(
       "setup",
       { returns: Setup },
@@ -96,9 +95,9 @@ const ralph = (version: 4 | 5 | 6 | 7) => workflow(
           repo,
           specId,
           specText,
-          ...(version >= 5 && payload.thread && payload.supervise !== false ? { commId: randomUUID() } : {}),
-          ...(version >= 6 ? { poolId: randomUUID() } : {}),
-          ...(version === 7 ? { v7: true, codegraph: existsSync(join(worktree.path, ".codegraph")) } : {}),
+          ...(payload.thread && payload.supervise !== false ? { commId: randomUUID() } : {}),
+          poolId: randomUUID(),
+          scopedProbes: true, codegraph: existsSync(join(worktree.path, ".codegraph")),
           supervised: Boolean(payload.thread && payload.supervise !== false),
           specDigest,
           worktree: worktree.path,
@@ -108,8 +107,6 @@ const ralph = (version: 4 | 5 | 6 | 7) => workflow(
         };
       }),
     );
-    return yield* batches(payload, setup, complianceGaps, version >= 5, step);
+    return yield* batches(payload, setup, complianceGaps, step);
   }),
 );
-
-export default [ralph(4), ralph(5), ralph(6), ralph(7)];

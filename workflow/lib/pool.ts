@@ -16,14 +16,12 @@ const entry = (path: string) => lstat(path).catch(error => {
 const poolName = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const slotName = /^[0-5]$/;
 
-async function checkRoot(worktree: string, root: string, legacy = false) {
+async function checkRoot(worktree: string, root: string) {
   const dir = join(worktree, ".ralph", "worktrees");
-  const old = legacy && dirname(root) === dirname(worktree) && /^\.ralph-wave-[a-zA-Z0-9]{6}$/.test(basename(root));
-  if (!old && (dirname(root) !== dir || !(poolName.test(basename(root)) ||
-      legacy && /^(wave-\d+|batch-\d+-\d+-ahead)-[a-zA-Z0-9]{6}$/.test(basename(root))))) {
+  if (dirname(root) !== dir || !poolName.test(basename(root))) {
     throw new Error("Unknown Ralph worktree root: " + root);
   }
-  for (const path of old ? [root] : [dirname(dir), dir, root]) {
+  for (const path of [dirname(dir), dir, root]) {
     const info = await entry(path);
     if (info && !info.isDirectory()) throw new Error("Unsafe Ralph worktree directory: " + path);
   }
@@ -47,12 +45,11 @@ async function owned(cwd: string) {
 
 export async function releaseSlot(worktree: string, cwd: string) {
   const root = dirname(cwd);
-  await checkRoot(worktree, root, true);
+  await checkRoot(worktree, root);
   if (!slotName.test(basename(cwd))) throw new Error("Invalid slot path: " + cwd);
   const info = await entry(cwd);
   if (info && !info.isDirectory()) throw new Error("Unsafe slot: " + cwd);
-  const persistent = poolName.test(basename(root));
-  if (persistent && !await owned(cwd)) {
+  if (!await owned(cwd)) {
     if (info) throw new Error("Unowned slot: " + cwd);
     return;
   }
@@ -63,12 +60,11 @@ export async function releaseSlot(worktree: string, cwd: string) {
       // Indexers can recreate files after Git unregisters the checkout.
       if (await registered(worktree, cwd)) throw error;
     }
-  } else if (info && (await entry(join(cwd, ".git")) ||
-      !persistent && !(await entry(join(root, "index")))?.isFile())) {
+  } else if (info && await entry(join(cwd, ".git"))) {
     throw new Error("Unexpected unregistered checkout: " + cwd);
   }
   await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
-  if (persistent) await rm(cwd + ".owner", { force: true });
+  await rm(cwd + ".owner", { force: true });
 }
 
 export async function releasePool(worktree: string, root: string) {

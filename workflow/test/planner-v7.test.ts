@@ -35,6 +35,7 @@ test("v7 reuses a first-cycle delta and improves a serial plan without changing 
           specRefs: [id], gates: [{ id, command: "test -f notes/" + id + ".md" }], metric: null, dependsOn: [] } })),
         acceptance, reason: "A and B", visual: [], records: ["notes/**/*.md"],
         obligations: [{ requirement: "A and B", source: "spec", tasks: ids }],
+        probeEnv: [{ name: "TOOL_VERSION", value: "stable" }],
         assignments: ids.map(id => ({ id, component: id, highRisk: false, serialReason: "evidence",
           writes: [], reads: [], exclusive: [], evidence: ["notes/" + id + ".md"] })),
       });
@@ -52,5 +53,6 @@ test("v7 reuses a first-cycle delta and improves a serial plan without changing 
   await run.run({ after: "planned-1" });
   const backlog = JSON.parse(readFileSync(join(worktree, ".ralph/spec.backlog.json"), "utf8"));
   assert.deepEqual(backlog.acceptance, acceptance);
+  assert.deepEqual(backlog.plan.probeEnv, [{ name: "TOOL_VERSION", value: "stable" }]);
   assert.deepEqual(backlog.plan.assignments.map(a => [a.serialReason, a.writes]), [[undefined, ["notes/a.md"]], [undefined, ["notes/b.md"]]]);
 });

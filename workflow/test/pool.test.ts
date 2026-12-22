@@ -43,19 +43,16 @@ test("a reused detached slot keeps its cache but cannot return old proof", async
   assert.equal(readFileSync(join(repo, "cache/proof"), "utf8"), "first");
 });
 
-test("legacy release resumes after Git unregisters and an indexer recreates files", async t => {
-  const { repo, root, git } = fixture(t);
-  const wave = join(root, "..", "batch-1-1-ahead-abcdef");
-  const cwd = join(wave, "0");
-  git("worktree", "add", "--detach", "-q", cwd);
+test("release resumes after Git unregisters and an indexer recreates files", async t => {
+  const { repo, slot: cwd, git, checkout } = fixture(t);
+  await checkout();
   git("worktree", "remove", cwd);
   mkdirSync(join(cwd, ".codegraph"), { recursive: true });
   writeFileSync(join(cwd, ".codegraph/index"), "late");
-  writeFileSync(join(wave, "index"), "candidate");
   await releaseSlot(repo, cwd);
   await releaseSlot(repo, cwd);
   assert.ok(!existsSync(cwd));
-  assert.equal(readFileSync(join(wave, "index"), "utf8"), "candidate");
+  assert.ok(!existsSync(cwd + ".owner"));
 });
 
 test("pool checkout and release refuse foreign slots and redirected parents", async t => {

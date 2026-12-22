@@ -102,7 +102,7 @@ export const canBalance = (members: readonly ModelChoice[], fallback?: ModelChoi
   // In-flight runs replay the fallback recorded at startup.
   fallback?.instanceId === OPUS.instanceId && (fallback.model === OPUS.model || fallback.model === "claude-opus-5-5");
 
-export const ralphModelsV4 = (file: ModelsFile, payload: RalphOverrides) => {
+export const ralphModels = (file: ModelsFile, payload: RalphOverrides) => {
   const review = reviewSettings(file, {});
   const members = file.ralph?.taskMembers ?? [NEON];
   return {

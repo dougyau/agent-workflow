@@ -27,7 +27,7 @@ test("v7 schedules visual peers in a shared directory, repairs one slot and isol
     id, component: "ui", highRisk: false, reads: [], writes: ["src/**"], exclusive: ["db"],
   })) };
   const backlog = { tasks, plan };
-  const ready = readyTasks(backlog, plan, new Set(), new Set(), true);
+  const ready = readyTasks(backlog, plan, new Set(), new Set());
   assert.deepEqual(waveCandidates([...ready, { ...ready[0], id: "dependency", reads: ["src/a"] }], 6).candidates, ids);
   const value = { status: "complete", work: "done", remaining: [] };
   const answers = ids.map((id, i) => {
@@ -42,7 +42,7 @@ test("v7 schedules visual peers in a shared directory, repairs one slot and isol
     return { outcome: "done", thread: { threadId: id }, value };
   });
   const run = harness({ name: "test", version: 7, payload: Schema.Json, body: () => Effect.gen(function* () {
-    let batch = { ids, head, root, worktree, name: "wave", persistent: true, answers,
+    let batch = { ids, head, root, worktree, name: "wave", answers,
       local: { slots: 4, input: { backlog, worktree } } };
     while (batch.local) {
       const next = yield* verifySlots(batch);
