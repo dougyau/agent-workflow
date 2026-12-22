@@ -22,6 +22,8 @@ async function cloneFiles(source: string, dest: string, sha: string) {
     { cwd: source, timeoutMs: 120_000 })).code === 0;
 }
 
+export class DirtyModule extends Error {}
+
 export async function prepareModules(run: string, worker: string, required: readonly string[], repo: string) {
   const entries = (await git(worker, "ls-files", "--stage", "-z")).split("\0");
   const needed = new Set(required);
@@ -31,6 +33,11 @@ export async function prepareModules(run: string, worker: string, required: read
     const sha = entry.split(" ")[1];
     const dest = join(worker, path);
     const requested = needed.delete(path);
+    if (await exists(join(dest, ".git"))) {
+      if (await git(dest, "rev-parse", "HEAD") !== sha || await git(dest, "status", "--porcelain", "-uall", "--ignore-submodules=none"))
+        throw new DirtyModule("Cached submodule changed: " + path);
+      continue;
+    }
     const sources = new Set([join(run, path), join(repo, path)]);
     const cache = await git(repo, "rev-parse", "--path-format=absolute", "--git-path", "modules/" + path);
     let local: string | undefined;

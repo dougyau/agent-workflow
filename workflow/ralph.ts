@@ -9,7 +9,9 @@ import { ensureExcluded, ensureWorktree, ralphBase, useWorktree } from "./lib/gi
 import { io } from "./lib/io.ts";
 import { Compliance, PayloadV4, Setup } from "./lib/schemas.ts";
 
-const { workflow, step } = T3;
+import { supervisedStep } from "./lib/recovery.ts";
+
+const { workflow } = T3;
 const SPEC_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 type ComplianceReport = typeof Compliance.Type;
@@ -45,7 +47,7 @@ const complianceGaps = (report: ComplianceReport, planned: number): { gaps: stri
 
 // ---- workflow ------------------------------------------------------------------------------
 
-const ralph = (version: 4 | 5) => workflow(
+const ralph = (version: 4 | 5 | 6) => workflow(
   "ralph",
   {
     version,
@@ -59,6 +61,7 @@ const ralph = (version: 4 | 5) => workflow(
     },
   },
   Effect.fn(function* (payload) {
+    const step = version === 6 ? supervisedStep(payload) : T3.step;
     const setup = yield* step(
       "setup",
       { returns: Setup },
@@ -92,7 +95,8 @@ const ralph = (version: 4 | 5) => workflow(
           repo,
           specId,
           specText,
-          ...(version === 5 && payload.thread && payload.supervise !== false ? { commId: randomUUID() } : {}),
+          ...(version >= 5 && payload.thread && payload.supervise !== false ? { commId: randomUUID() } : {}),
+          ...(version === 6 ? { poolId: randomUUID() } : {}),
           supervised: Boolean(payload.thread && payload.supervise !== false),
           specDigest,
           worktree: worktree.path,
@@ -102,8 +106,8 @@ const ralph = (version: 4 | 5) => workflow(
         };
       }),
     );
-    return yield* batches(payload, setup, complianceGaps, version === 5);
+    return yield* batches(payload, setup, complianceGaps, version >= 5, step);
   }),
 );
 
-export default [ralph(4), ralph(5)];
+export default [ralph(4), ralph(5), ralph(6)];

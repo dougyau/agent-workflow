@@ -27,6 +27,7 @@ test("worker concurrency respects the tightest fresh quota and host capacity", (
   const now = Date.now();
   const usage = { checkedAt: new Date(now).toISOString(),
     windows: [{ id: "session", usedPercent: 20 }, { id: "week", usedPercent: 49 }] };
+  assert.equal(quotaLimit(usage, 6, now), 6);
   assert.equal(quotaLimit(usage, 3, now), 3);
   assert.equal(quotaLimit(usage, 1, now), 1);
   usage.windows[1].usedPercent = 50;

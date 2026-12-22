@@ -41,13 +41,20 @@ agent.try = (name: string, options: Omit<Call, "name">) => effect((run) =>
     return { outcome: "done", value, thread: options.thread ?? { threadId: name } };
   }));
 
+const step = (name: string, options: { returns: object }, op: ReturnType<typeof effect>) =>
+  effect((run) => run.record("step", name, options, async () =>
+    Schema.decodeUnknownSync(options.returns)(await op.run(run))));
+step.try = (name: string, options: { returns: object }, op: ReturnType<typeof effect>) =>
+  effect(run => run.record("step", name, options, async () => {
+    try { return { outcome: "done", value: await op.run(run) }; }
+    catch (error) { return { outcome: "failed", reason: String(error) }; }
+  }));
+
 export const T3 = {
   workflow: (name: string, config: Omit<Definition, "name" | "body">, body: Definition["body"]) => ({ name, ...config, body }),
   agent,
   sleep: (name: string, duration: string) => effect(run => run.record("sleep", name, { duration }, () => null)),
-  step: (name: string, options: { returns: object }, op: ReturnType<typeof effect>) =>
-    effect((run) => run.record("step", name, options, async () =>
-      Schema.decodeUnknownSync(options.returns)(await op.run(run)))),
+  step,
   ask: (name: string, options: object) => effect((run) => run.record("ask", name, options, async () => {
     const value = await run.answer({ ...options, name });
     return value === null ? {} : { value };

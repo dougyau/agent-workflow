@@ -5,13 +5,14 @@ description: Start the ralph loop, a durable T3 Code workflow that implements a 
 
 # Ralph
 
-Ralph runs as a durable T3 Code workflow. V5 prioritizes ready tasks on the
+Ralph runs as a durable T3 Code workflow. V6 prioritizes ready tasks on the
 longest dependency chain and replans on exceptions. The planner declares
 `reads`, `writes` and `exclusive` for each task. Ralph groups compatible edits
 across the ready queue and checks actual writes before integration. Use
 `serialReason` for implementation that needs the run checkout. One integrator
 validates combined edits, serializing checks that share exclusive resources,
-and commits passing work. Report worker usage and conflicts from scheduling data. Ralph reviews up to six ordinary
+and commits passing work. Report worker usage and conflicts from scheduling
+data. Ralph reviews up to six ordinary
 tasks together and closes the batch at about 1,000 changed lines. Each plan
 reassesses pending tasks by the behavior they will change.
 An ordinary worker can return `escalate` before a sensitive change. Ralph
@@ -87,16 +88,20 @@ t3 workflow start ralph --key <key> --input '<json>'
 - `--key` names the run. Starting again with the same key returns the same run,
   even after it ended. Use `<spec-id>-<n>` and a new `n` for a new run of the same
   spec. If the start command itself has to be repeated, reuse the key.
-- New runs use v5. Existing v4 runs resume on v4. Continue an older backlog
-  with a new key on the same worktree. V5 can run up to three isolated workers
-  for independent tasks, subject to capacity and quota. Reserve the run checkout
-  for Ralph. It removes detached worker checkouts under `.ralph/worktrees/`
-  after each wave and runs gates in the run checkout. Use ordinary Cargo
-  commands in gates. Ralph prefers the installed mbx Cargo shim.
-  Count tasks at commit time. Work started during review may be discarded
-  when it conflicts with a repair. After cancellation, inspect any remaining
-  worktrees under `.ralph/worktrees/`. Confirm workers have stopped and
-  preserve useful edits before removing those worktrees.
+- New runs use v6. V4 and v5 runs resume on their original versions. V6 uses
+  `T3.step.try`, available in T3 Code 0.1.17.
+- Ralph schedules up to six execution agents subject to capacity and quota.
+  The owner can request helpers through Ralph when spare capacity exists.
+  Helpers share the owner’s checkout and use disjoint write scopes. The owner
+  verifies their work. Keep all delegation within Ralph’s budget.
+- Reserve the run checkout for Ralph. V6 reuses detached worker checkouts in
+  `.ralph/worktrees/<poolId>/` across objectives. V5 releases each wave's
+  checkouts before gates. V6 workers can build and probe locally. Use gates
+  for shared resources and declare the same key for every competing command.
+  Ralph prefers the installed mbx Cargo shim.
+- Count tasks at commit time. A repair may invalidate speculative work. After
+  cancellation, confirm all writers have stopped and preserve useful edits,
+  ignored evidence and patches before cleaning up any worker checkout.
 - Input (JSON):
 
   | Field | Required | Meaning |
@@ -131,7 +136,10 @@ server has T3 0.1.16 or later with `t3 thread configure` before resuming.
 Keep `.ralph/briefs/` available for oversized instructions. The backlog is
 `.ralph/<spec-id>.backlog.json` in the worktree. Keep it when continuing
 a spec. Ralph reviews committed ranges. For ignored deliverables, require
-explicit acceptance commands in the spec. Ralph has no `reviewCachePaths`.
+explicit acceptance commands in the spec. A v6 worker can publish a regular
+ignored file up to 10,000,000 bytes by declaring its exact relative path in
+`evidence`, `writes` and `records`. Checks that depend on such files must run
+fresh. Ralph has no `reviewCachePaths`.
 
 ## Continuing a cancelled or partial run
 
@@ -139,8 +147,9 @@ Inspect the worktree first. Preserve unfinished work and resolve any dirty
 files with the user before starting. Use a fresh key, the same spec and the
 same clean linked worktree. Ralph checks the original base and completed
 commits against branch history and plans the remaining tasks. This also
-works with a v1 backlog left by an older Ralph version. Use a paused run's
-existing journal instead when it can resume.
+works with a v1 backlog left by an older Ralph version. V6 can reuse a
+checkpoint when HEAD, notes, spec and backlog still match and no final gaps
+remain. Use a paused run's existing journal when it can resume.
 
 ## After starting
 
@@ -152,7 +161,7 @@ final check passes.
 
 ## Steer an active run
 
-For new supervised v5 runs, the originating thread alone may append to
+For supervised v5 and v6 runs with a `commId`, the originating thread alone may append to
 `.ralph/comm.jsonl` in the run worktree. Get the exact `worktree` and
 `commId` from the setup step in `t3 workflow show <run> --json` or the
 progress report's `run` object. Check that the run is active. Without
@@ -216,8 +225,10 @@ use the signal procedure below to relay the user's decision.
 
 Show a short dashboard with T3 `html_preview` then `html_render` for the
 plan, reviewed batches, gaps, decisions and outcome. Use only reported data.
-Distinguish committed tasks from reviewed batches. Show cycle budget, repairs
-and the trend across final checks when available. Fall back to text.
+Distinguish queued work, active workers, commits and reviewed batches.
+Show the reported capacity, conflicts, recovery attempts, cycle budget,
+repairs and trend across final checks when available. A missing capacity
+measurement is unknown. Check for unresolved cleanup warnings. Fall back to text.
 Only the steering append described above is allowed during progress reports.
 Never signal from a progress turn.
 
@@ -235,6 +246,12 @@ Never modify the checkout or answer a pending question on your own.
 Ralph records the proposal before opening any question. It allows one
 attempt per blocked task or per verification category on a commit.
 
+For a failed operation, inspect its cause and current state before proposing
+`retry`. Require a repeatable operation, no active writer and evidence that
+the cause has cleared. Use only the actions offered for that incident. Give
+the exact unresolved condition if a retry would risk edits or conceal a
+failure. Ralph executes the decision. Never run a second copy of the step.
+
 The user follows the run on the Workflows page (command palette: **Open
 workflows**), where each agent's thread can be opened. When the user asks, check
 it with:
@@ -250,6 +267,8 @@ t3 workflow questions           # questions waiting on a person
 Show the decision under **Needs you** with the reason and available
 choices. Use the exact question name and choices shown by T3.
 
+- A failed operation can receive `retry` after resolving the cause and
+  verifying there is no active writer, or `stop` to preserve work.
 - A blocked worker can receive a `replan` with a required note, or `stop`.
 - For an acceptance timeout or execution error, `retry` after correcting
   a host issue, `replan` with a reason if the branch may have caused it,
@@ -271,10 +290,38 @@ Never choose for the user.
 
 ## Paused runs
 
-A run pauses when a step fails (`t3 workflow show <run>` names the step and the
-error). Fix the cause if it is outside the run (a missing tool, a broken
-`models.json`, an unregistered project), then `t3 workflow resume <run>`. Only
-the failed step runs again. Stop with `t3 workflow cancel <run> --reason '<why>'`.
+Check `t3 workflow show <run> --json` and `t3 workflow questions` even if the
+thread received no notice. Identify the run, version, worktree, last failed
+step, cause and any automatic retry time. A running agent, a queued operation
+or an open question needs different handling. Never use `resume` to answer
+a question or start a second run to bypass a paused step.
+
+For a genuine pause, diagnose the cause from the originating thread. Resolve
+safe, in-scope operational problems directly. For example, restore a missing
+workflow link to its verified installation. Preserve the original spec, gates
+and decisions. If authority or ownership is uncertain, report the exact
+decision needed and what is preserved.
+
+For a failed worktree release, follow these checks before resuming.
+
+1. Match the journaled setup checkout, wave root or pool ID and exact slot to
+   the failed path. Verify the canonical location, Git registration and
+   ownership. Reject symlinks or unexplained paths. Confirm every worker,
+   helper and other writer has stopped.
+2. Verify the combine result and candidate Git tree where applicable.
+   Check the saved patches and preserve ignored evidence. If the candidate
+   cannot be established, keep the files for recovery.
+3. If Git already unregistered the checkout, preserve any residual directory
+   by moving it intact to a unique location outside the cleanup root on the
+   same filesystem. Record the path. Keep the wave's patches and journal in
+   place. Never delete unverified work, remove unrelated worktrees or prune
+   the repository. Leave registered checkouts to Ralph's release step.
+
+Recheck the run immediately before acting in case T3 retried it. Once the
+cause is resolved and the run is still paused, use `t3 workflow resume <run>`.
+Verify that the failed step advanced and report the outcome. If the same
+cause persists, diagnose it before another attempt. Only cancel on explicit
+user instruction.
 
 ## When it ends
 

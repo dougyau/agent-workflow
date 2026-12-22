@@ -6,6 +6,8 @@ import { retry } from "./briefs.ts";
 import type { ModelChoice } from "./council-core.ts";
 import { activeProcess, localAgent, unsafeRetry } from "./delivery.ts";
 import { mustRun } from "./exec.ts";
+import { objective } from "./objective.ts";
+import { capacity } from "./quota.ts";
 import { checkTasks, dirtyState } from "./gates.ts";
 import { headSha, onBranch, status, uncommitTo } from "./git.ts";
 import { io } from "./io.ts";
@@ -18,6 +20,8 @@ type Thread = { threadId: string };
 type Result = { drift?: string; recovered?: boolean; backlog: B.Backlog; head: string; thread?: Thread; problem?: string; unsafe?: boolean; escalate?: boolean; blocked?: boolean; technicalBlock?: boolean; stalled?: boolean };
 export type Input = {
   prepared?: { tree: string; reports: B.WorkerResult[] };
+  metrics?: Record<string, number>; step?: typeof T3.step; cache?: Map<string, B.GateRun>; pool?: string;
+  confirmIdle?: (name: string, reason: string) => Generator<unknown, void>;
   v5?: boolean;
   repo: string; worktree: string; branch: string; head: string; specPath: string; backlog: B.Backlog;
   ids: readonly string[]; cycle: number; worker: ModelChoice; providerPrompts: boolean; maxAttempts: number;
@@ -38,7 +42,7 @@ the initial view with references. Reuse runnable fixtures across repairs. Report
 observed differences and any unavailable checks in the handoff. Scenarios: ${JSON.stringify(scenes)}` : ""}
 ${repair ? "Check sibling states and affected callers for the same cause within scope. Reuse a focused regression fixture." : ""}
 ${[backlog.guide, ...B.humanNotes(backlog), ...backlog.findings].filter(Boolean).join("\n")}
-Do not delegate, commit, push, change branches or edit workflow state. Use the simplest complete change: no code, abstraction, parsing, configurability or defensive
+${input.pool ? "Do not start agents yourself. Request helpers through Ralph only when offered. Do not" : "Do not delegate,"} commit, push, change branches or edit workflow state. Use the simplest complete change: no code, abstraction, parsing, configurability or defensive
 handling that no requirement needs. Reuse coverage.
 Before adding a permanent test, identify a realistic product bug it would catch that existing checks miss.
 Extend the closest test. If the added value is unclear, verify temporarily. Honor explicitly required tests.
@@ -58,6 +62,7 @@ ${investigation("worker", provider)}${skills([["ponytail", "keep the change smal
 export function execute(prefix: string, input: Input, verification = prefix, steer?: (name: string) => Generator<unknown, void>) {
   return Effect.gen(function* () {
     const { worktree, head, branch, worker, repair, ids, cycle } = input;
+    const step = input.step ?? T3.step;
     let { backlog, thread } = input;
     const tasks = ids.map(id => B.find(backlog, id)!);
     const git = (...args: string[]) => mustRun("git", args, { cwd: worktree, timeoutMs: 60_000 });
@@ -72,9 +77,15 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
     const high = input.adaptive && (input.highRisk || (repair?.number ?? 0) >= 2);
     if (high && !input.highRisk && thread && repair?.number === 2) {
       const { threadId } = thread;
-      yield* T3.step(`${prefix}-effort`, { returns: Schema.String }, io(() => configureEffort(input.repo, threadId, worker, "high")));
+      yield* step(`${prefix}-effort`, { returns: Schema.String }, io(() => configureEffort(input.repo, threadId, worker, "high")));
     }
-    const call = localAgent(join(worktree, ".ralph"));
+    const local = localAgent(join(worktree, ".ralph"), T3.agent.try, step);
+    const call = (name: string, options: Parameters<typeof local>[1]) => Effect.gen(function* () {
+      if (!input.pool || repair || input.highRisk) return yield* local(name, options);
+      const limit = yield* step(name + "-budget", { returns: Schema.Number },
+        io(() => capacity(worktree, worker.instanceId, 6)));
+      return yield* objective(name, input, worktree, options.brief, limit, options);
+    });
     let brief = instructions(input, tasks);
     let recovered = false;
     let diagnosis = "Worker attempts exhausted";
@@ -83,7 +94,7 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
       head, thread, problem: reason || "Worker did not complete", blocked: end === "blocked", stalled: end === "stall",
     });
     for (let attempt = 1; attempt <= input.maxAttempts; attempt++) {
-      yield* T3.step(`${verification}-base-${attempt}`, { returns: Schema.String }, io(async () => {
+      yield* step(`${verification}-base-${attempt}`, { returns: Schema.String }, io(async () => {
         await checkBase();
         return head;
       }));
@@ -102,8 +113,9 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
       thread = answer.thread;
       const result = answer.value as B.WorkerResult;
       const workerReport = [...result.remaining, result.work, input.v5 && result.handoff].filter(Boolean).join("\n");
-      if (input.v5 && result.status !== "complete" && activeProcess(workerReport)) {
-        return { ...problem(workerReport, "blocked"), unsafe: true };
+      if (input.v5 && !prepared && activeProcess(workerReport)) {
+        if (input.pool && result.status === "complete" && input.confirmIdle) yield* input.confirmIdle(verification + "-idle-" + attempt, workerReport);
+        else if (result.status !== "complete") return { ...problem(workerReport, "blocked"), unsafe: true };
       }
       if (result.status === "blocked") return {
         ...problem(workerReport, "blocked"), technicalBlock: result.technicalBlock === true,
@@ -115,7 +127,7 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
       }
 
       if (steer) yield* steer(`${verification}-gates-${attempt}`);
-      const checked = (yield* T3.step(`${verification}-gates-${attempt}`, { returns: Json }, io(async () => {
+      const checked = (yield* step(`${verification}-gates-${attempt}`, { returns: Json }, io(async () => {
         // Recover a worker's own commits without moving a divergent branch.
         if (await headSha(worktree) !== head) {
           if (prepared) return { drift: "Wave base changed before verification" };
@@ -131,22 +143,34 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
         }
         const corrected = !!prepared && expected !== prepared.tree;
         const before = await dirtyState(worktree);
+        const saved: [string, number, number][] = [];
         const reports = await checkTasks(worktree, tasks, result.status === "complete",
-          prepared ? input.backlog.plan?.assignments : undefined);
+          prepared || input.pool ? input.backlog.plan?.assignments : undefined, input.cache, (...entry) => saved.push(entry));
         await checkBase();
         const mutated = before !== await dirtyState(worktree);
         if (input.prepared && (await changedLinks(worktree, head))?.length !== 0) {
           return { drift: "Submodule changes detected during verification" };
         }
         if (mutated || result.status !== "complete" || reports.some(r => r.gates.some(g => g.status !== "pass"))) {
-          return { tree: null, reports, mutated, corrected };
+          return { tree: null, reports, mutated, corrected, ...(saved.length ? { saved } : {}) };
         }
         await git("add", "--all");
         const tree = await git("write-tree");
         if (prepared && tree !== expected) return { drift: "Integrated changes drifted during verification" };
-        return { tree, reports, mutated, corrected };
-      }))) as unknown as { drift?: string; corrected?: boolean; tree: string | null; reports: Omit<B.GateReport, "mutated">[]; mutated: boolean };
+        return { tree, reports, mutated, corrected, ...(saved.length ? { saved } : {}) };
+      }))) as unknown as { saved?: [string, number, number][]; drift?: string; corrected?: boolean; tree: string | null; reports: Omit<B.GateReport, "mutated">[]; mutated: boolean };
       if (checked.drift) return { backlog, head, drift: checked.drift } as Result;
+      // T3 replays the result without re-entering the gate operation.
+      for (const [key, i, j] of checked.saved ?? []) input.cache?.set(key, checked.reports[i].gates[j]);
+      if (input.metrics) for (const gate of checked.reports.flatMap(r => r.gates)) {
+        input.metrics.gates++;
+        input.metrics.reused += Number(!!gate.reused);
+        input.metrics.waitMs += gate.waitMs ?? 0;
+        if (!gate.reused && gate.cpuMs !== undefined) {
+          input.metrics.measured++;
+          input.metrics.cpuMs += gate.cpuMs;
+        }
+      }
       recovered ||= !!checked.corrected;
       const failures: string[] = [];
       for (const [index, task] of tasks.entries()) {
@@ -170,7 +194,7 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
 
       const message = B.commitMessage(repair ? { title: `Repair ${ids.join(", ")}` } : tasks[0], result);
       const saved = (sha: string) => repair ? backlog : ids.reduce((b, id) => B.markCommitted(b, id, cycle, sha), backlog);
-      const committed = yield* T3.step(`${prefix}-commit`, { returns: Schema.String }, io(async () => {
+      const committed = yield* step(`${prefix}-commit`, { returns: Schema.String }, io(async () => {
         await onBranch(worktree, branch);
         let sha = await headSha(worktree);
         if (sha === head) {

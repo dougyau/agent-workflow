@@ -165,3 +165,15 @@ test("observed token totals require complete coverage per role and count a repla
     { role: "reviewer", steps: 2, known: 1, tokens: null },
   ]);
 });
+
+test("v6 counts recovered integrations once and excludes failed commits", () => {
+  const failure = { ralphOperationFailure: "unavailable" };
+  const entries = [
+    { name: "task-1-integrate", result: failure },
+    { name: "task-1-integrate-recovery-1", result: ["a", "b"] },
+    { name: "task-1-commit", result: failure },
+    { name: "task-1-commit-recovery-1", result: "sha" },
+    { name: "task-2-commit", result: failure },
+  ].map(entry => ({ ...entry, kind: "step" }));
+  assert.equal(measure({ version: 6, runId: "run", entries }).batches?.committedTasks, 2);
+});

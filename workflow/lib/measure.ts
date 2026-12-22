@@ -4,7 +4,7 @@ import * as Core from "./council-core.ts";
 
 type AgentInfo = { model?: { instanceId?: string }; thread?: { threadId: string } };
 type Entry = AgentInfo & { totalTokens?: number; kind: string; name?: string; options?: AgentInfo & { brief?: string }; brief?: string; result?: any };
-type Journal = { version: 2 | 3 | 4 | 5; runId: string; entries: Entry[] };
+type Journal = { version: 2 | 3 | 4 | 5 | 6; runId: string; entries: Entry[] };
 
 function event(entry?: Entry) {
   const brief = entry?.options?.brief ?? entry?.brief;
@@ -231,10 +231,12 @@ function usage(entries: Entry[], byProvider: boolean) {
 }
 
 export function measure({ version, runId, entries }: Journal) {
-  if (![2, 3, 4, 5].includes(version) || !runId || !Array.isArray(entries)) throw new Error("Expected version, runId and entries");
+  if (![2, 3, 4, 5, 6].includes(version) || !runId || !Array.isArray(entries)) throw new Error("Expected version, runId and entries");
   const steps = new Map<string, Entry>();
   const ids = new Set<number>();
-  for (const entry of entries) {
+  for (let entry of entries) {
+    if (version === 6 && entry.result?.ralphOperationFailure) continue;
+    if (version === 6 && entry.name?.match(/-recovery-\d+$/)) entry = { ...entry, name: entry.name.replace(/-recovery-\d+$/, "") };
     if (!entry.name || steps.has(entry.name)) continue;
     steps.set(entry.name, entry);
     const match = entry.name.match(/^review-(\d+)-\d+-prepare$/);

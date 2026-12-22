@@ -6,15 +6,25 @@ import type { ModelChoice } from "./council-core.ts";
 import { localAgent } from "./delivery.ts";
 import { headSha, onBranch, status } from "./git.ts";
 import { io } from "./io.ts";
-import { MAX_PATTERNS } from "./records.ts";
+import { MAX_PATTERNS, patternsProblems } from "./records.ts";
 import { DispatchDone, Json, Selection, type Setup } from "./schemas.ts";
 import { investigation, skills } from "./skills.ts";
+
+export function validResource(path: string) {
+  const base = path.replace(/\/\*\*$/, "");
+  return !!base && path === path.trim() && !/[\\*\0]/.test(base) && base.split("/").every(p => p && p !== "." && p !== "..");
+}
+
+export function covers(scope: string, path: string) {
+  return scope === path || scope.endsWith("/**") && path.startsWith(scope.slice(0, -2));
+}
 
 const Coverage = Schema.Struct({
   obligations: Schema.Array(Schema.Struct({ requirement: Schema.String, source: Schema.String, tasks: Schema.Array(Schema.String) })),
   assignments: Schema.Array(Schema.Struct({ id: Schema.String, component: Schema.String, highRisk: Schema.Boolean, parallel: Schema.optional(Schema.Boolean),
     reads: Schema.optional(Schema.Array(Schema.String)), writes: Schema.optional(Schema.Array(Schema.String)),
     exclusive: Schema.optional(Schema.Array(Schema.String)), serialReason: Schema.optional(Schema.String),
+    evidence: Schema.optional(Schema.Array(Schema.String)),
     submodules: Schema.optional(Schema.Array(Schema.String)) })),
   visual: Schema.Array(Schema.Struct({
     id: Schema.String, surface: Schema.Literals(["web", "tui", "desktop"]),
@@ -44,14 +54,23 @@ function checkPlan(backlog: B.Backlog, plan: Plan, problems: string[], requireRe
   const active = new Set(backlog.tasks.filter(t => t.status !== "obsolete").map(t => t.id));
   const pending = backlog.tasks.filter(t => t.status === "pending");
   const assigned = new Set(pending.map(t => t.id));
-  for (const { id, component, reads, writes, exclusive, serialReason } of plan.assignments) {
+  for (const { id, component, reads, writes, exclusive, serialReason, evidence } of plan.assignments) {
+    for (const path of evidence ?? []) {
+      if (patternsProblems([path]).length || /[\\*?]/.test(path) || path.split("/").includes(".git") ||
+          !backlog.records?.includes(path) || !writes?.includes(path)) {
+        problems.push(`${id}: evidence needs exact relative paths in records and writes: ${path}`);
+      }
+    }
+    for (const gate of pending.find(t => t.id === id)?.gates ?? []) {
+      if (gate.resources?.some(key => !exclusive?.includes(key)))
+        problems.push(`${id}: gate ${gate.id} resources must be a subset of exclusive`);
+    }
     if (requireResources || reads || writes || exclusive || serialReason !== undefined) {
       if (!reads || !writes || !exclusive || (!writes.length && !serialReason?.trim())) {
         problems.push(`${id}: supply reads, writes and exclusive arrays and justify serial work without edits.`);
       }
       for (const path of [...reads ?? [], ...writes ?? []]) {
-        const base = path.replace(/\/\*\*$/, "");
-        if (!base || path !== path.trim() || /[\\*]/.test(base) || base.split("/").some(p => !p || p === "." || p === "..")) {
+        if (!validResource(path)) {
           problems.push(`${id}: invalid resource ${path}. Use relative paths or directory/**.`);
         }
       }
@@ -139,7 +158,7 @@ export function applyPlan(backlog: B.Backlog, raw: any, specDigest: string, cycl
 }
 
 export function plan(cycle: number, setup: typeof Setup.Type, specPath: string, head: string, backlog: B.Backlog,
-  model: ModelChoice, reason: string, providerPrompts: boolean, v5 = false) {
+  model: ModelChoice, reason: string, providerPrompts: boolean, v5 = false, step = T3.step) {
   return Effect.gen(function* () {
     const { worktree, specId, specDigest } = setup;
     const dir = join(worktree, ".ralph");
@@ -163,14 +182,22 @@ Pause only the affected change and schedule diagnosis, in-scope repair and indep
 Keep approved settings and checks intact. Never retry to erase a failure.
 Return { summary } after writing one complete JSON object to that file.
 
+${setup.poolId ? `Optimize time to verified completion. Plan substantial independently verifiable objectives.
+Workers decide internal steps and can request parallel helpers, build and probe locally in detached worktrees.
+Declare reads for significant shared inputs only. Use writes for actual edits. A task may publish ignored files
+via evidence: list each exact new or updated file also in records and writes. No directories or wildcards.
+A gate may narrow exclusive to resources (subset, [] for independent commands). Mark reusable:true only
+for deterministic read-only gates depending solely on tracked sources and fixed environment, with identical locks to share a run, without mutable
+artifacts or services. Keep benchmarks and stateful checks fresh. Use serialReason for actual shared-state
+implementation, not merely validation or producing evidence.` : ""}
 ${v5 ? `For EVERY assignment supply reads, writes and exclusive (string arrays). Omit legacy parallel.
-Cover every input in reads and every edited path in writes with repo-relative paths or directory/**.
+Cover ${setup.poolId ? "shared inputs" : "every input"} in reads and every edited path in writes with repo-relative paths or directory/**.
 Include shared config and generated sources. Logical resource names may supplement these paths.
 Use dependsOn for required ordering. Separate independent tracked edits from investigations.
 exclusive names resources held only during this task's gates and metric, including shared output
 directories, services, ports and measurement environments. Use identical names for the same resource,
 [] only when safe concurrently. Move validation into gates so workers can edit in isolation.
-Give serialReason only when implementation itself requires shared state, local evidence, submodule
+Give serialReason only when implementation itself requires shared state, ${setup.poolId ? "" : "local evidence, "}submodule
 edits or other non-isolated work. Explain the concrete conflict. Required if writes is empty.
 For read-only dependencies list required gitlink paths in the assignment's optional submodules array.
 Only list paths needed by that worker. Missing objects may require a download. Declare dependencies explicitly.
@@ -249,7 +276,7 @@ ${investigation("dispatcher", provider)}${skills([
     ], provider)}`;
 
     // A cancelled run may have left a complete but stale answer in this worktree.
-    yield* T3.step(`planner-${cycle}-prepare`, { returns: Schema.Null }, io(async () => {
+    yield* step(`planner-${cycle}-prepare`, { returns: Schema.Null }, io(async () => {
       await rm(file, { force: true });
       return null;
     }));
@@ -257,7 +284,7 @@ ${investigation("dispatcher", provider)}${skills([
     let thread: Parameters<typeof T3.agent>[1]["thread"];
     for (const suffix of ["", "-retry"]) {
       const name = `planner-${cycle}${suffix}`;
-      const reply = yield* localAgent(dir)(name, thread ? {
+      const reply = yield* localAgent(dir, T3.agent.try, step)(name, thread ? {
         thread, brief: `${scope}
 Correct every problem below in the rejected plan at ${file}, check it against the limits in your first brief and return { summary }.\n${rejection.slice(0, 16_000)}`,
         returns: DispatchDone, timeout: "2 hours",
@@ -271,7 +298,7 @@ Correct every problem below in the rejected plan at ${file}, check it against th
         continue;
       }
       thread = reply.thread;
-      const answer = yield* T3.step(`${name}-apply`, { returns: Json }, io(async () => {
+      const answer = yield* step(`${name}-apply`, { returns: Json }, io(async () => {
         await onBranch(worktree, setup.branch);
         if (await headSha(worktree) !== head || await status(worktree)) throw new Error("Checkout changed during planning.");
         if (B.digest(await readFile(specPath, "utf8")) !== specDigest) throw new Error("Spec changed during planning.");

@@ -13,6 +13,8 @@ export interface Gate {
   readonly command: string;
   readonly cwd?: string;
   readonly timeoutMs?: number;
+  readonly resources?: readonly string[];
+  readonly reusable?: boolean;
 }
 
 /** A command whose last stdout line is a number; the task aims for `target`. */
@@ -70,6 +72,7 @@ export interface ReviewScore {
 }
 
 export interface Backlog {
+  readonly checkpoint?: string;
   readonly plan?: import("./planner.ts").Plan;
   readonly version: 1;
   readonly specId: string;
@@ -145,6 +148,9 @@ export const commitMessage = (task: Pick<Task, "title">, result: Pick<WorkerResu
   result?.commitMessage?.trim().slice(0, 4_000) || task.title;
 
 export interface GateRun {
+  readonly cpuMs?: number;
+  readonly waitMs?: number;
+  readonly reused?: boolean;
   readonly id: string;
   readonly status: "pass" | "fail" | "timeout" | "error";
   readonly exit: number | null;
@@ -514,6 +520,14 @@ export const fileOf = (worktree: string, specId: string) => join(worktree, ".ral
 
 /** What the run's agents learned about the repository, kept across tasks, cycles and runs in this worktree. */
 export const notesOf = (worktree: string) => join(worktree, ".ralph", "notes.md");
+
+export async function checkpoint(worktree: string, head: string, backlog: Backlog) {
+  const notes = await readFile(notesOf(worktree), "utf8").catch(error => {
+    if (error.code !== "ENOENT") throw error;
+    return "";
+  });
+  return digest(JSON.stringify([head, notes, { ...backlog, checkpoint: undefined }]));
+}
 
 export const load = async (worktree: string, specId: string, specDigest: string): Promise<Backlog> => {
   const file = fileOf(worktree, specId);

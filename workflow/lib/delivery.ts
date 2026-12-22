@@ -22,14 +22,14 @@ Read it in full before acting, in chunks if necessary. Verify SHA-256 ${hash}.
 If missing, incomplete or mismatched, stop and report the problem. Follow its instructions and return the requested result.`;
 }
 
-export function* deliver(name: string, dir: string, brief: string) {
+export function* deliver(name: string, dir: string, brief: string, step = T3.step) {
   if (brief.length <= messageLimit) return brief;
-  return yield* T3.step(`${name}-brief`, { returns: Schema.String }, io(() => storeBrief(dir, brief)));
+  return yield* step(`${name}-brief`, { returns: Schema.String }, io(() => storeBrief(dir, brief)));
 }
 
-export const localAgent = (dir: string, run = T3.agent.try) => (name: string, options: Parameters<typeof T3.agent.try>[1]) =>
+export const localAgent = (dir: string, run = T3.agent.try, step = T3.step) => (name: string, options: Parameters<typeof T3.agent.try>[1]) =>
   Effect.gen(function* () {
-    const brief = yield* deliver(name, dir, options.brief);
+    const brief = yield* deliver(name, dir, options.brief, step);
     return yield* run(name, { ...options, brief });
   });
 

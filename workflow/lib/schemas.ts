@@ -55,6 +55,8 @@ export const Gate = Schema.Struct({
   command: Schema.String,
   cwd: Schema.optional(Schema.String),
   timeoutMs: Schema.optional(Schema.Number),
+  resources: Schema.optional(Schema.Array(Schema.String)),
+  reusable: Schema.optional(Schema.Boolean),
 });
 
 export const Metric = Schema.Struct({ command: Schema.String, unit: Schema.String, target: Schema.Number });
@@ -102,7 +104,7 @@ export const Selection = Schema.Struct({
 /** What the dispatcher returns once its answer file is written. */
 export const DispatchDone = Schema.Struct({ summary: Schema.String });
 
-export const WorkerResult = Schema.Struct({
+const workerFields = {
   work: Schema.String,
   status: Schema.Literals(["complete", "continue", "gaps", "blocked", "escalate"]),
   remaining: Schema.Array(Schema.String),
@@ -110,6 +112,11 @@ export const WorkerResult = Schema.Struct({
   findings: Schema.optional(Schema.Array(Schema.String)),
   handoff: Schema.optional(Schema.String),
   commitMessage: Schema.optional(Schema.String),
+};
+export const WorkerResult = Schema.Struct(workerFields);
+export const WorkerRequest = Schema.Struct({
+  ...workerFields,
+  helpers: Schema.optional(Schema.Array(Schema.Struct({ goal: Schema.String, writes: Schema.Array(Schema.String) }))),
 });
 
 export const SupervisorReply = Schema.Struct({
@@ -122,6 +129,7 @@ export const SupervisorReply = Schema.Struct({
 
 export const Setup = Schema.Struct({
   // Old journals must replay their original questions without new agent turns.
+  poolId: Schema.optional(Schema.String),
   commId: Schema.optional(Schema.String),
   supervised: Schema.optional(Schema.Boolean),
   repo: Schema.String,

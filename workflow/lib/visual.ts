@@ -52,7 +52,7 @@ export function observations(evidence: Evidence) {
 }
 
 export function inspectVisual(key: string, input: {
-  repo: string; worktree: string; specPath: string; baseSha: string; head: string; model: ModelChoice;
+  step?: typeof T3.step; repo: string; worktree: string; specPath: string; baseSha: string; head: string; model: ModelChoice;
   backlog: Backlog; scenes: Plan["visual"]; previous?: Evidence; ids: readonly string[]; clean: () => Promise<void>;
 }) {
   return Effect.gen(function* () {
@@ -60,7 +60,7 @@ export function inspectVisual(key: string, input: {
     const dir = join(worktree, ".ralph");
     const prior: Evidence = { head: previous?.head ?? head, checks: [] };
     if (previous?.checks.length) {
-      const reusable = yield* T3.step(key + "-reuse", { returns: Schema.Array(Schema.String) }, io(async () => {
+      const reusable = yield* (input.step ?? T3.step)(key + "-reuse", { returns: Schema.Array(Schema.String) }, io(async () => {
         await input.clean();
         const valid: string[] = [];
         for (const old of previous.checks) {
@@ -81,11 +81,11 @@ export function inspectVisual(key: string, input: {
     const cached = prior.head === head ? prior.checks : [];
     const pending = scenes.filter(s => !cached.some(c => c.id === s.id));
     if (!pending.length) return { evidence: prior, gaps: [] as string[], failedIds: [], followUps: [] };
-    const folder = yield* T3.step(key + "-captures", { returns: Schema.String }, io(async () => {
+    const folder = yield* (input.step ?? T3.step)(key + "-captures", { returns: Schema.String }, io(async () => {
       await input.clean();
       return mkdtemp(join(dir, "visual-" + head.slice(0, 12) + "-"));
     }));
-    const answer = yield* localAgent(dir, verifyAgent)(key + "-visual", {
+    const answer = yield* localAgent(dir, verifyAgent, input.step)(key + "-visual", {
       project: repo, workspace: { type: "existing_worktree", worktreePath: worktree },
       runtimeMode: "full-access", model, title: `Inspect UI at ${head.slice(0, 12)}`, timeout: "1 hour", returns: Inspection,
       brief: `Independently verify the actual UI at clean HEAD ${head} against ${specPath}.
@@ -114,7 +114,7 @@ ${prior.head !== head && prior.checks.length ? `Check git diff ${prior.head}..${
 Only use unchanged with no artifacts for provably unaffected scenarios. Explain why and recheck
 any uncertainty. Recapture any ID absent from the following eligible evidence.\n${observations(prior)}` : "Capture every scenario."}`,
     });
-    return yield* T3.step(key + "-evidence", { returns: Schema.Json }, io(async () => {
+    return yield* (input.step ?? T3.step)(key + "-evidence", { returns: Schema.Json }, io(async () => {
       await input.clean();
       if (answer.outcome !== "done") return { blocked: answer.reason };
       const report = answer.value as typeof Inspection.Type;
