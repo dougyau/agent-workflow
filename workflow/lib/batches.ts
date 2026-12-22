@@ -1,6 +1,6 @@
 // Ralph 4. The journal remembers the current batch. A new run plans from the saved
 // commits and always checks the whole branch at closure, even after cancellation.
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import * as B from "./backlog.ts";
 import { batchReview } from "./batch-review.ts";
@@ -94,7 +94,7 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
       return sha;
     }));
     const decide = (name: string, reason: string, mode: "blocked" | "stalled" | "technical" | "deviations" | "incomplete" = "incomplete",
-      incidentKey?: string) => Effect.gen(function* () {
+      incidentKey?: string, unsafe = unsafeRetry(reason)) => Effect.gen(function* () {
       const blocked = mode === "blocked" || mode === "stalled";
       const deviations = mode === "deviations";
       const choices = [
@@ -108,7 +108,8 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         : `ralph ${specId}: ${reason.slice(0, 300)}`;
       const resume = () => step(name + "-resume", { returns: Schema.Null }, io(async () => { await clean(head); return null; }));
       let unavailable = false;
-      if (setup.supervised && payload.thread && incidentKey && !attempted.has(incidentKey) && !unsafeRetry(reason)) {
+      let questionReason = reason;
+      if (setup.supervised && payload.thread && incidentKey && !attempted.has(incidentKey) && !unsafe) {
         attempted.add(incidentKey);
         const incident = name + "@" + head;
         const actions = choices.map(c => c.value).filter(c => c === "retry" || c === "replan");
@@ -116,11 +117,15 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           thread: { threadId: payload.thread }, returns: SupervisorReply, timeout: "5 minutes",
           brief: progress({ kind: "supervise", incident, reason, actions,
             context: { prior: B.humanNotes(backlog), acceptance: backlog.acceptance,
-              tasks: backlog.tasks.filter(t => incidentKey === "worker:" + t.id).map(t => ({ id: t.id, gates: t.gates })) } }),
+              tasks: backlog.tasks.filter(t => incidentKey === "worker:" + t.id)
+                .map(({ id, goal, specRefs, expectedResult, gates }) => ({ id, goal, specRefs, expectedResult, gates })) } }),
         });
         unavailable = reply.outcome === "failed";
         if (reply.outcome === "done") {
           const proposal = reply.value as typeof SupervisorReply.Type;
+          if (proposal.incident === incident && proposal.decision === "human" && proposal.reason.trim()) {
+            questionReason += "\nSupervisor assessment: " + proposal.reason.slice(0, 600) + "\n" + proposal.evidence.slice(0, 600);
+          }
           if (proposal.incident === incident && proposal.decision !== "human" && actions.includes(proposal.decision)
               && proposal.reason.trim() && proposal.evidence.trim()) {
             yield* resume();
@@ -130,9 +135,9 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
           }
         }
       }
-      if (!unavailable) yield* notify(name + "-notice", { kind: "waiting", question: name, title, reason, choices: choices.map(c => c.value) });
+      if (!unavailable) yield* notify(name + "-notice", { kind: "waiting", question: name, title, reason: questionReason, choices: choices.map(c => c.value) });
       const answer = yield* T3.ask(name, { kind: blocked ? "blocked" : "final-incomplete", title,
-        data: { reason, head }, choices, timeout: "7 days" });
+        data: { reason: questionReason, head }, choices, timeout: "7 days" });
       if (Option.isNone(answer) || answer.value.choice === "stop") return yield* halt(reason);
       yield* resume();
       if (answer.value.choice === "retry") return "retry";
@@ -175,13 +180,19 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
         backlog = result.backlog;
         if (result.problem) {
           // Only discard this unsuccessful worker's edits on the exclusive worktree.
-          yield* step(prefix + "-discard", { returns: Json }, io(async () => {
+          const discarded = yield* step(prefix + "-discard", { returns: Json }, io(async () => {
             if (await headSha(worktree) !== head) {
               await mustRun("git", ["merge-base", "--is-ancestor", head, "HEAD"], { cwd: worktree });
             }
+            // Keep failed reports separate from the restored outputs that gates can consume.
+            let archive: string | null = null;
+            if (!result.escalate && backlog.records?.length) {
+              archive = await mkdtemp(join(dir, "attempt-"));
+              await saveRecords(worktree, backlog.records, archive);
+            }
             await resetToHead(worktree, branch, head);
-            return restoreRecords(worktree, records);
-          }));
+            return { ...await restoreRecords(worktree, records), archive, triage: !!result.blocked };
+          })) as { archive?: string | null; triage?: boolean };
           if (result.escalate && repair) {
             // Carry the diagnosis into finalGaps even when this is the last cycle.
             repair.findings.push(result.problem);
@@ -196,9 +207,12 @@ export function batches(payload: typeof PayloadV4.Type, setup: typeof Setup.Type
             return false;
           }
           reason = result.problem;
+          if (discarded.archive) reason += "\nUnverified attempt records (diagnosis only): " + discarded.archive;
           const stalled = result.stalled && B.find(backlog, tasks[0])!.progress.stalls >= B.DECIDE_AFTER_STALLS;
+          // Old discards must replay the original choice between a supervisor call and an open ask.
+          const triage = discarded.triage ?? result.technicalBlock;
           if (result.blocked || stalled) yield* decide(prefix + "-blocked", reason, result.blocked ? "blocked" : "stalled",
-            result.technicalBlock ? "worker:" + tasks[0] : undefined);
+            triage ? "worker:" + tasks[0] : undefined, unsafeRetry(result.problem, discarded.triage));
           return false;
         }
         // A repair receives the entire batch. The inspector checks its actual diff for affected scenes.

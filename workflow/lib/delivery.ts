@@ -33,7 +33,8 @@ export const localAgent = (dir: string, run = T3.agent.try) => (name: string, op
     return yield* run(name, { ...options, brief });
   });
 
-export const unsafeRetry = (reason: string) => /cancel|could not be stopped|may still be|still running/i.test(reason);
+export const unsafeRetry = (reason: string, workerReported = false) =>
+  (!workerReported && /cancel/i.test(reason)) || /could not be stopped|may still be|still running/i.test(reason);
 
 // Only read-only verification calls may be repeated. Keep successful peers journaled.
 export const verifyAgent = (name: string, options: Parameters<typeof T3.agent.try>[1], fallback?: Generator<unknown, typeof options>) => Effect.gen(function* () {

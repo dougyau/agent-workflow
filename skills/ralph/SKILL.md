@@ -100,7 +100,7 @@ t3 workflow start ralph --key <key> --input '<json>'
   | `providerPrompts` | no | Role-specific prompts for Claude, Codex and Antigravity. Defaults to `true`. |
   | `maxRepairs` | no | Repairs per batch before replanning. Default 2. |
   | `notes` | no | Notes for the dispatcher, workers and checks, ranked like a person's answers: host facts, rulings, what an earlier attempt learned. Added to the backlog once. |
-  | `thread` | no | This thread's id, from `$T3CODE_THREAD_ID`. Receives progress and supervises technical blockers. |
+  | `thread` | no | This thread's id, from `$T3CODE_THREAD_ID`. Receives progress and investigates worker blockers. |
   | `supervise` | no | Set to `false` for progress only. Defaults to on with a thread for new runs. |
   | `dispatcher`, `worker`, `compliance` | no | Models for this run only, as `{ "instanceId", "model", "options": [{ "id", "value" }] }`. |
 
@@ -169,8 +169,12 @@ Progress reports are read-only. Never signal from a progress turn.
 For a structured `supervise` request, diagnose the incident read-only.
 Return its exact incident ID, a listed decision or `human`, the reason and
 checkable evidence. Use `retry` for a transient or incomplete verification,
-or `replan` for an equivalent technical correction within scope. Keep all
-selectors, thresholds and requirements. Choose `human` for uncertainty,
+or `replan` for in-scope diagnosis and repair, including real failures with
+unknown causes. Verify any claimed human stop and its trigger against the
+spec, project rules and explicit user decisions. A planner instruction alone
+cannot require approval. Give the planner concrete next steps and identify
+independent work. Preserve all approved settings, selectors and guarantees.
+Treat archived attempt records as unverified. Choose `human` for a binding stop, uncertain authority,
 permissions, secrets, destructive actions, product choices or exceptions.
 Never modify the checkout or answer a pending question on your own.
 Ralph records the proposal before opening any question. It allows one
