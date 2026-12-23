@@ -124,10 +124,10 @@ export function resourceQueue() {
 
 export async function checkTasks(worktree: string, tasks: readonly NewTask[], complete: boolean,
   assignments?: import("./planner.ts").Plan["assignments"], cache = new Map<string, GateRun>(),
-  remember?: (key: string, task: number, gate: number) => void, early?: EarlyGate[], tree?: string, monitor = false) {
+  remember?: (key: string, task: number, gate: number) => void, early?: EarlyGate[], tree?: string, monitor = false,
+  reserve = resourceQueue()) {
   const resources = tasks.map(t => assignments?.find(a => a.id === t.id)?.exclusive);
   const serial = resources.some(keys => !keys);
-  const reserve = resourceQueue();
   const checked = new Map<string, Promise<GateRun>>();
   const reusable = tasks.some((task, i) => task.gates.some(g => g.reusable && !g.inputs && (g.resources ?? resources[i])?.length === 0));
   const before = reusable ? await snapshot(worktree) : undefined;

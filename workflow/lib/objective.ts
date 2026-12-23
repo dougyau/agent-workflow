@@ -12,13 +12,15 @@ export function objective(name: string, input: Input, cwd: string, brief: string
     const call = localAgent(join(input.worktree, ".ralph"), T3.agent.try, input.step);
     const owner = input.agent ? localAgent(join(input.worktree, ".ralph"), input.agent, input.step) : call;
     const returns = WorkerRequest;
-    const first = yield* owner(name, { ...options, returns, brief: brief + probeBrief(probeKeys(input), input.backlog.plan?.probeEnv) + (limit > 1 ?
+    const first = yield* owner(name, { ...options, returns, brief: brief + probeBrief(probeKeys(input), input.backlog.plan?.probeEnv, input.adaptiveProbes) + (limit > 1 ?
       `\nYou own the full objective. If it saves time, return status continue with helpers (up to ${limit - 1}
 independent {goal,writes} requests). Use [] for read-only and disjoint subsets of assigned writes for edits.
 Stop all commands before yielding. Ralph waits for them and resumes you to verify and consolidate.` : "") });
     const finish = (answer: typeof first) => Effect.gen(function* () {
       if (cwd === input.worktree && answer.outcome === "done" && answer.value.probe) {
-        const resumed = yield* runProbes({ name, ids: [...input.ids], answers: [answer], root: cwd, local: { input, slots: 1 } });
+        const probes = runProbes({ name, ids: [...input.ids], answers: [answer], root: cwd, local: { input, slots: 1, reserve: input.reserve } });
+        const safe = answer.value.status === "continue" && !activeProcess([answer.value.work, ...answer.value.remaining, answer.value.handoff].join("\n"));
+        const resumed = yield* (safe && input.withPeers ? input.withPeers(probes) : probes);
         if (resumed) return resumed[0];
       }
       return answer;

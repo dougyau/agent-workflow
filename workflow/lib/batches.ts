@@ -9,11 +9,11 @@ import { compliance } from "./briefs.ts";
 import { councilTable, membersProblem, type MemberScore } from "./council-core.ts";
 import { activeProcess, localAgent, unsafeRetry, verifyAgent } from "./delivery.ts";
 import { mustRun } from "./exec.ts";
-import { execute } from "./execute.ts";
+import { execute, type Input } from "./execute.ts";
 import { supported } from "./recovery.ts";
 import { releasePool } from "./pool.ts";
 import { verifySlots, combine, conflicts, integrate, prepareWave, readyTasks, waveCandidates, transplant, type Prepared, type Wave } from "./waves.ts";
-import { runAcceptance } from "./gates.ts";
+import { resourceQueue, runAcceptance } from "./gates.ts";
 import { headSha, onBranch, resetToHead, status } from "./git.ts";
 import { io } from "./io.ts";
 import { useOpus } from "./quota.ts";
@@ -48,7 +48,7 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
     yield* T3.tags(["ralph"]);
     let backlog = setup.backlog as unknown as B.Backlog;
     const dir = join(worktree, ".ralph");
-    const { scopedProbes, resourcePhases } = setup;
+    const { scopedProbes, resourcePhases, adaptiveProbes } = setup;
     const pool = join(dir, "worktrees", setup.poolId);
     const cache = new Map<string, B.GateRun>();
     const call = localAgent(dir, T3.agent.try, step);
@@ -272,12 +272,15 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
     let lastFinal: { head: string; repairs: string } | undefined;
     let thread: { threadId: string } | undefined;
     const records = join(dir, `${specId}.before`);
-    const waveFor = (key: string, room: number, overlap: boolean, ready: ReturnType<typeof available>, changed?: readonly string[]) => {
-      const { candidates, skipped } = waveCandidates(ready, room, overlap ? ids.map((id, i) => {
+    const needsSameBase = (task: Plan["assignments"][number]) =>
+      B.find(backlog, task.id)?.metric || task.evidence?.length || task.exclusive?.includes("idle-host");
+    const waveFor = (key: string, room: number, overlap: boolean, ready: ReturnType<typeof available>, changed?: readonly string[],
+      alongside?: { task: typeof ready[number]; reserve: ReturnType<typeof resourceQueue> }) => {
+      const { candidates, skipped } = waveCandidates(ready, room, alongside ? [alongside.task] : overlap ? ids.map((id, i) => {
         const a = schedule!.assignments.find(a => a.id === id)!;
         return changed ? { ...a, writes: i ? a.evidence ?? [] : [...changed, ...a.evidence ?? []] } : a;
       }) : []);
-      if (overlap && ready[0]?.id === priority && candidates[0] !== priority) return Effect.void;
+      if (overlap && !alongside && ready[0]?.id === priority && candidates[0] !== priority) return Effect.void;
       const report = (capacity: number | null, workers: string[], attempted: string[] = []) => {
         if (overlap && !workers.length) return;
         for (const id of candidates) if (!workers.includes(id))
@@ -286,6 +289,10 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
           workers = [ready[0].id];
           delete skipped[ready[0].id];
         }
+        if (alongside) {
+          scheduling = { capacity, workers: [alongside.task.id, ...workers], skipped, concurrentLimit: workers.length + 1 };
+          return;
+        }
         scheduling = { capacity, workers, skipped, concurrentLimit: Math.min(workers.length,
           Math.max(1, (capacity ?? 1) - Number(overlap))) };
       };
@@ -293,7 +300,7 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
         report(null, []);
         return Effect.void;
       }
-      return prepareWave(key, { scopedProbes, resourcePhases, agent, confirmIdle, step, pool, repo, worktree, branch, head, specPath, backlog, cycle, providerPrompts,
+      return prepareWave(key, { scopedProbes, resourcePhases, adaptiveProbes, reserve: alongside?.reserve, agent, confirmIdle, step, pool, repo, worktree, branch, head, specPath, backlog, cycle, providerPrompts,
         metrics, ids: candidates, worker: models.worker, adaptive: models.adaptive, maxAttempts: 1, highRisk: false }, candidates, overlap, schedule!, report);
     };
     const confirmIdle = (name: string, reason: string) => Effect.gen(function* () {
@@ -304,7 +311,13 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
           { value: "stop", description: "Stop and preserve all work" }] });
       if (Option.isNone(answer) || answer.value.choice !== "resume") return yield* halt(title);
     });
-    const settle = (batch: Prepared) => Effect.gen(function* () {
+    const markHighRisk = (tasks: readonly string[]) => {
+      if (!tasks.length) return;
+      schedule = { ...schedule!, assignments: schedule!.assignments.map(a =>
+        tasks.includes(a.id) ? { ...a, highRisk: true } : a) };
+      backlog = { ...backlog, plan: schedule };
+    };
+    const checkWriters = (batch: Prepared) => Effect.gen(function* () {
       const { answers, ids, name, root } = batch;
       for (const [i, answer] of answers.entries()) {
         if (batch.rechecked && !batch.rechecked.includes(i)) continue;
@@ -321,6 +334,10 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
         backlog = { ...backlog, handoffs: { ...backlog.handoffs,
           [id]: [backlog.handoffs[id], message].filter(Boolean).join("\n") } };
       }
+    });
+    const settle = (batch: Prepared) => Effect.gen(function* () {
+      yield* checkWriters(batch);
+      const { answers, ids, name } = batch;
       if (batch.local) {
         const repaired = yield* verifySlots(batch);
         if (repaired) return yield* settle(repaired);
@@ -335,14 +352,11 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
       }
       metrics.fallbacks += wave.serial.length;
       for (const id of wave.serial) serial.add(id);
-      if (wave.escalated.length) {
-        schedule = { ...schedule!, assignments: schedule!.assignments.map(a =>
-          wave.escalated.includes(a.id) ? { ...a, highRisk: true } : a) };
-        backlog = { ...backlog, plan: schedule };
-      }
+      markHighRisk(wave.escalated);
       return wave;
     });
-    const work = (prefix: string, tasks: string[], repair?: { findings: string[]; number: number }, wave?: Wave) =>
+    const work = (prefix: string, tasks: string[], repair?: { findings: string[]; number: number }, wave?: Wave,
+      owner?: ReturnType<typeof available>[number]) =>
       Effect.gen(function* () {
         yield* step(prefix + "-start", { returns: Json }, io(async () => {
           await clean(head);
@@ -353,8 +367,27 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
           await integrate(worktree, wave);
           return tasks;
         }));
+        // Helpers have returned before probes or verification. Keep one slot for the owner.
+        const reserve = resourceQueue();
+        let peers: Prepared | undefined;
+        let triedPeers = false;
+        const withPeers: NonNullable<Input["withPeers"]> = operation => Effect.gen(function* () {
+          if (!owner || triedPeers || pending.length || pendingQuestion) return yield* operation;
+          triedPeers = true;
+          const room = Math.min((schedule!.limits?.tasks ?? 6) - ids.length - 1, limit() - cycle);
+          const editing = owner.writes?.some(path => !owner.evidence?.includes(path));
+          const others = available().filter(t => t.parallel && !(editing && needsSameBase(t)) &&
+            (schedule!.limits?.crossComponent !== false || t.component === owner.component));
+          const launch = yield* waveFor(prefix + "-ahead", room, true, others, undefined, { task: owner, reserve });
+          if (!launch) return yield* operation;
+          const [result, batch] = yield* Effect.all([operation, launch()], { concurrency: 2 });
+          peers = batch;
+          return result;
+        });
         const runTasks = (key: string) => execute(prefix, {
-          scopedProbes, resourcePhases, agent, confirmIdle, metrics, step, cache, pool, repo, worktree, branch, head, specPath, backlog, ids: tasks, cycle, providerPrompts,
+          scopedProbes, resourcePhases, adaptiveProbes, reserve,
+          withPeers: owner ? withPeers : undefined,
+          agent, confirmIdle, metrics, step, cache, pool, repo, worktree, branch, head, specPath, backlog, ids: tasks, cycle, providerPrompts,
           highRisk: tasks.some(id => schedule!.assignments.some(a => a.id === id && a.highRisk)),
           worker: models.worker, adaptive: models.adaptive, maxAttempts: payload.maxAttempts ?? 3, prepared: wave,
           repair, thread: repair ? thread : undefined,
@@ -380,6 +413,13 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
         if (result.unsafe) return yield* halt(`${result.problem}. Work preserved at ${worktree}`);
         if (!wave || !result.problem) backlog = result.backlog;
         if (result.problem) {
+          // Abandon speculative results with the failed owner, but never reset under a live writer.
+          if (peers) {
+            yield* checkWriters(peers);
+            const { answers, ids } = peers;
+            markHighRisk(answers.flatMap((answer, i) =>
+              answer.outcome === "done" && answer.value.status === "escalate" ? [ids[i]] : []));
+          }
           // Only discard this unsuccessful worker's edits on the exclusive worktree.
           const discarded = yield* step(prefix + "-discard", { returns: Json }, io(async () => {
             if (await headSha(worktree) !== head) {
@@ -400,11 +440,7 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
             const handoffs = { ...backlog.handoffs };
             for (const id of isolate) handoffs[id] = [handoffs[id], result.problem].filter(Boolean).join("\n");
             backlog = { ...backlog, handoffs };
-            if (result.escalate) {
-              schedule = { ...schedule!, assignments: schedule!.assignments.map(a =>
-                tasks.includes(a.id) ? { ...a, highRisk: true } : a) };
-              backlog = { ...backlog, plan: schedule };
-            }
+            if (result.escalate) markHighRisk(tasks);
             if (!result.blocked) return false;
           }
           if (result.escalate && repair) {
@@ -414,9 +450,8 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
           }
           if (result.escalate) {
             const id = tasks[0];
-            schedule = { ...schedule!, assignments: schedule!.assignments.map(a =>
-              a.id === id ? { ...a, highRisk: true } : a) };
-            backlog = { ...backlog, plan: schedule, handoffs: { ...backlog.handoffs,
+            markHighRisk([id]);
+            backlog = { ...backlog, handoffs: { ...backlog.handoffs,
               [id]: [backlog.handoffs[id], result.problem].filter(Boolean).join("\n") } };
             return false;
           }
@@ -437,6 +472,10 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
         if (!repair || tasks.length === 1 || result.head === head) for (const id of tasks) touched.add(id);
         head = result.head;
         thread = result.thread;
+        if (peers) {
+          const candidate = yield* settle(peers);
+          if (candidate.ids.length) queued = candidate;
+        }
         return true;
       });
 
@@ -498,13 +537,14 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
           const preview = wave;
           const tree = yield* step(`wave-${cycle}-transplant`, { returns: Schema.NullOr(Schema.String) },
             io(async () => {
-              if (resourcePhases && (preview.quietProbe || preview.ids.some(id => B.find(backlog, id)?.metric ||
-                  assignment(id).evidence?.length || assignment(id).exclusive?.includes("idle-host")))) return null;
+              if (resourcePhases && (preview.quietProbe || preview.ids.some(id => needsSameBase(assignment(id))))) return null;
               return transplant(worktree, preview, head, schedule!);
             }));
           wave = tree ? { ...preview, head, tree } : undefined;
         }
-        if (!wave && room > 1 && (!priority || ready[0].parallel ||
+        const owner = !wave && adaptiveProbes && room > 1 && task.serialReason && !task.highRisk &&
+          !serial.has(task.id) && !pendingQuestion && ready.some(t => t.parallel) ? task : undefined;
+        if (!wave && !owner && room > 1 && (!priority || ready[0].parallel ||
             ready[0].writes && !task.highRisk && task.id !== priority)) {
           const batch = yield* waveFor(`wave-${cycle}`, room, false, ready);
           if (batch) wave = yield* settle(typeof batch === "function" ? yield* batch() : batch);
@@ -519,7 +559,7 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
         } else if (ids.length && assignment(group[0]).highRisk) {
           // A speculative worker escalated. Review the preceding ordinary batch first.
           yield* save(`escalated-${cycle}`);
-        } else if (!(yield* work(`task-${cycle}`, group, undefined, wave?.ids.length ? wave : undefined))) {
+        } else if (!(yield* work(`task-${cycle}`, group, undefined, wave?.ids.length ? wave : undefined, owner))) {
           yield* save(`failed-${cycle}`);
           if (!ids.length) continue;
         } else {
@@ -688,7 +728,7 @@ Always report actual unmet obligations and explain why the previous rationale do
           fallback, synthesizer: council.synthesizer,
         }) : Effect.void;
         yield* steer(key + "-review");
-        const overlap = !pending.length && review && members.length === 1 && !final && !highRisk && !reason && round === 1 && cycle < limit() &&
+        const overlap = !queued && !pending.length && review && members.length === 1 && !final && !highRisk && !reason && round === 1 && cycle < limit() &&
           !deferredTasks.size;
         const readyAhead = overlap ? available(false) : [];
         const changed = resourcePhases && readyAhead.some(t => t.parallel)

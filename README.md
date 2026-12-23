@@ -197,6 +197,17 @@ writes. A shared verification step alone does not require serial execution.
 High-risk work stays isolated. V7 can implement independent visual changes
 together and inspect them on the integrated commit.
 
+On new runs, a normal objective that needs the main checkout can start
+one group of independent workers during its first probe or verification.
+Ralph reserves one slot for the owner and uses the remaining batch and
+host capacity for detached edits. Required checks that reserve `idle-host`
+run without peers. If the owner declares tracked edits, Ralph defers
+peers with metrics, evidence or an `idle-host` reservation. Workers whose reads or writes conflict
+with the owner stay out. Probes, gates and staging share a resource queue.
+Ralph waits for both sides, commits the owner first and verifies compatible
+edits against the resulting base. A changed base invalidates measured
+previews. Repairs and high-risk work stay isolated.
+
 Ralph queues up to six compatible objectives. As a slot opens, another
 queued worker can start. Ralph still collects the group's results before
 integration. Each detached checkout under `.ralph/worktrees/<poolId>/`
@@ -231,9 +242,14 @@ lists its resources from `exclusive`, the reserved key `idle-host`, or an
 empty list for private work. Ralph validates the entire request before
 starting. Separate shells share files and project defaults, then release
 their locks after each phase. The first failure stops the sequence. T3
-journals each phase and resumes the owner once. Each owner gets up to
-three requests with 15 minutes of execution each, excluding queue waits.
-A probe cannot replace a required gate.
+journals each phase and resumes the owner once. Each attempt starts with
+three requests per owner and 15 minutes of execution per request, excluding
+queue waits. New runs allow up to six requests per owner. Two distinct,
+nonempty stdout results from successful phases in the first three requests
+earn a fourth. Each extra request must add a new successful result to earn
+another. A malformed request earns nothing. Replaying the journal restores
+the same budget. Output variation is only a progress signal. Print concise,
+stable evidence of completed work. A probe cannot replace a required gate.
 
 Keep private preparation and reporting outside the timed phase. Use
 `idle-host` for sensitive measurements. It fences probes, early gates

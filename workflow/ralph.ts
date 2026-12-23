@@ -97,7 +97,7 @@ export default workflow(
           specText,
           ...(payload.thread && payload.supervise !== false ? { commId: randomUUID() } : {}),
           poolId: randomUUID(),
-          resourcePhases: true, scopedProbes: true, codegraph: existsSync(join(worktree.path, ".codegraph")),
+          adaptiveProbes: true, resourcePhases: true, scopedProbes: true, codegraph: existsSync(join(worktree.path, ".codegraph")),
           supervised: Boolean(payload.thread && payload.supervise !== false),
           specDigest,
           worktree: worktree.path,
