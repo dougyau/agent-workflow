@@ -254,7 +254,8 @@ stable evidence of completed work. A probe cannot replace a required gate.
 Keep private preparation and reporting outside the timed phase. Use
 `idle-host` for sensitive measurements. It fences probes, early gates
 and staging in the wave while agents can keep editing. Ralph samples
-host CPU every 500 ms for up to five seconds before starting, then
+host CPU every 500 ms for up to five seconds. It requires three consecutive
+samples within budget before starting, then
 subtracts shell CPU time from average host activity over the command.
 The default outside CPU budget is 20% of logical cores with a floor of
 half a core. Set a positive `RALPH_QUIET_CORES` in the workflow server
@@ -475,13 +476,24 @@ The thread checks the source of any claimed approval requirement and
 can replan diagnosis of failed tests without relaxing checks. Ralph snapshots
 declared records from unsuccessful attempts except risk escalations under
 `.ralph/attempt-*/` before restoring the checkout. The usual record size
-limit applies. New runs allow one evidence-backed recovery per
-blocked task or per verification category on a commit. Ralph can repeat
-verification or send a diagnosis to the planner. Unresolved conflicts,
+limit applies. Ralph can replan a blocked task or retry a verification once
+per category on a commit. If a technical retry fails, the supervisor
+can send a diagnosis to the planner without another automatic retry. Unresolved conflicts,
 exceptions and uncertain decisions go to **Needs you**. Set `supervise: false`
 for notifications only.
-Ralph records failures of supervised operations in the journal. The
-originating thread can propose one retry after verifying safe recovery.
+
+New supervised runs wait 15, 30, 60, 120 and 240 seconds between attempts
+when only timing is invalid and the checks left the checkout unchanged.
+Only skipped measurements and invalidated successes qualify. A serial
+worker can use the wait for one compatible detached wave, which finishes
+before the next measurement. Acceptance checks retry on the clean commit.
+T3 journals the waits and results so replay preserves the retry budget.
+
+After setup, the originating thread can authorize up to two retries of a
+failed operation with fresh evidence. For transient problems it can schedule
+up to four reassessments per consultation. The two consultations share
+15 minutes of scheduled delays, including a 30-second cooldown when available.
+Command and diagnosis time are separate. Setup keeps its single retry.
 Ralph checks the incident ID, reason and evidence. When the issue persists,
 the reply is missing or the operation is unsafe to retry automatically, Ralph
 opens **Needs you** with the failure and offers retry or stop. The decision

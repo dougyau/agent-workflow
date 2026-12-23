@@ -141,8 +141,8 @@ export async function checkTasks(worktree: string, tasks: readonly NewTask[], co
       const result = await reserve(!serial ? exclusive : [],
         () => (monitor && exclusive.includes("idle-host") ? quietShell : runShell)(command, { cwd: worktree, timeoutMs: DEFAULT_TIMEOUT_MS }), i);
       metric = {
-        ...(result.quiet && result.code === null && !result.timedOut ? { invalidTiming: true } : {}),
-        value: result.timedOut || result.quiet && result.code === null ? null : lastNumber(result.stdout),
+        ...(result.quiet && result.quiet.retryable !== undefined && !result.timedOut ? { invalidTiming: true, retryable: !!result.quiet.retryable } : {}),
+        value: result.timedOut || result.quiet?.retryable !== undefined || result.quiet && result.code === null ? null : lastNumber(result.stdout),
         timedOut: result.timedOut,
         tail: `${result.stderr}\n${result.stdout}`.trim().slice(-TAIL),
       };

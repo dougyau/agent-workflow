@@ -161,7 +161,7 @@ export interface GateRun {
 
 export interface GateReport {
   readonly ran: boolean;
-  readonly metric: { readonly invalidTiming?: boolean; readonly value: number | null; readonly timedOut: boolean; readonly tail: string } | null;
+  readonly metric: { readonly invalidTiming?: boolean; readonly retryable?: boolean; readonly value: number | null; readonly timedOut: boolean; readonly tail: string } | null;
   readonly gates: ReadonlyArray<GateRun>;
   readonly mutated: boolean;
 }

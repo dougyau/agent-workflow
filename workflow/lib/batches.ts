@@ -10,7 +10,7 @@ import { councilTable, membersProblem, type MemberScore } from "./council-core.t
 import { activeProcess, localAgent, unsafeRetry, verifyAgent } from "./delivery.ts";
 import { mustRun } from "./exec.ts";
 import { execute, type Input } from "./execute.ts";
-import { supported } from "./recovery.ts";
+import { backoff, supervisedStep, supported } from "./recovery.ts";
 import { releasePool } from "./pool.ts";
 import { verifySlots, combine, conflicts, integrate, prepareWave, readyTasks, waveCandidates, transplant, type Prepared, type Wave } from "./waves.ts";
 import { resourceQueue, runAcceptance } from "./gates.ts";
@@ -70,6 +70,7 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
     };
     let queued: Wave | undefined;
     const attempted = new Set<string>();
+    const retried = new Set<string>();
     const finalGapsByCycle = new Map<number, number>();
     let recovery: typeof SupervisorReply.Type | undefined;
     let advisory = "";
@@ -203,10 +204,11 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
       let questionReason = reason;
       if (!incidentKey && !deviations && !pendingQuestion && !deferredTasks.size)
         incidentKey = mode + ":" + head + ":" + B.digest(reason).slice(0, 12);
-      if (setup.supervised && payload.thread && incidentKey && !attempted.has(incidentKey) && !unsafe) {
+      const diagnose = mode === "technical" && incidentKey && retried.delete(incidentKey);
+      if (setup.supervised && payload.thread && incidentKey && (!attempted.has(incidentKey) || diagnose) && !unsafe) {
         attempted.add(incidentKey);
         const incident = name + "@" + head;
-        const actions = choices.map(c => c.value).filter(c => c === "retry" || c === "replan");
+        const actions = diagnose ? ["replan"] : choices.map(c => c.value).filter(c => c === "retry" || c === "replan");
         const reply = yield* call(name + "-supervisor", {
           thread: { threadId: payload.thread }, returns: SupervisorReply, timeout: "5 minutes",
           brief: progress({ kind: "supervise", incident, reason, actions,
@@ -230,6 +232,7 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
             }
           }
           if (supported(proposal, incident) && proposal.decision !== "human" && actions.includes(proposal.decision)) {
+            if (setup.recoveryWaits && mode === "technical" && proposal.decision === "retry") retried.add(incidentKey);
             yield* resume();
             recovery = { ...proposal, reason: proposal.reason.slice(0, 600), evidence: proposal.evidence.slice(0, 600) };
             if (proposal.decision === "replan") advisory = JSON.stringify(recovery);
@@ -317,7 +320,8 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
         tasks.includes(a.id) ? { ...a, highRisk: true } : a) };
       backlog = { ...backlog, plan: schedule };
     };
-    const checkWriters = (batch: Prepared) => Effect.gen(function* () {
+    const confirmedIdle = new Set<string>();
+    const checkWriters = (batch: Prepared, safetyOnly = false) => Effect.gen(function* () {
       const { answers, ids, name, root } = batch;
       for (const [i, answer] of answers.entries()) {
         if (batch.rechecked && !batch.rechecked.includes(i)) continue;
@@ -325,10 +329,13 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
           [answer.value.work, ...answer.value.remaining, answer.value.handoff].filter(Boolean).join("\n");
         const id = ids[i];
         if (answer.outcome === "failed" ? unsafeRetry(message) : !answer.gateFailure && activeProcess(message)) {
-          if (answer.outcome === "done" && answer.value.status === "complete")
-            yield* confirmIdle(name + (batch.local?.repair ? "-repair" : batch.rechecked ? "-probe-" + batch.local?.probeRound : "") + "-idle-" + i, message);
-          else return yield* halt(`${id}: ${message}. Worktrees preserved at ${root}`);
+          if (answer.outcome !== "done" || answer.value.status !== "complete")
+            return yield* halt(`${id}: ${message}. Worktrees preserved at ${root}`);
+          const key = name + (batch.local?.repair ? "-repair" : batch.rechecked ? "-probe-" + batch.local?.probeRound : "") + "-idle-" + i;
+          if (!confirmedIdle.has(key)) yield* confirmIdle(key, message);
+          confirmedIdle.add(key);
         }
+        if (safetyOnly) continue;
         if (answer.outcome === "done" && (answer.value.status === "complete" ||
             batch.local && answer.value.status === "continue" && answer.value.probe)) continue;
         backlog = { ...backlog, handoffs: { ...backlog.handoffs,
@@ -387,7 +394,11 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
         const runTasks = (key: string) => execute(prefix, {
           scopedProbes, resourcePhases, adaptiveProbes, reserve,
           withPeers: owner ? withPeers : undefined,
-          agent, confirmIdle, metrics, step, cache, pool, repo, worktree, branch, head, specPath, backlog, ids: tasks, cycle, providerPrompts,
+          step: setup.recoveryWaits ? supervisedStep(payload, true, owner ? withPeers : undefined, function* (point) {
+            if (peers) yield* checkWriters(peers, true);
+            yield* steer(point);
+          }, cache) : step,
+          agent, confirmIdle, metrics, cache, pool, repo, worktree, branch, head, specPath, backlog, ids: tasks, cycle, providerPrompts,
           highRisk: tasks.some(id => schedule!.assignments.some(a => a.id === id && a.highRisk)),
           worker: models.worker, adaptive: models.adaptive, maxAttempts: payload.maxAttempts ?? 3, prepared: wave,
           repair, thread: repair ? thread : undefined,
@@ -664,7 +675,18 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
         const early = gates.filter(g => !later.includes(g));
         const check = (name: string, checks: readonly B.Gate[]) => Effect.gen(function* () {
           yield* steer(name);
-          const accepted = (yield* acceptance(name, checks)) as unknown as Awaited<ReturnType<typeof runAcceptance>>;
+          let accepted = (yield* acceptance(name, checks)) as unknown as Awaited<ReturnType<typeof runAcceptance>>;
+          if (setup.recoveryWaits && setup.supervised) for (const [i, seconds] of backoff.entries()) {
+            if (accepted.mutated || accepted.passed || !accepted.gates.every(g =>
+              g.status === "pass" || g.status === "error" && g.quiet?.retryable)) break;
+            const next = name + "-quiet-" + (i + 1);
+            yield* T3.sleep(next + "-backoff", seconds + " seconds");
+            yield* steer(next);
+            // Later validators may read ignored outputs replaced by the measurement.
+            const first = accepted.gates.findIndex(g => g.status !== "pass");
+            const again = (yield* acceptance(next, checks.slice(first))) as unknown as typeof accepted;
+            accepted = { ...again, gates: [...accepted.gates.slice(0, first), ...again.gates] };
+          }
           if (accepted.passed) return accepted.gates;
           // A failed gate must run before the next review, even after a replan.
           baseline = undefined;
@@ -685,7 +707,8 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
           }
           if (!gaps.length) {
             const issue = failed.map(describe).join("\n");
-            if ((yield* decide(key + "-technical", issue, "technical", "gate:" + head)) === "retry") return "retry";
+            const timingOnly = setup.recoveryWaits && failed.every(g => g.quiet?.retryable);
+            if ((yield* decide(key + "-technical", issue, "technical", "gate:" + head, timingOnly ? false : undefined)) === "retry") return "retry";
             reason = `Investigate: ${issue}`;
           }
           return "replan";

@@ -271,12 +271,19 @@ permissions, secrets, destructive actions, product choices or exceptions.
 Never modify the checkout or answer a pending question on your own.
 Ralph records the proposal before opening any question. It allows one
 attempt per blocked task or per verification category on a commit.
+If a technical retry fails and only `replan` is offered, propose a safe
+diagnosis or repair with the checks intact. Escalate binding decisions.
 
 For a failed operation, inspect its cause and current state before proposing
 `retry`. Require a repeatable operation, no active writer and evidence that
 the cause has cleared. Use only the actions offered for that incident. Give
 the exact unresolved condition if a retry would risk edits or conceal a
-failure. Ralph executes the decision. Never run a second copy of the step.
+failure. When the operation offers `wait` and evidence indicates a temporary
+resource or infrastructure problem, return `wait` with an integer
+`recheckSeconds` within the offered range. T3 schedules the next diagnosis.
+Do not wait inside the agent. Reassess current conditions before each retry.
+Report prior attempts and the remaining obstacle when escalating.
+Ralph executes the decision. Never run a second copy of the step.
 
 The user follows the run on the Workflows page (command palette: **Open
 workflows**), where each agent's thread can be opened. When the user asks, check
