@@ -97,7 +97,7 @@ export default workflow(
           specText,
           ...(payload.thread && payload.supervise !== false ? { commId: randomUUID() } : {}),
           poolId: randomUUID(),
-          adaptiveProbes: true, resourcePhases: true, scopedProbes: true, codegraph: existsSync(join(worktree.path, ".codegraph")),
+          recoveryWaits: true, adaptiveProbes: true, resourcePhases: true, scopedProbes: true, codegraph: existsSync(join(worktree.path, ".codegraph")),
           supervised: Boolean(payload.thread && payload.supervise !== false),
           specDigest,
           worktree: worktree.path,
@@ -107,6 +107,6 @@ export default workflow(
         };
       }),
     );
-    return yield* batches(payload, setup, complianceGaps, step);
+    return yield* batches(payload, setup, complianceGaps, setup.recoveryWaits ? supervisedStep(payload, true) : step);
   }),
 );

@@ -6,6 +6,7 @@ import { retry } from "./briefs.ts";
 import type { ModelChoice } from "./council-core.ts";
 import { activeProcess, localAgent, unsafeRetry } from "./delivery.ts";
 import { mustRun } from "./exec.ts";
+import { TimingUnavailable } from "./recovery.ts";
 import { probeKeys } from "./resources.ts";
 import { objective } from "./objective.ts";
 import { slotsOf, capacity } from "./quota.ts";
@@ -162,7 +163,14 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
         const noise = reports.find(r => r.metric?.invalidTiming)?.metric ?? failed[0];
         if (result.status === "complete" && !mutated && noise && failed.every(g => g.quiet && g.status === "error")) {
           // Retry only this supervised step, preserving the worker answer and any in-place repairs.
-          throw new Error("Invalid timing. Recheck when the host is quiet. " + noise.tail);
+          const message = "Invalid timing. Recheck when the host is quiet. " + noise.tail;
+          if (failed.every(g => g.quiet?.retryable) &&
+              reports.every(r => !r.metric || r.metric.retryable || !r.metric.timedOut && r.metric.value !== null)) {
+            const error = new TimingUnavailable(message);
+            error.passes = saved.map(([key, i, j]) => [key, reports[i].gates[j]]);
+            throw error;
+          }
+          throw new Error(message);
         }
         if (mutated || result.status !== "complete" || failed.length) {
           return { tree: null, reports, mutated, corrected, ...(saved.length ? { saved } : {}) };

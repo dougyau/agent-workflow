@@ -770,6 +770,46 @@ for (const scenario of ["exhausted", "replan", "rejected", "stale", "unavailable
   });
 }
 
+test("a hold during acceptance backoff precedes remeasurement and downstream validation", async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const next = "final-1-1-acceptance-quiet-1";
+  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", review: false, thread: "origin" }, {
+    "progress-plan": "ok",
+    "planner-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+        changes: [{ kind: "add", reason: "Greeting", task }],
+        acceptance: [...task.gates, { id: "timing", command: "true", resources: ["idle-host"] },
+          { id: "validate", command: "false" }],
+        guide: null, reason: "Greeting", visual: [],
+        obligations: [{ requirement: "Greeting", source: "Spec", tasks: ["hello"] }],
+        assignments: [{ id: "hello", ...messageResources, component: "cli", highRisk: false }],
+      }));
+      return { summary: "ready" };
+    },
+    "task-1-worker-1": () => {
+      writeFileSync(join(worktree, "message"), "hello");
+      return { status: "complete", work: "done", remaining: [] };
+    },
+    [`comm-${next}-1-notice`]: "ok",
+    [`comm-${next}-1-hold`]: { choice: "resume" },
+  });
+  run.journal.set("final-1-1-acceptance", { passed: false, mutated: false, gates: [
+    { id: "text", status: "pass" }, { id: "timing", status: "error", quiet: { retryable: true } }, { id: "validate", status: "pass" },
+  ] });
+  await run.run({ after: next + "-backoff" });
+  appendFileSync(join(worktree, ".ralph/comm.jsonl"), JSON.stringify({
+    run: run.journal.get("setup").commId, id: "pause", action: "hold", message: "Inspect",
+  }) + "\n");
+  await run.run({ after: `comm-${next}-1-hold` });
+  assert.ok(!run.journal.has(next));
+  await run.run({ after: next });
+  assert.equal(run.journal.get(next).passed, false);
+  assert.deepEqual(run.journal.get(next).gates.map(g => g.id), ["timing", "validate"]);
+});
+
 test("an approved repair cannot ship when a deferred acceptance gate fails", async t => {
   const { repo, root, git } = checkout(t);
   const worktree = join(root, "linked");
@@ -823,6 +863,10 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
       { id: "home", status: "unchanged", observation: "Same greeting", artifacts: [] },
       { id: "details", status: "unchanged", observation: "Same details", artifacts: [] },
     ] }),
+    "final-2-2-visual-blocked-supervisor": ({ brief }) => {
+      assert.match(brief, /"actions":\["replan"\]/);
+      return { outcome: "failed", reason: "offline" };
+    },
     "final-2-2-visual-blocked": { choice: "retry" },
     "final-2-3-visual": screen("details"),
     "final-2-3-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
@@ -834,6 +878,7 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
   const dashboard = run.trace.find(e => e.name === "progress-end").brief;
   assert.match(dashboard, /"gapTrend":\[1,1\]/);
   assert.match(dashboard, /Terminal is available again/);
+  assert.ok(run.journal.has("final-2-2-visual-blocked-supervisor"));
   const notice = run.trace.find(e => e.name === "final-2-1-visual-blocked-supervisor");
   assert.ok(notice.brief.includes(JSON.stringify(run.journal.get("final-2-1-evidence").blocked)));
   assert.match(run.journal.get("final-2-2-evidence").blocked, /Fresh capture required/);
@@ -1165,7 +1210,9 @@ for (const scenario of ["priority", "conflict", "fallback hold", "deferred repla
     const overlap = ["priority", "ahead", "repaired", "collision"].includes(scenario);
     const ids = scenario === "priority" ? ["first", "second", "third"] : ["first", "second"];
     const tasks = ids.map(id => ({ ...task, id, dependsOn: overlap && id !== "first" ? ["first"] : [],
-      gates: [{ id, command: scenario === "module mutation" ? "test -f second && echo changed > dep/message"
+      gates: [...(scenario === "host noise" && id === "first" ?
+        [{ id: "cached", command: "test -f first", resources: [], reusable: true }] : []),
+        { id, command: scenario === "module mutation" ? "test -f second && echo changed > dep/message"
         : scenario === "gate mutation" ? "test -f second || echo changed > message" : "test -f " + id }] }));
     const write = (file: string, content = file) => ({ workspace }) => {
       if (scenario === "fallback hold") return { status: "gaps", work: "needs serial run", remaining: ["shared fixture"] };
@@ -1178,7 +1225,7 @@ for (const scenario of ["priority", "conflict", "fallback hold", "deferred repla
     };
     const clean = { blocked: false, summary: "ok", findings: [], followUps: [] };
     const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", review: overlap,
-      ...(scenario === "priority" || local || unsafeRepair || scenario === "fallback hold" || scenario === "supervisor replan" ? { thread: "origin" } : {}) }, {
+      ...(scenario === "host noise" || scenario === "priority" || local || unsafeRepair || scenario === "fallback hold" || scenario === "supervisor replan" ? { thread: "origin" } : {}) }, {
       "planner-1": () => plan({
         changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
         acceptance: task.gates, guide: null, reason: "Greeting", visual: [],
@@ -1192,7 +1239,10 @@ for (const scenario of ["priority", "conflict", "fallback hold", "deferred repla
         work: local ? "cancel_order callers may still be using old signatures" : "process still running", remaining: ["choose"] } : write("first"),
       "wave-1-idle-0": { choice: "stop" },
       "task-1-drift-1": { choice: "stop" },
-      "task-1-gates-2-decision": { choice: "retry" },
+      "task-1-gates-2-recovery-5-supervisor": { decision: "wait", recheckSeconds: 60,
+        incident: "task-1-gates-2-recovery-5:operation", reason: "monitor restarting", evidence: "service starting" },
+      "task-1-gates-2-recovery-5-recheck-1-supervisor": { decision: "retry",
+        incident: "task-1-gates-2-recovery-5:operation", reason: "ready", evidence: "counters available" },
       "wave-1-worker-2": scenario === "dirty module" ? call => {
         writeFileSync(join(call.workspace.worktreePath, "dep/message"), "local edits");
         return write("second", "partial")(call);
@@ -1268,12 +1318,14 @@ for (const scenario of ["priority", "conflict", "fallback hold", "deferred repla
       try {
         await run.run({ before: "task-1-gates-2" });
         busy = true;
-        await run.run({ after: "task-1-gates-2-decision" });
+        await run.run({ after: "task-1-gates-2-recovery-5-recheck-0" });
         assert.match(run.journal.get("task-1-gates-2").ralphOperationFailure, /Host not quiet/);
         assert.equal(readFileSync(join(worktree, "second"), "utf8"), "second");
         busy = false;
         await run.run({ after: "task-1-commit" });
-        assert.ok(run.journal.has("task-1-gates-2-recovery-1") && run.journal.has("task-1-commit"));
+        assert.ok(run.journal.has("task-1-commit"));
+        assert.equal(run.journal.get("task-1-gates-2-recovery-6").reports[0].gates[0].reused, true);
+        assert.equal(run.trace.filter(e => e.kind === "ask").length, 0);
         assert.ok(!run.journal.has("task-1-discard") && !run.journal.has("task-1-worker-3"));
       } finally {
         mock.mock.restore();
@@ -1510,18 +1562,20 @@ test("v7 isolates all failed owners when integrated gates stall together", async
   assert.deepEqual(run.journal.get("wave-2-combine").ids, ["a", "b"]);
 });
 
-for (const during of ["probe", "gate", "blocked", "escalate"]) test(`serial owner and speculative peer share locks and settle on the committed base (${during})`, async t => {
+for (const during of ["probe", "gate", "blocked", "escalate", "backoff"]) test(`serial owner and speculative peer share locks and settle on the committed base (${during})`, async t => {
   const { root, repo, git } = checkout(t);
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
   writeFileSync(join(repo, "hello.md"), "Greeting");
+  const waiting = during === "backoff";
   const ids = ["main", "peer", "reader", "measurement"];
   const command = `touch "${root}/started"; for i in {1..300}; do test -f "${root}/edited" && break; sleep .01; done; test -f "${root}/edited" && sleep .1 && touch "${root}/released"`;
   const probe = (command: string) => ({ status: "continue", work: "checking", remaining: ["verify"],
     probe: { command, resources: ["fixture"] } });
   const complete = during === "escalate" ? { status: "escalate", work: "requires public API changes", remaining: [] }
     : { status: "complete", work: "done", remaining: [] };
-  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", review: false }, {
+  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", review: false, ...(waiting ? { thread: "origin" } : {}) }, {
+    "progress-plan": "ok",
     "planner-1": () => {
       writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
         changes: ids.map(id => ({ kind: "add", reason: id, task: { ...task, id,
@@ -1529,16 +1583,21 @@ for (const during of ["probe", "gate", "blocked", "escalate"]) test(`serial owne
         acceptance: task.gates, guide: null, reason: "Greeting", visual: [],
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
         assignments: ids.map(id => ({ id, component: id, highRisk: false, reads: id === "reader" ? ["main"] : [], writes: [id],
-          exclusive: id === "measurement" ? ["idle-host"] : ["fixture"], ...(id === "main" ? { serialReason: "local state" } : {}) })),
+          exclusive: id === "measurement" || waiting && id === "main" ? ["idle-host"] : ["fixture"], ...(id === "main" ? { serialReason: "local state" } : {}) })),
       }));
       return { summary: "planned" };
     },
     "planner-1-optimize": { updates: [] },
     "task-1-worker-1": () => {
       writeFileSync(join(worktree, "main"), "main");
-      return during === "gate" ? complete : probe(command);
+      return waiting || during === "gate" ? complete : probe(command);
     },
     "task-1-ahead-worker-1": async ({ workspace }) => {
+      if (waiting) {
+        assert.ok(!run.journal.has("task-1-gates-1-recovery-1"));
+        writeFileSync(join(workspace.worktreePath, "peer"), "peer");
+        return { ...complete, work: "service still running" };
+      }
       for (let i = 0; i < 300 && !existsSync(join(root, "started")); i++) await new Promise(resolve => setTimeout(resolve, 10));
       assert.ok(existsSync(join(root, "started")));
       assert.notEqual(workspace.worktreePath, worktree);
@@ -1552,9 +1611,19 @@ for (const during of ["probe", "gate", "blocked", "escalate"]) test(`serial owne
       assert.match(brief, /"code":0/);
       return during === "blocked" ? { status: "blocked", work: "missing fixture", remaining: ["choose"] } : complete;
     },
+    "task-1-ahead-idle-0-notice": "ok",
+    "task-1-ahead-idle-0": { choice: "resume" },
     "task-task-1-ahead-0-blocked": { choice: "replan", reason: "use another fixture" },
   }, true);
   run.journal.set("task-1-ahead-capacity", 3);
+  if (waiting) {
+    run.journal.set("task-1-gates-1", { ralphOperationFailure: "Invalid timing. cancelled 0", timing: [] });
+    const os = (await import("node:os")).default;
+    const { syncBuiltinESMExports } = await import("node:module");
+    const mock = t.mock.method(os, "cpus", () => [{ times: { user: 0, sys: 0, nice: 0, irq: 0 } }]);
+    syncBuiltinESMExports();
+    t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  }
   if (during === "escalate") {
     await run.run({ after: "failed-1" });
     const saved = JSON.parse(readFileSync(join(worktree, ".ralph/hello.backlog.json"), "utf8"));
@@ -1563,6 +1632,12 @@ for (const during of ["probe", "gate", "blocked", "escalate"]) test(`serial owne
     return;
   }
   await run.run({ after: "task-1-commit" });
+  if (waiting) {
+    const steps = run.trace.map(e => e.name);
+    assert.ok(steps.includes("task-1-gates-1-backoff"));
+    assert.ok(steps.includes("task-1-ahead-idle-0"));
+    assert.ok(steps.indexOf("task-1-ahead-idle-0") < steps.indexOf("task-1-gates-1-recovery-1"));
+  }
   if (during === "blocked") {
     const after = "task-task-1-ahead-0-blocked-resume";
     assert.deepEqual(await run.run({ after }), { paused: { after } });

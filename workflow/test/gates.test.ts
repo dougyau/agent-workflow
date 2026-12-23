@@ -121,7 +121,7 @@ test("a quiet gate rejects outside CPU work even when the command passes", async
   execFileSync("git", ["init", "-q"], { cwd });
   let sample = 0;
   const mock = t.mock.method(os, "cpus", () => [{ times: {
-    user: ++sample >= 6 ? 20000 : sample >= 3 ? 10000 : 0, nice: 0, sys: 0, irq: 0,
+    user: ++sample >= 10 ? 20000 : sample >= 5 ? 10000 : 0, nice: 0, sys: 0, irq: 0,
   } }]);
   syncBuiltinESMExports();
   const old = process.env.RALPH_QUIET_CORES;
@@ -130,13 +130,19 @@ test("a quiet gate rejects outside CPU work even when the command passes", async
     const gate = { id: "measurement", resources: ["idle-host"], command: "echo 42" };
     const noisy = await runAcceptance(cwd, [gate]);
     assert.equal(noisy.passed, false);
+    assert.equal(noisy.gates[0].quiet?.retryable, true);
     assert.match(noisy.gates[0].tail, /Invalid timing/);
     const missed = await runAcceptance(cwd, [{ ...gate, command: "exit 1" }]);
-    assert.equal(missed.gates[0].status, "error");
+    assert.equal(missed.gates[0].status, "fail");
+    assert.equal(missed.gates[0].quiet?.retryable, false);
     assert.match(missed.gates[0].tail, /Invalid timing evidence .exit 1/);
     const hung = await runAcceptance(cwd, [{ ...gate, command: "sleep 2", timeoutMs: 50 }]);
     assert.equal(hung.gates[0].status, "timeout");
     assert.ok((await runAcceptance(cwd, [gate])).passed);
+    const measured = { ...task("speed", []), metric: { command: "echo 42; exit 1", target: 10, unit: "ms" } };
+    const [report] = await checkTasks(cwd, [measured], true,
+      [{ id: "speed", component: "speed", highRisk: false, exclusive: ["idle-host"] }], new Map(), undefined, undefined, undefined, true);
+    assert.equal(report.metric?.value, 42);
   } finally {
     if (old === undefined) delete process.env.RALPH_QUIET_CORES;
     else process.env.RALPH_QUIET_CORES = old;

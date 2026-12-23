@@ -11,7 +11,7 @@ export interface ExecResult {
   readonly stderr: string;
   readonly ms: number;
   readonly cpuMs?: number;
-  readonly quiet?: { before: number; during: number | null; limit: number; waitedMs: number };
+  readonly quiet?: { retryable?: boolean; before: number; during: number | null; limit: number; waitedMs: number };
 }
 
 export interface ExecOptions {
@@ -114,21 +114,25 @@ export async function quietShell(command: string, options: ExecOptions): Promise
   const configured = Number(process.env.RALPH_QUIET_CORES);
   const limit = Number.isFinite(configured) && configured > 0 ? configured : Math.max(0.5, start.count / 5);
   let before: number;
+  let stable = 0;
   do {
     await delay(500);
     const next = activity();
     before = (next.busy - start.busy) / (next.at - start.at);
     start = next;
-  } while (before > limit && start.at - since < 5000);
+    if (!next.count || !Number.isFinite(before) || before < 0) break;
+    stable = before <= limit ? stable + 1 : 0;
+  } while (stable < 3 && start.at - since < 5000);
   const waitedMs = Math.round(start.at - since);
-  if (!start.count || !Number.isFinite(before) || before < 0 || before > limit) return { code: null, timedOut: false, stdout: "", ms: 0,
-    stderr: "Host not quiet or CPU counters unavailable. Measurement skipped.", quiet: { before, during: null, limit, waitedMs } };
+  if (stable < 3) return { code: null, timedOut: false, stdout: "", ms: 0,
+    stderr: "Host not quiet or CPU counters unavailable. Measurement skipped.", quiet: { retryable: true, before, during: null, limit, waitedMs } };
   const result = await runShell(command, options, true);
   const end = activity();
   const during = result.cpuMs === undefined || !(end.at > start.at) || !Number.isFinite(end.busy) || end.busy < start.busy || start.count !== end.count ? null :
     Math.max(0, (end.busy - start.busy - result.cpuMs) / (end.at - start.at));
   const quiet = { before, during, limit, waitedMs };
-  if (during === null || during > limit) return { ...result, quiet, code: null,
+  if (during === null || during > limit) return { ...result, quiet: { ...quiet, retryable: result.code === 0 && !result.timedOut },
+    code: result.code || null,
     stdout: result.stdout + `\nInvalid timing evidence (exit ${result.code}). Outside CPU load exceeded the budget or could not be measured.` };
   return { ...result, quiet };
 }
