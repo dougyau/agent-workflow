@@ -1,5 +1,7 @@
 // Run a command without blocking the T3 server's event loop.
 // Workflow files run inside the server process, so never use execSync here.
+import { cpus } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import { spawn } from "node:child_process";
 
 export interface ExecResult {
@@ -9,6 +11,7 @@ export interface ExecResult {
   readonly stderr: string;
   readonly ms: number;
   readonly cpuMs?: number;
+  readonly quiet?: { before: number; during: number | null; limit: number; waitedMs: number };
 }
 
 export interface ExecOptions {
@@ -95,5 +98,37 @@ export const mustRun = async (
       `${command} ${args.join(" ")} exited ${result.code}${result.timedOut ? " (timed out)" : ""}: ${result.stderr || result.stdout}`,
     );
   }
-  return result.stdout.trim();
+  return result.stdout.endsWith("\0") ? result.stdout : result.stdout.trim();
 };
+
+// Compare host CPU time with the whole shell process tree, not just the shell PID.
+function activity() {
+  const cores = cpus();
+  const busy = cores.reduce((sum, { times: t }) => sum + t.user + t.nice + t.sys + t.irq, 0);
+  return { busy, at: performance.now(), count: cores.length };
+}
+
+export async function quietShell(command: string, options: ExecOptions): Promise<ExecResult> {
+  let start = activity();
+  const since = start.at;
+  const configured = Number(process.env.RALPH_QUIET_CORES);
+  const limit = Number.isFinite(configured) && configured > 0 ? configured : Math.max(0.5, start.count / 5);
+  let before: number;
+  do {
+    await delay(500);
+    const next = activity();
+    before = (next.busy - start.busy) / (next.at - start.at);
+    start = next;
+  } while (before > limit && start.at - since < 5000);
+  const waitedMs = Math.round(start.at - since);
+  if (!start.count || !Number.isFinite(before) || before < 0 || before > limit) return { code: null, timedOut: false, stdout: "", ms: 0,
+    stderr: "Host not quiet or CPU counters unavailable. Measurement skipped.", quiet: { before, during: null, limit, waitedMs } };
+  const result = await runShell(command, options, true);
+  const end = activity();
+  const during = result.cpuMs === undefined || !(end.at > start.at) || !Number.isFinite(end.busy) || end.busy < start.busy || start.count !== end.count ? null :
+    Math.max(0, (end.busy - start.busy - result.cpuMs) / (end.at - start.at));
+  const quiet = { before, during, limit, waitedMs };
+  if (during === null || during > limit) return { ...result, quiet, code: null,
+    stdout: result.stdout + `\nInvalid timing evidence (exit ${result.code}). Outside CPU load exceeded the budget or could not be measured.` };
+  return { ...result, quiet };
+}

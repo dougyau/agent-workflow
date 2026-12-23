@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { activeProcess, unsafeRetry } from "./delivery.ts";
-import { runShell } from "./exec.ts";
+import { quietShell, runShell } from "./exec.ts";
 import { resourceQueue } from "./gates.ts";
 import { io } from "./io.ts";
 import { Json, WorkerRequest, WorkerResult } from "./schemas.ts";
@@ -14,15 +14,19 @@ export function probeKeys(input: import("./execute.ts").Input, ids = input.ids) 
 
 export function probeBrief(keys: readonly string[], env: readonly { name: string; value: string }[] = []) {
   return `
-If investigation needs a shared resource, stop commands and yield status continue with
+Keep editing and light inspection local. For intensive work or shared resources yield status continue with
 probe:{command,resources} instead of helpers. Ralph runs a foreground bash command in your checkout
 (15 minutes, up to ${rounds} requests) before resuming you. List all required keys from ${JSON.stringify(keys)}.
 Keys prefixed local: are private to this checkout only. Never use them for shared paths or services.
-Split private setup from the shared operation whenever possible. Reserve only what the command needs.
+For multiple phases use probe:{phases:[{command,resources},...]} instead. One request, up to 8 ordered
+foreground shells, 15 minutes total execution. Use [] for private commands in either form. Files persist,
+shell state does not. Check prerequisites cheaply before costly work. Stop on failure, then resume once.
+Separate setup and reporting from timed work. Keep paired trials together. Never use invalid timing evidence.
 Ralph exports these project defaults after shell startup: ${JSON.stringify(env)}. Check project instructions,
 tool versions and gate wrappers. Include any additional setup in the command, including for nested checkouts.
 Never send credentials. Your interactive shell state does not carry over.
-Use idle-host for quiet measurements; it excludes all other probes in this run. Never run shared work
+Reserve idle-host only for timing-sensitive phases. If Ralph reports invalid timing, discard that timing
+and repeat only the sensitive phase when quiet. Do not treat interference as a product failure. Never run shared work
 directly, repeat a gate, launch background work, or change files outside your scope. Probes do not certify gates.`;
 }
 
@@ -44,12 +48,16 @@ export function runProbes(batch: Pick<Prepared, "name" | "root" | "ids" | "answe
           activeProcess([a.value.work, ...a.value.remaining, a.value.handoff].join("\n")))) break;
       const waiting = answers.flatMap((a, i) => {
         if (a.outcome !== "done" || a.value.status !== "continue" || !a.value.probe || !a.thread) return [];
-        const { command, resources } = a.value.probe;
+        const probe = a.value.probe;
+        const phases = "phases" in probe ? probe.phases : [probe];
         const allowed = probeKeys(input, serial ? batch.ids : [batch.ids[i]]);
-        const valid = command.trim() && command.length <= 16_000 && !command.includes("\0") &&
-          !a.value.helpers?.length && resources.length && resources.every(k => k === "idle-host" || allowed.includes(k));
-        const locks = input.scopedProbes && !serial ? resources.filter(k => !k.startsWith("local:")) : resources;
-        return [{ i, command, resources: locks, valid, thread: a.thread, key: batch.name + "-probe-" + round + "-" + (ownerSlot ?? i) }];
+        // Old journals may already have resumed after rejecting an empty reservation.
+        const valid = (input.resourcePhases || "phases" in probe || probe.resources.length > 0) &&
+          !a.value.helpers?.length && phases.length > 0 && phases.length <= 8 &&
+          phases.every(({ command, resources }) => command.trim() && command.length <= 16_000 &&
+            !command.includes("\0") &&
+            resources.every(k => k === "idle-host" || allowed.includes(k)));
+        return [{ i, phases, valid, thread: a.thread, key: batch.name + "-probe-" + round + "-" + (ownerSlot ?? i) }];
       });
       if (!waiting.length) break;
       const reserve = batch.local.reserve ?? resourceQueue();
@@ -63,16 +71,40 @@ export function runProbes(batch: Pick<Prepared, "name" | "root" | "ids" | "answe
         });
       });
       yield* Effect.all(waiting.map(item => Effect.gen(function* () {
-        const { i, key, command, valid, resources } = item;
+        const { i, key, phases, valid } = item;
         const slot = ownerSlot ?? i;
         const cwd = serial ? batch.root : join(batch.root, String(slot));
         if (valid) {
-          const probe = T3.step.try(key, { returns: Json }, io(() =>
-            reserve(resources, () => runShell(withEnvironment(command, input.backlog.plan?.probeEnv),
-              { cwd, timeoutMs: 900_000, maxOutput: 3000 }), slot)));
-          // A durable agent wait can interrupt a peer before its result reaches the journal.
-          results.set(i, yield* (input.scopedProbes ? Effect.uninterruptible(probe) : probe));
-        } else results.set(i, "Invalid probe command, concurrent helper request or undeclared resource");
+          if (phases.some(p => p.resources.includes("idle-host"))) input.onQuietProbe?.();
+          const reports = [];
+          let remaining = 900_000;
+          for (const [index, { command, resources }] of phases.entries()) {
+            const locks = input.scopedProbes && !serial ? resources.filter(k => !k.startsWith("local:")) : resources;
+            const name = phases.length === 1 ? key : key + "-phase-" + (index + 1);
+            const probe = T3.step.try(name, { returns: Json }, io(() => {
+              const queued = Date.now();
+              return reserve(locks, async () => {
+                const waitMs = Date.now() - queued;
+                const run = input.resourcePhases && locks.includes("idle-host") ? quietShell : runShell;
+                const result = await run(withEnvironment(command, input.backlog.plan?.probeEnv),
+                  { cwd, timeoutMs: remaining, maxOutput: 3000 });
+                return { waitMs, resources, ...result };
+              }, slot);
+            }));
+            // Protect each command independently so completed phases survive a durable wait.
+            const report = yield* (input.scopedProbes ? Effect.uninterruptible(probe) : probe);
+            reports.push(report);
+            if (report.outcome === "failed") break;
+            const result = report.value as unknown as import("./exec.ts").ExecResult;
+            if (result.code !== 0 || result.timedOut) break;
+            remaining -= result.ms;
+            if (remaining <= 0 && index < phases.length - 1) {
+              reports.push({ outcome: "failed", reason: "Probe execution budget exhausted" });
+              break;
+            }
+          }
+          results.set(i, phases.length === 1 ? reports[0] : { phases: reports });
+        } else results.set(i, "Invalid probe phases, concurrent helper request or undeclared resource");
         if (input.scopedProbes) yield* resume(item);
       })), { concurrency: slots });
       // Preserve the dispatch order of v7 runs already in progress when scoped probes shipped.

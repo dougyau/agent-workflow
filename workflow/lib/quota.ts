@@ -87,19 +87,14 @@ export async function useOpus() {
   return preferOpus(await quotas());
 }
 
-export async function workerLimit(provider: string, capacity: number) {
-  if (capacity <= 1) return 1;
-  return quotaLimit((await quotas()).find(p => p.instanceId === provider)?.usageLimits, capacity);
-}
-
-export function quotaLimit(usage: Provider["usageLimits"], capacity: number, now = Date.now()) {
+export function quotaBudget(usage: Provider["usageLimits"], now = Date.now()) {
   const age = now - Date.parse(usage?.checkedAt ?? "");
   const windows = Array.isArray(usage?.windows) && usage.windows.filter(w =>
     Number.isFinite(w?.usedPercent) && w.usedPercent >= 0 && w.usedPercent <= 100 &&
     (!w.resetsAt || Date.parse(w.resetsAt) > now));
-  if (!windows || !windows.length || usage?.unavailable || !(age >= 0 && age < 20 * 60_000)) return Math.min(2, capacity);
+  if (!windows || !windows.length || usage?.unavailable || !(age >= 0 && age < 20 * 60_000)) return { limit: 2, reason: "quota unavailable or stale" };
   const used = Math.max(...windows.map(w => w.usedPercent));
-  return Math.min(capacity, used >= 80 ? 1 : used >= 50 ? 2 : 6);
+  return { limit: used >= 80 ? 1 : used >= 50 ? 2 : 6, reason: "quota " + used + "% used" };
 }
 
 export async function diskSlots(cwd: string) {
@@ -109,7 +104,15 @@ export async function diskSlots(cwd: string) {
 
 export async function capacity(cwd: string, provider: string, max = 3) {
   const cpus = availableParallelism();
-  const slots = Math.min(max, Math.floor(cpus / 2), Math.floor(freemem() / 2 ** 30),
-    await diskSlots(cwd));
-  return workerLimit(provider, loadavg()[0] > cpus ? Math.min(max === 3 ? 1 : 2, slots) : slots);
+  const limits = { max, cpu: Math.floor(cpus / 2), memory: Math.floor(freemem() / 2 ** 30),
+    disk: await diskSlots(cwd), load: loadavg()[0] > cpus ? (max === 3 ? 1 : 2) : max };
+  const slots = Math.min(...Object.values(limits));
+  const quota = slots > 1 ? quotaBudget((await quotas()).find(p => p.instanceId === provider)?.usageLimits) : null;
+  const limit = Math.max(1, Math.min(slots, quota?.limit ?? max));
+  return { limit, limits, quota };
+}
+
+// Earlier v7 journals stored only the numeric limit.
+export function slotsOf(budget: number | Awaited<ReturnType<typeof capacity>>) {
+  return typeof budget === "number" ? budget : budget.limit;
 }

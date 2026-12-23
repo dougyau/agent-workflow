@@ -43,7 +43,7 @@ Stop all commands before yielding. Ralph waits for them and resumes you to verif
       project: input.repo, workspace: { type: "existing_worktree", worktreePath: cwd },
       runtimeMode: "full-access", ...(writes.length ? {} : { interactionMode: "plan" as const }), model: input.worker, title: "Ralph helper: " + goal.slice(0, 80),
       brief: `Work only on this delegated part: ${goal}. Parent objective and restrictions follow. No recursion,
-commits, branch or workflow changes, shared commands or background processes. Other agents share the checkout.
+commits, branch or workflow changes, shared commands, intensive builds, benchmarks or background processes. Other agents share the checkout.
 Preserve peers' edits. ${writes.length ? "Only edit " + JSON.stringify(writes) : "Read only."}\n${brief}`,
       returns: WorkerResult, timeout: options.timeout,
     })), { concurrency: limit });

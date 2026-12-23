@@ -118,9 +118,10 @@ const requestFields = {
   ...workerFields,
   helpers: Schema.optional(Schema.Array(Schema.Struct({ goal: Schema.String, writes: Schema.Array(Schema.String) }))),
 };
+const Phase = Schema.Struct({ command: Schema.String, resources: Schema.Array(Schema.String) });
 export const WorkerRequest = Schema.Struct({
   ...requestFields,
-  probe: Schema.optional(Schema.Struct({ command: Schema.String, resources: Schema.Array(Schema.String) })),
+  probe: Schema.optional(Schema.Union([Phase, Schema.Struct({ phases: Schema.Array(Phase) })])),
 });
 
 export const SupervisorReply = Schema.Struct({
@@ -133,6 +134,7 @@ export const SupervisorReply = Schema.Struct({
 
 export const Setup = Schema.Struct({
   // Old journals must replay their original questions without new agent turns.
+  resourcePhases: Schema.optional(Schema.Boolean),
   scopedProbes: Schema.optional(Schema.Boolean),
   codegraph: Schema.optional(Schema.Boolean),
   poolId: Schema.String,

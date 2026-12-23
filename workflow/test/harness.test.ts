@@ -483,7 +483,7 @@ test("Ralph closes at 1,000 lines or six tasks and isolates a worker escalation 
         acceptance: [{ id: "all", command: "test ! -e draft && test -f part-9" }],
         guide: null, reason: "Greeting",
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
-        visual: [], assignments: ids.map(id => ({ id, ...messageResources, component: "cli", highRisk: false })),
+        visual: [], assignments: ids.map(id => ({ id, reads: ids, writes: [id], exclusive: [], component: "cli", highRisk: false })),
       }));
       return { summary: "ready" };
     },
@@ -917,6 +917,10 @@ test("supervisor priority, hold and late findings survive replay without repeati
     }),
     "progress-plan": "ok",
 
+    "planner-1-optimize": ({ brief }) => {
+      assert.match(brief, /message ↔ message/);
+      return { updates: [] };
+    },
     "task-1-worker-1": call => {
       appendFileSync(file, line({ id: "wait", action: "hold", message: "inspect" }).repeat(2));
       return write("b")(call);
@@ -1141,7 +1145,7 @@ test("v7 integrates three independent edits once, prioritizes the critical path 
   assert.equal(measure({ version: 7, runId: "wave", entries: run.trace }).batches!.committedTasks, 4);
 });
 
-for (const scenario of ["priority", "conflict", "fallback hold", "deferred replan", "supervisor replan", "dirty module", "module mutation", "gate mutation", "failed gate", "ahead", "repaired", "collision", "local decision", "gate removal", "unsafe", "unsafe complete", "unsafe repair", "unsafe handoff"]) {
+for (const scenario of ["priority", "conflict", "fallback hold", "deferred replan", "supervisor replan", "dirty module", "module mutation", "gate mutation", "host noise", "failed gate", "ahead", "repaired", "collision", "local decision", "gate removal", "unsafe", "unsafe complete", "unsafe repair", "unsafe handoff"]) {
   test("v7 isolates work and preserves the verification boundary: " + scenario, async t => {
     const { root, repo, git } = checkout(t);
     const worktree = join(root, "linked");
@@ -1179,8 +1183,8 @@ for (const scenario of ["priority", "conflict", "fallback hold", "deferred repla
         changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
         acceptance: task.gates, guide: null, reason: "Greeting", visual: [],
         obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
-        assignments: ids.map(id => ({ id, component: id, highRisk: false, reads: [], writes: id === "second" ? [id, "wrong"] : [id],
-          ...(scenario === "priority" && id === "second" ? { serialReason: "local fixture" } : {}), exclusive: ["fixture"] })),
+        assignments: ids.map(id => ({ id, component: id, highRisk: false, reads: [], writes: id === "second" ? [id, "wrong"] : scenario === "ahead" ? [id, "wrong"] : [id],
+          ...(scenario === "priority" && id === "second" ? { serialReason: "local fixture" } : {}), exclusive: scenario === "host noise" && id === "first" ? ["idle-host"] : ["fixture"] })),
       }),
       "wave-1-worker-1": scenario === "unsafe complete" ? {
         status: "complete", work: "edits ready", remaining: [], handoff: "background process still running",
@@ -1188,6 +1192,7 @@ for (const scenario of ["priority", "conflict", "fallback hold", "deferred repla
         work: local ? "cancel_order callers may still be using old signatures" : "process still running", remaining: ["choose"] } : write("first"),
       "wave-1-idle-0": { choice: "stop" },
       "task-1-drift-1": { choice: "stop" },
+      "task-1-gates-2-decision": { choice: "retry" },
       "wave-1-worker-2": scenario === "dirty module" ? call => {
         writeFileSync(join(call.workspace.worktreePath, "dep/message"), "local edits");
         return write("second", "partial")(call);
@@ -1249,6 +1254,28 @@ for (const scenario of ["priority", "conflict", "fallback hold", "deferred repla
       const expected = hold ? "comm-integrate-1-1-notice" : "task-wave-1-0-blocked-notice";
       assert.deepEqual(await run.run({ before: expected }), { paused: { before: expected } });
       assert.ok(!run.journal.has("task-1-worker-1") && !run.journal.has("planner-2"));
+      return;
+    }
+    if (scenario === "host noise") {
+      const os = (await import("node:os")).default;
+      const { syncBuiltinESMExports } = await import("node:module");
+      let busy = false;
+      const mock = t.mock.method(os, "cpus", () => busy ? [] : [{ times: { user: 0, sys: 0, nice: 0, irq: 0 } }]);
+      syncBuiltinESMExports();
+      try {
+        await run.run({ before: "task-1-gates-2" });
+        busy = true;
+        await run.run({ after: "task-1-gates-2-decision" });
+        assert.match(run.journal.get("task-1-gates-2").ralphOperationFailure, /Host not quiet/);
+        assert.equal(readFileSync(join(worktree, "second"), "utf8"), "second");
+        busy = false;
+        await run.run({ after: "task-1-commit" });
+        assert.ok(run.journal.has("task-1-gates-2-recovery-1") && run.journal.has("task-1-commit"));
+        assert.ok(!run.journal.has("task-1-discard") && !run.journal.has("task-1-worker-3"));
+      } finally {
+        mock.mock.restore();
+        syncBuiltinESMExports();
+      }
       return;
     }
     if (scenario === "supervisor replan") {

@@ -99,10 +99,14 @@ t3 workflow start ralph --key <key> --input '<json>'
   verifies their work. Keep all delegation within Ralph’s budget.
 - Reserve the run checkout for Ralph. Ralph reuses detached checkouts
   in `.ralph/worktrees/<poolId>/` across objectives.
-  Workers can build and probe locally. Use gates
+  Workers request expensive local builds through probes. Use gates
   for shared resources and declare the same key for every competing command.
   V7 owners can request a `probe` through Ralph for an investigation needing
-  shared resources. Keep required gates even when a probe succeeds. An
+  shared resources. Use `probe.phases` for up to eight foreground commands
+  in one turn. Separate private work (`resources: []`) from shared operations
+  and reserve `idle-host` only during sensitive measurements. Keep edits light
+  while a measurement runs. Discard invalid trials and repeat the affected
+  phase. Keep required gates even when a probe succeeds. An
   explicit `resources: []` allows a local gate in the worker checkout.
   Each owner advances through probes, local checks and repair independently.
   T3 replay may wait for protected commands and their queued reservations.

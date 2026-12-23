@@ -285,3 +285,36 @@ export function measureJournals(journals: Journal[]) {
     } : null,
   };
 }
+
+// Use journal timestamps, never the wall clock of a replaying workflow.
+export function probeTiming(steps: { name: string; startedAt: string; endedAt?: string; result?: any }[]) {
+  const probes = new Map<string, number>();
+  const delays: number[] = [];
+  let measured = 0, phases = 0, queueMs = 0, quietWaitMs = 0, executionMs = 0;
+  for (const step of steps) {
+    const match = step.name.match(/^(.+-probe-\d+-\d+)(?:-phase-\d+)?$/);
+    if (!match || !step.endedAt) continue;
+    const end = Date.parse(step.endedAt);
+    if (Number.isFinite(end)) probes.set(match[1], Math.max(probes.get(match[1]) ?? 0, end));
+    phases++;
+    let result = step.result;
+    if (typeof result === "string") {
+      try { result = JSON.parse(result); } catch { continue; } // T3 may truncate a large result.
+    }
+    const value = result?.value;
+    if (!Number.isFinite(value?.ms) || !Number.isFinite(value?.waitMs)) continue;
+    measured++;
+    queueMs += value.waitMs;
+    quietWaitMs += value.quiet?.waitedMs ?? 0;
+    executionMs += value.ms;
+  }
+  for (const step of steps) {
+    if (!step.name.endsWith("-resume")) continue;
+    const end = probes.get(step.name.slice(0, -7));
+    const start = Date.parse(step.startedAt);
+    if (end !== undefined && start >= end) delays.push(start - end);
+  }
+  return { phases, measured, queueMs: measured ? queueMs : null, quietWaitMs: measured ? quietWaitMs : null,
+    executionMs: measured ? executionMs : null, resumes: delays.length,
+    dispatchMs: delays.reduce((sum, ms) => sum + ms, 0), maxDispatchMs: delays.length ? Math.max(...delays) : null };
+}

@@ -12,7 +12,7 @@ import { covers, type Plan } from "./planner.ts";
 import { changedLinks } from "./submodules.ts";
 import { checkoutSlot, copyEvidence } from "./pool.ts";
 import { objective } from "./objective.ts";
-import { capacity, diskSlots } from "./quota.ts";
+import { slotsOf, capacity, diskSlots } from "./quota.ts";
 import { runProbes } from "./resources.ts";
 import { Json, WorkerResult } from "./schemas.ts";
 
@@ -41,31 +41,44 @@ export function readyTasks(backlog: B.Backlog, plan: Plan, excluded: Set<string>
 
 type Assignment = Plan["assignments"][number];
 
-export function conflicts(a: Assignment, b: Assignment, optimistic = false) {
-  if (!a.writes || !b.writes) return a.component === b.component;
-  const clashes = (writes: readonly string[], other: Assignment) => writes.some(w =>
-    other.reads!.some(path => covers(w, path) || covers(path, w)) ||
-    other.writes!.some(path => (covers(w, path) || covers(path, w)) &&
-      !(optimistic && w.endsWith("/**") && path.endsWith("/**"))));
-  if (optimistic && a.evidence?.some(path => b.evidence?.includes(path))) return true;
+function collision(a: Assignment, b: Assignment, optimistic = false) {
+  if (!a.writes || !b.writes) return a.component === b.component ? a.component : undefined;
+  const clashes = (writes: readonly string[], other: Assignment) => {
+    for (const w of writes) {
+      const overlaps = (p: string) => covers(w, p) || covers(p, w);
+      const path = other.reads!.find(overlaps) ?? other.writes!.find(p => overlaps(p) &&
+        !(optimistic && w.endsWith("/**") && p.endsWith("/**")));
+      if (path) return w + " ↔ " + path;
+    }
+  };
+  const evidence = a.evidence?.find(path => b.evidence?.includes(path));
+  if (optimistic && evidence) return evidence;
   return clashes(a.writes, b) || clashes(b.writes, a);
+}
+
+export function conflicts(a: Assignment, b: Assignment, optimistic = false) {
+  return collision(a, b, optimistic) !== undefined;
 }
 
 export function waveCandidates(ready: ReturnType<typeof readyTasks>, room: number, reviewing: Assignment[] = []) {
   const selected: Assignment[] = [];
   const skipped: Record<string, string> = {};
   for (const task of ready) {
-    const conflict = selected.find(other => conflicts(task, other, task.optimistic)) ??
-      reviewing.find(other => task.writes && conflicts(task, other));
-    if (task.reason) skipped[task.id] = task.reason;
-    else if (conflict) skipped[task.id] = "conflict with " + conflict.id;
+    const against = (others: Assignment[], optimistic = false) => {
+      for (const other of others) {
+        const paths = collision(task, other, optimistic);
+        if (paths !== undefined) return "conflict with " + other.id + " (" + paths + ")";
+      }
+    };
+    const reason = task.reason || against(selected, task.optimistic) || (task.writes && against(reviewing));
+    if (reason) skipped[task.id] = reason;
     else if (selected.length >= room) skipped[task.id] = "batch limit";
     else selected.push(task);
   }
   return { candidates: selected.map(t => t.id), skipped };
 }
 
-export type Wave = { early?: EarlyGate[]; evidence?: { cwd: string; paths: readonly string[] }[]; head: string; tree: string; ids: string[]; reports: B.WorkerResult[]; serial: string[]; escalated: string[] };
+export type Wave = { quietProbe?: boolean; early?: EarlyGate[]; evidence?: { cwd: string; paths: readonly string[] }[]; head: string; tree: string; ids: string[]; reports: B.WorkerResult[]; serial: string[]; escalated: string[] };
 
 const git = (cwd: string, ...args: string[]) =>
   mustRun("git", args, { cwd, timeoutMs: 120_000, maxOutput: Infinity });
@@ -73,8 +86,8 @@ const git = (cwd: string, ...args: string[]) =>
 export function prepareWave(name: string, input: Input, candidates: string[], overlap: boolean, plan: Plan, report: (capacity: number, ids: string[], attempted?: string[]) => void) {
   return Effect.gen(function* () {
     const { worktree, head, worker, backlog } = input;
-    const limit = yield* (input.step ?? T3.step)(name + "-capacity", { returns: Schema.Number },
-      io(() => capacity(worktree, worker.instanceId, 6)));
+    const limit = slotsOf(yield* (input.step ?? T3.step)(name + "-capacity", { returns: Json },
+      io(() => capacity(worktree, worker.instanceId, 6))));
     const root = input.pool;
     const slots = limit - Number(overlap);
     if (slots < 1) {
@@ -107,6 +120,7 @@ export function prepareWave(name: string, input: Input, candidates: string[], ov
       const reserve = resourceQueue();
       const index = Symbol("integration index");
       const staged: Stage[] = [];
+      let quietProbe = false;
       const answers = yield* Effect.all(ids.map((id, i) => Effect.gen(function* () {
         const cwd = join(root, String(i));
         const key = name + "-worker-" + (i + 1);
@@ -117,7 +131,7 @@ export function prepareWave(name: string, input: Input, candidates: string[], ov
         const owner = { ...input, ids: [id] };
         const brief = instructions(owner, [B.find(backlog, id)!]) + `
 ${plan.visual.some(s => s.tasks.includes(id)) ? `Ralph inspects the integrated commit. For local inspection use a private free port, never reuse a server, and resolve reference paths from ${worktree}.` : ""}
-Work only inside ${cwd}. Read notes and prior evidence from ${worktree}. Use local builds, probes and experiments.
+Work only inside ${cwd}. Read notes and prior evidence from ${worktree}. Use Ralph probes for expensive operations. Keep direct commands lightweight.
 Do not mutate submodules, use shared services or perform competing measurements. Ralph runs shared gates.
 Only write these paths: ${JSON.stringify(assignment.writes)}. Publish ignored evidence: ${JSON.stringify(assignment.evidence ?? [])}.
 Return gaps for work needing the main checkout. Finish all processes before returning.`;
@@ -130,7 +144,7 @@ Return gaps for work needing the main checkout. Finish all processes before retu
         });
         if (!streaming) return first;
         let single: Prepared = { name, worktree, root, head, ids: [id], answers: [first],
-          local: { input: { ...input, ids }, slots: 1, slot: i, reserve } };
+          local: { input: { ...input, ids, onQuietProbe: () => { quietProbe = true; } }, slots: 1, slot: i, reserve } };
         while (single.local) {
           const answer = single.answers[0];
           if (answer.outcome === "failed" || (!answer.gateFailure &&
@@ -148,12 +162,13 @@ Return gaps for work needing the main checkout. Finish all processes before retu
         return answer;
       })), { concurrency: slots });
       return { name, worktree, root, head, ids, answers,
-        ...(streaming ? { staged, base } : { local: { input, slots } }) };
+        ...(streaming ? { staged, base, quietProbe } : { local: { input, slots } }) };
     });
   });
 }
 
 export type Prepared = {
+  quietProbe?: boolean;
   name: string; worktree: string; root: string; head: string; ids: string[];
   base?: string;
   staged?: Stage[];
@@ -161,7 +176,7 @@ export type Prepared = {
   local?: { slot?: number; reserve?: ReturnType<typeof resourceQueue>; input: Input; slots: number; probeRound?: number; repair?: boolean };
   rechecked?: number[];
   answers: readonly ({ outcome: "done"; gateFailure?: boolean; thread?: { threadId: string }; value: B.WorkerResult & {
-    helpers?: readonly unknown[]; probe?: { command: string; resources: readonly string[] };
+    helpers?: readonly unknown[]; probe?: typeof import("./schemas.ts").WorkerRequest.Type["probe"];
   } } | { outcome: "failed"; reason: string })[];
 };
 
@@ -336,8 +351,9 @@ function assembled(batch: Prepared): Wave | undefined {
 
 export function combine(batch: Prepared, plan: Plan, step = T3.step) {
   return Effect.gen(function* () {
-    return (yield* step(batch.name + "-combine", { returns: Json },
+    const wave = (yield* step(batch.name + "-combine", { returns: Json },
       io(async () => assembled(batch) ?? stage(batch, plan)))) as unknown as Wave;
+    return batch.quietProbe ? { ...wave, quietProbe: true } : wave;
   });
 }
 

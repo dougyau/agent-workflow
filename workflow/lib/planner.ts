@@ -8,7 +8,7 @@ import { headSha, onBranch, status } from "./git.ts";
 import { io } from "./io.ts";
 import { MAX_PATTERNS, patternsProblems, recordCovers } from "./records.ts";
 import { Change, Gate, DispatchDone, Json, Selection, type Setup } from "./schemas.ts";
-import { capacity } from "./quota.ts";
+import { slotsOf, capacity } from "./quota.ts";
 import { readyTasks, waveCandidates } from "./waves.ts";
 import { skills } from "./skills.ts";
 
@@ -223,7 +223,8 @@ Correct every problem below in the rejected plan at ${file}, check it against th
             if (incremental && raw.delta === true) {
               for (const old of backlog.acceptance ?? []) {
                 if (!applied.backlog.acceptance?.some(g => g.id === old.id && g.command === old.command &&
-                    g.cwd === old.cwd && g.timeoutMs === old.timeoutMs)) {
+                    g.cwd === old.cwd && g.timeoutMs === old.timeoutMs &&
+                    (!old.resources?.includes("idle-host") || g.resources?.includes("idle-host")))) {
                   return { error: "Delta changed or dropped acceptance gate: " + old.id };
                 }
               }
@@ -248,7 +249,7 @@ Correct every problem below in the rejected plan at ${file}, check it against th
         }
       })) as { error: string } | { backlog: B.Backlog; plan: Plan };
       if (!("error" in answer)) {
-        if (workerProvider) return yield* optimize(answer, workerProvider, worktree, name, reply.thread, step);
+        if (workerProvider) return yield* optimize(answer, workerProvider, worktree, name, reply.thread, step, setup.resourcePhases);
         return answer;
       }
       rejection = answer.error;
@@ -306,11 +307,13 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(contract))}
   Supply specRefs, expectedResult and focused bash gates leaving git status unchanged.
   Keep full acceptance gates. Omit guide, records or acceptance to preserve them. Titles ≤${B.MAX_TITLE}, guide ≤${B.MAX_GUIDE} characters.
 - Assign exactly once per pending ID. Supply reads (critical shared contracts only), writes (owned paths or dir/**) and exclusive (resource names), even if empty.
+  List instructions as reads only if edits to them can invalidate this work. Always follow applicable instructions.
+  Prefer the narrowest accurate write scopes. Separate shared integration points from independent work.
   Use local:<key> in exclusive for outputs or state proven private to each checkout. Reassess inherited locks.
   Keep plain keys for shared paths, devices, services, ports, caches and uncertain ownership. Never localize idle-host.
   Capture required non-secret project environment defaults in probeEnv as literal name/value pairs from
   project instructions, pinned tools and gates. Never copy ambient credentials. Leave task-specific overrides to commands.
-  Workers can delegate, build locally and request exclusive probes. Use serialReason only when implementation needs the main checkout, including submodule edits.
+  Workers can delegate, request local builds and shared operations through probes. Use serialReason only when implementation needs the main checkout, including submodule edits.
   List required read-only submodules by gitlink path. Use exact ignored evidence paths covered by records (≤${MAX_PATTERNS} patterns, *, ?, **).
   Evidence counts as writes. Without edits or evidence explain serialReason. Include gates for evidence.
   High risk means production security, persistence, migrations, concurrency or public contract changes. Honor escalations.
@@ -318,7 +321,7 @@ ${JSON.stringify(Schema.toJsonSchemaDocument(contract))}
   To run deterministic checks early, set reusable:true and inputs listing ALL tracked inputs (paths or directory/**),
   including configuration and dependencies. Only for checkout-independent commands without side effects or mutable inputs.
   Omit inputs for integrated suites, measurements, generated files or uncertain dependencies.
-  Use idle-host for isolated measurements. Mark reusable only for deterministic read-only gates on tracked inputs and fixed environment.
+  Reserve idle-host only for sensitive measurements. Keep setup, validation and reporting separate when possible. Mark reusable only for deterministic read-only gates on tracked inputs and fixed environment.
   Checkpoints name acceptance gate IDs and prerequisites. Defer only unrelated, independent checks allowed after review.
 - visual: [] unless a visible change or explicit requirement calls for inspection. Preserve required scenes and IDs.
   Identify surface, expected behavior, affected tasks and real reference paths. Inspector verifies references and captures after integration.
@@ -335,14 +338,14 @@ const Refinement = Schema.Struct({
 });
 
 function optimize(answer: { backlog: B.Backlog; plan: Plan }, provider: string, worktree: string,
-  name: string, thread: Parameters<typeof T3.agent>[1]["thread"], step: typeof T3.step) {
+  name: string, thread: Parameters<typeof T3.agent>[1]["thread"], step: typeof T3.step, refineSingle = false) {
   return Effect.gen(function* () {
     const ready = (plan: Plan) => readyTasks(answer.backlog, plan, new Set(), new Set());
     const tasks = ready(answer.plan);
     const wave = waveCandidates(tasks, 6);
     const blocked = tasks.filter(t => !t.highRisk && !wave.candidates.includes(t.id) && t.writes?.length);
-    if (blocked.length < 2 || wave.candidates.length >= 6) return answer;
-    const limit = yield* step(name + "-capacity", { returns: Schema.Number }, io(() => capacity(worktree, provider, 6)));
+    if (wave.candidates.length + blocked.length < 2 || blocked.length < (refineSingle ? 1 : 2) || wave.candidates.length >= 6) return answer;
+    const limit = slotsOf(yield* step(name + "-capacity", { returns: Json }, io(() => capacity(worktree, provider, 6))));
     if (limit <= Math.max(1, wave.candidates.length)) return answer;
     const reply = yield* T3.agent.try(name + "-optimize", {
       thread, timeout: "2 minutes", returns: Refinement,
