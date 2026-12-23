@@ -117,7 +117,7 @@ export function prepareWave(name: string, input: Input, candidates: string[], ov
       return indexGit(worktree, root, "write-tree");
     })) : undefined;
     return () => Effect.gen(function* () {
-      const reserve = resourceQueue();
+      const reserve = input.reserve ?? resourceQueue();
       const index = Symbol("integration index");
       const staged: Stage[] = [];
       let quietProbe = false;
@@ -173,7 +173,7 @@ export type Prepared = {
   base?: string;
   staged?: Stage[];
   early?: EarlyGate[];
-  local?: { slot?: number; reserve?: ReturnType<typeof resourceQueue>; input: Input; slots: number; probeRound?: number; repair?: boolean };
+  local?: { slot?: number; reserve?: ReturnType<typeof resourceQueue>; input: Input; slots: number; probeRound?: number; progress?: Map<number, { outputs: Set<string>; limit: number }>; repair?: boolean };
   rechecked?: number[];
   answers: readonly ({ outcome: "done"; gateFailure?: boolean; thread?: { threadId: string }; value: B.WorkerResult & {
     helpers?: readonly unknown[]; probe?: typeof import("./schemas.ts").WorkerRequest.Type["probe"];

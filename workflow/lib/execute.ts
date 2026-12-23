@@ -6,6 +6,7 @@ import { retry } from "./briefs.ts";
 import type { ModelChoice } from "./council-core.ts";
 import { activeProcess, localAgent, unsafeRetry } from "./delivery.ts";
 import { mustRun } from "./exec.ts";
+import { probeKeys } from "./resources.ts";
 import { objective } from "./objective.ts";
 import { slotsOf, capacity } from "./quota.ts";
 import { checkTasks, dirtyState } from "./gates.ts";
@@ -22,6 +23,9 @@ export type Input = {
   prepared?: Pick<import("./waves.ts").Wave, "tree" | "reports" | "early">;
   metrics?: Record<string, number>; step?: typeof T3.step; cache?: Map<string, B.GateRun>; pool: string;
   confirmIdle?: (name: string, reason: string) => Generator<unknown, void>;
+  adaptiveProbes?: boolean;
+  reserve?: ReturnType<typeof import("./gates.ts").resourceQueue>;
+  withPeers?: (operation: ReturnType<typeof Effect.gen>) => ReturnType<typeof Effect.gen>;
   onQuietProbe?: () => void; resourcePhases?: boolean; scopedProbes?: boolean; agent?: typeof T3.agent.try;
   repo: string; worktree: string; branch: string; head: string; specPath: string; backlog: B.Backlog;
   ids: readonly string[]; cycle: number; worker: ModelChoice; providerPrompts: boolean; maxAttempts: number;
@@ -128,7 +132,9 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
       }
 
       if (steer) yield* steer(`${verification}-gates-${attempt}`);
-      const checked = (yield* step(`${verification}-gates-${attempt}`, { returns: Json }, io(async () => {
+      const overlap = result.status === "complete" && input.withPeers && tasks.some(t => t.metric || t.gates.length) &&
+        !probeKeys(input).includes("idle-host") ? input.withPeers : undefined;
+      const verify = io(async () => {
         // Recover a worker's own commits without moving a divergent branch.
         if (await headSha(worktree) !== head) {
           if (prepared) return { drift: "Wave base changed before verification" };
@@ -146,7 +152,7 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
         const before = await dirtyState(worktree);
         const saved: [string, number, number][] = [];
         const reports = await checkTasks(worktree, tasks, result.status === "complete",
-          input.backlog.plan?.assignments, input.cache, (...entry) => saved.push(entry), prepared?.early, expected || undefined, input.resourcePhases);
+          input.backlog.plan?.assignments, input.cache, (...entry) => saved.push(entry), prepared?.early, expected || undefined, input.resourcePhases, input.reserve);
         await checkBase();
         const mutated = before !== await dirtyState(worktree);
         if (input.prepared && (await changedLinks(worktree, head))?.length !== 0) {
@@ -165,7 +171,9 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
         const tree = await git("write-tree");
         if (prepared && tree !== expected) return { drift: "Integrated changes drifted during verification" };
         return { tree, reports, mutated, corrected, ...(saved.length ? { saved } : {}) };
-      }))) as unknown as { saved?: [string, number, number][]; drift?: string; corrected?: boolean; tree: string | null; reports: Omit<B.GateReport, "mutated">[]; mutated: boolean };
+      });
+      const checks = step(`${verification}-gates-${attempt}`, { returns: Json }, overlap ? Effect.uninterruptible(verify) : verify);
+      const checked = (yield* (overlap ? overlap(checks) : checks)) as unknown as { saved?: [string, number, number][]; drift?: string; corrected?: boolean; tree: string | null; reports: Omit<B.GateReport, "mutated">[]; mutated: boolean };
       if (checked.drift) return { backlog, head, drift: checked.drift } as Result;
       // T3 replays the result without re-entering the gate operation.
       for (const [key, i, j] of checked.saved ?? []) input.cache?.set(key, checked.reports[i].gates[j]);

@@ -110,3 +110,28 @@ test("checkout-local probes overlap, release shared keys before resume and inher
   await run.run();
   assert.ok(!existsSync(join(root, "0/injected")));
 });
+
+test("extra probes require distinct successful output and stop at six across replay", async t => {
+  await loadWorkflow("../ralph.ts");
+  const { objective } = await import("../lib/objective.ts");
+  const worktree = mkdtempSync(join(tmpdir(), "ralph-budget-"));
+  t.after(() => rmSync(worktree, { recursive: true, force: true }));
+  const input = { worktree, ids: ["one"], backlog: {}, adaptiveProbes: true, resourcePhases: true, scopedProbes: true } as unknown as Input;
+  for (const [name, commands, last] of [
+    ["failed", ["echo a", "echo b; exit 1", "echo a"], 3],
+    ["repeat", ["echo a", "echo b", "false", "echo b"], 4],
+    ["advance", ["echo a", "echo b", "echo c", "echo d", "echo e", "echo f"], 6],
+  ] as const) {
+    const request = (command: string) => ({ status: "continue", work: "trial", remaining: ["more"], probe: { command, resources: [] } });
+    const script = { owner: request(commands[0]) };
+    for (let i = 1; i <= last; i++) script["owner-probe-" + i + "-0-resume"] = ({ brief }) => {
+      if (i < last) return request(commands[i]);
+      assert.match(brief, /0 probe requests left/);
+      return { status: "complete", work: "finished", remaining: [] };
+    };
+    const run = harness({ name, version: 7, payload: Schema.Json, body: () =>
+      objective("owner", input, worktree, "investigate", 1, { brief: "", timeout: "4 hours" }) }, {}, script);
+    await run.run({ after: "owner-probe-3-0" });
+    assert.equal((await run.run()).value.status, "complete");
+  }
+});

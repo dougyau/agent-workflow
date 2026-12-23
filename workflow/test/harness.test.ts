@@ -1,7 +1,7 @@
 import { setupTestEnv } from "./fake-cli.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -1241,8 +1241,11 @@ for (const scenario of ["priority", "conflict", "fallback hold", "deferred repla
       await run.run({ after: "task-1-commit" });
       const command = { run: run.journal.get("setup").commId, id: "order", action: "prioritize", task: "second" };
       appendFileSync(join(worktree, ".ralph/comm.jsonl"), JSON.stringify(command) + "\n");
+      // With one slot the prioritized owner keeps it through verification.
+      run.journal.set("task-2-ahead-capacity", 1);
       await run.run({ after: "task-2-commit" });
       assert.ok(run.journal.has("task-2-worker-1") && !run.journal.has("batch-1-1-ahead-worker-1"));
+      assert.ok(!run.journal.has("task-2-ahead-worker-1"));
       return;
     }
 
@@ -1505,4 +1508,68 @@ test("v7 isolates all failed owners when integrated gates stall together", async
   run.journal.set("wave-2-capacity", 3);
   await run.run({ after: "wave-2-combine" });
   assert.deepEqual(run.journal.get("wave-2-combine").ids, ["a", "b"]);
+});
+
+for (const during of ["probe", "gate", "blocked", "escalate"]) test(`serial owner and speculative peer share locks and settle on the committed base (${during})`, async t => {
+  const { root, repo, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const ids = ["main", "peer", "reader", "measurement"];
+  const command = `touch "${root}/started"; for i in {1..300}; do test -f "${root}/edited" && break; sleep .01; done; test -f "${root}/edited" && sleep .1 && touch "${root}/released"`;
+  const probe = (command: string) => ({ status: "continue", work: "checking", remaining: ["verify"],
+    probe: { command, resources: ["fixture"] } });
+  const complete = during === "escalate" ? { status: "escalate", work: "requires public API changes", remaining: [] }
+    : { status: "complete", work: "done", remaining: [] };
+  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", review: false }, {
+    "planner-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+        changes: ids.map(id => ({ kind: "add", reason: id, task: { ...task, id,
+          gates: [{ id, command: id === "peer" ? "test -f main && test -f peer" : during === "gate" ? command : "test -f main" }] } })),
+        acceptance: task.gates, guide: null, reason: "Greeting", visual: [],
+        obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
+        assignments: ids.map(id => ({ id, component: id, highRisk: false, reads: id === "reader" ? ["main"] : [], writes: [id],
+          exclusive: id === "measurement" ? ["idle-host"] : ["fixture"], ...(id === "main" ? { serialReason: "local state" } : {}) })),
+      }));
+      return { summary: "planned" };
+    },
+    "planner-1-optimize": { updates: [] },
+    "task-1-worker-1": () => {
+      writeFileSync(join(worktree, "main"), "main");
+      return during === "gate" ? complete : probe(command);
+    },
+    "task-1-ahead-worker-1": async ({ workspace }) => {
+      for (let i = 0; i < 300 && !existsSync(join(root, "started")); i++) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.ok(existsSync(join(root, "started")));
+      assert.notEqual(workspace.worktreePath, worktree);
+      writeFileSync(join(workspace.worktreePath, "peer"), "peer");
+      writeFileSync(join(root, "edited"), "");
+      return probe(`test -f "${root}/released"`);
+    },
+    "task-1-worker-1-probe-1-0-resume": ({ brief }) => { assert.match(brief, /"code":0/); return complete; },
+    "task-1-ahead-probe-1-0-resume": ({ brief, timeout }) => {
+      assert.equal(timeout, "15 minutes");
+      assert.match(brief, /"code":0/);
+      return during === "blocked" ? { status: "blocked", work: "missing fixture", remaining: ["choose"] } : complete;
+    },
+    "task-task-1-ahead-0-blocked": { choice: "replan", reason: "use another fixture" },
+  }, true);
+  run.journal.set("task-1-ahead-capacity", 3);
+  if (during === "escalate") {
+    await run.run({ after: "failed-1" });
+    const saved = JSON.parse(readFileSync(join(worktree, ".ralph/hello.backlog.json"), "utf8"));
+    assert.deepEqual(saved.plan.assignments.filter(a => a.highRisk).map(a => a.id), ["main", "peer"]);
+    assert.equal(git("-C", worktree, "status", "--porcelain"), "");
+    return;
+  }
+  await run.run({ after: "task-1-commit" });
+  if (during === "blocked") {
+    const after = "task-task-1-ahead-0-blocked-resume";
+    assert.deepEqual(await run.run({ after }), { paused: { after } });
+    assert.equal(run.journal.get(after), null);
+    return;
+  }
+  await run.run({ after: "task-2-commit" });
+  assert.equal(git("-C", worktree, "show", "HEAD:peer"), "peer");
+  assert.ok(run.journal.has("wave-2-transplant") && run.journal.has("task-2-gates-1"));
 });

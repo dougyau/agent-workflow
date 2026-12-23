@@ -134,6 +134,7 @@ export const SupervisorReply = Schema.Struct({
 
 export const Setup = Schema.Struct({
   // Old journals must replay their original questions without new agent turns.
+  adaptiveProbes: Schema.optional(Schema.Boolean),
   resourcePhases: Schema.optional(Schema.Boolean),
   scopedProbes: Schema.optional(Schema.Boolean),
   codegraph: Schema.optional(Schema.Boolean),

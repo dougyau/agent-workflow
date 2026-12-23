@@ -108,6 +108,10 @@ t3 workflow start ralph --key <key> --input '<json>'
   while a measurement runs. Discard invalid trials and repeat the affected
   phase. Keep required gates even when a probe succeeds. An
   explicit `resources: []` allows a local gate in the worker checkout.
+  Print stable, concise results for completed phases. New runs can extend
+  three requests to six when successful phases produce distinct output.
+  Declare actual read and write dependencies even for serial objectives.
+  Ralph may overlap independent detached edits with their probes or gates.
   Each owner advances through probes, local checks and repair independently.
   T3 replay may wait for protected commands and their queued reservations.
   Ralph stages results in a private index and reviews the batch together.
