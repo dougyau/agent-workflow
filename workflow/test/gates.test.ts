@@ -113,3 +113,34 @@ test("a released service goes to the critical path before a queued peer without 
   ]);
   assert.deepEqual(order, ["owner", "critical", "later", "quiet", "after"]);
 });
+
+test("a quiet gate rejects outside CPU work even when the command passes", async t => {
+  const os = (await import("node:os")).default;
+  const { syncBuiltinESMExports } = await import("node:module");
+  const cwd = scratch(t);
+  execFileSync("git", ["init", "-q"], { cwd });
+  let sample = 0;
+  const mock = t.mock.method(os, "cpus", () => [{ times: {
+    user: ++sample >= 6 ? 20000 : sample >= 3 ? 10000 : 0, nice: 0, sys: 0, irq: 0,
+  } }]);
+  syncBuiltinESMExports();
+  const old = process.env.RALPH_QUIET_CORES;
+  process.env.RALPH_QUIET_CORES = "1";
+  try {
+    const gate = { id: "measurement", resources: ["idle-host"], command: "echo 42" };
+    const noisy = await runAcceptance(cwd, [gate]);
+    assert.equal(noisy.passed, false);
+    assert.match(noisy.gates[0].tail, /Invalid timing/);
+    const missed = await runAcceptance(cwd, [{ ...gate, command: "exit 1" }]);
+    assert.equal(missed.gates[0].status, "error");
+    assert.match(missed.gates[0].tail, /Invalid timing evidence .exit 1/);
+    const hung = await runAcceptance(cwd, [{ ...gate, command: "sleep 2", timeoutMs: 50 }]);
+    assert.equal(hung.gates[0].status, "timeout");
+    assert.ok((await runAcceptance(cwd, [gate])).passed);
+  } finally {
+    if (old === undefined) delete process.env.RALPH_QUIET_CORES;
+    else process.env.RALPH_QUIET_CORES = old;
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});

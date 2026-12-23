@@ -225,10 +225,28 @@ the run. They cannot exclude unrelated processes on the host.
 
 When a worker needs a shared resource to investigate a change, the v7
 owner can return `status: "continue"` with a `probe` instead of helpers.
-Give the foreground Bash `command` and a nonempty list of `resources`
-from `exclusive`. The reserved key `idle-host` fences other probes, early
-gates and staging in the wave. It cannot silence agents or external processes. Ralph runs up to three probes per owner in its checkout, with
-a 15-minute timeout each. A probe cannot replace a required gate.
+Supply a foreground Bash `command` with `resources` (empty for private work), or use
+`probe.phases` for up to eight ordered commands in one request. Each phase
+lists its resources from `exclusive`, the reserved key `idle-host`, or an
+empty list for private work. Ralph validates the entire request before
+starting. Separate shells share files and project defaults, then release
+their locks after each phase. The first failure stops the sequence. T3
+journals each phase and resumes the owner once. Each owner gets up to
+three requests with 15 minutes of execution each, excluding queue waits.
+A probe cannot replace a required gate.
+
+Keep private preparation and reporting outside the timed phase. Use
+`idle-host` for sensitive measurements. It fences probes, early gates
+and staging in the wave while agents can keep editing. Ralph samples
+host CPU every 500 ms for up to five seconds before starting, then
+subtracts shell CPU time from average host activity over the command.
+The default outside CPU budget is 20% of logical cores with a floor of
+half a core. Set a positive `RALPH_QUIET_CORES` in the workflow server
+environment to override it. Missing accounting or excess activity
+invalidates the measurement. Discard any output from that trial.
+CPU work in an existing daemon counts as outside activity.
+This estimate can miss short spikes, GPU and I/O contention. It cannot
+prevent external processes or direct agent commands from running.
 
 On new runs Ralph releases the reservation when the command ends and
 requests the next turn without waiting for a round of peer responses.
@@ -295,12 +313,16 @@ Gate and metric shells prefer the Cargo shim at
 `cargo` commands use the mbx cache even when login scripts put rustup first.
 Without the shim Ralph keeps the login shell's PATH.
 
-CPU, load, free memory and disk space bound concurrency. With fresh T3 quota
+Capacity steps record the selected limit alongside the individual CPU,
+load, memory, disk and configured limits and the quota decision when consulted. With fresh T3 quota
 data, Ralph allows up to six execution agents below 50% usage, two from 50%
 and one from 80%. Unknown quota caps concurrency at two. A solo review can use one slot
-while workers prepare at most one objective per remaining slot. The review waits for these workers
+while workers prepare at most one objective per remaining slot. Ralph checks the actual reviewed diff,
+declared reads and evidence paths for overlap. The review waits for these workers
 before repairs, with a 15-minute timeout per concurrent worker. Ralph reapplies
-compatible edits after repairs and reruns gates on the new base. Final acceptance and compliance still run on the integrated branch.
+compatible edits after repairs and reruns gates on the new base.
+It replans execution of previews with affected reads, declared metrics,
+evidence or a declared or observed idle-host reservation. Final acceptance and compliance still run on the integrated branch.
 
 When the supervisor confirms a decision is local, independent components can
 finish before Ralph asks the user. Global or unsafe stops cannot be deferred.
@@ -322,7 +344,9 @@ finish before Ralph asks the user. Global or unsafe stops cannot be deferred.
    With a prior plan for the same spec, even the first cycle can use
    `delta: true`. Omitted fields carry forward and each supplied list
    replaces the previous list. Ralph can ask once for a better grouping
-   when conflicts or serial assignments leave ready work waiting.
+   when even one eligible objective is blocked and capacity remains.
+   Conflict reports identify the overlapping paths. Declare reads for
+   dependencies on file contents and keep general guidance separate.
 
 2. A worker implements one task. Ralph runs its gates and commits passing
    work. New plans group up to six ordinary tasks and close the batch after a commit
@@ -470,6 +494,18 @@ has considered it. The cycle limit still applies. At completion, partial
 completion or an explicit stop, Ralph archives the inbox as
 `.ralph/comm-<commId>.jsonl`. External cancellation can leave the inbox
 in place. A new run ignores those messages.
+
+#### Probe timing
+
+```sh
+t3 workflow show "$RUN_ID" --json | node scripts/measure.ts --timing
+```
+
+Queue, quiet checks and execution are summed across measured phases.
+Compare `measured` with `phases` for export coverage. Missing results
+leave totals null when no phases have timing data. Dispatch delay runs
+from the last phase ending to the resume step starting. Concurrent waits
+can overlap, so the totals can exceed elapsed time.
 
 #### Compare exported Ralph journals
 

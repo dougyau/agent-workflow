@@ -48,7 +48,7 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
     yield* T3.tags(["ralph"]);
     let backlog = setup.backlog as unknown as B.Backlog;
     const dir = join(worktree, ".ralph");
-    const { scopedProbes } = setup;
+    const { scopedProbes, resourcePhases } = setup;
     const pool = join(dir, "worktrees", setup.poolId);
     const cache = new Map<string, B.GateRun>();
     const call = localAgent(dir, T3.agent.try, step);
@@ -272,9 +272,11 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
     let lastFinal: { head: string; repairs: string } | undefined;
     let thread: { threadId: string } | undefined;
     const records = join(dir, `${specId}.before`);
-    const waveFor = (key: string, room: number, overlap: boolean, ready: ReturnType<typeof available>) => {
-      const { candidates, skipped } = waveCandidates(ready, room, overlap ? ids.map(id =>
-        schedule!.assignments.find(a => a.id === id)!) : []);
+    const waveFor = (key: string, room: number, overlap: boolean, ready: ReturnType<typeof available>, changed?: readonly string[]) => {
+      const { candidates, skipped } = waveCandidates(ready, room, overlap ? ids.map((id, i) => {
+        const a = schedule!.assignments.find(a => a.id === id)!;
+        return changed ? { ...a, writes: i ? a.evidence ?? [] : [...changed, ...a.evidence ?? []] } : a;
+      }) : []);
       if (overlap && ready[0]?.id === priority && candidates[0] !== priority) return Effect.void;
       const report = (capacity: number | null, workers: string[], attempted: string[] = []) => {
         if (overlap && !workers.length) return;
@@ -291,7 +293,7 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
         report(null, []);
         return Effect.void;
       }
-      return prepareWave(key, { scopedProbes, agent, confirmIdle, step, pool, repo, worktree, branch, head, specPath, backlog, cycle, providerPrompts,
+      return prepareWave(key, { scopedProbes, resourcePhases, agent, confirmIdle, step, pool, repo, worktree, branch, head, specPath, backlog, cycle, providerPrompts,
         metrics, ids: candidates, worker: models.worker, adaptive: models.adaptive, maxAttempts: 1, highRisk: false }, candidates, overlap, schedule!, report);
     };
     const confirmIdle = (name: string, reason: string) => Effect.gen(function* () {
@@ -352,7 +354,7 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
           return tasks;
         }));
         const runTasks = (key: string) => execute(prefix, {
-          scopedProbes, agent, confirmIdle, metrics, step, cache, pool, repo, worktree, branch, head, specPath, backlog, ids: tasks, cycle, providerPrompts,
+          scopedProbes, resourcePhases, agent, confirmIdle, metrics, step, cache, pool, repo, worktree, branch, head, specPath, backlog, ids: tasks, cycle, providerPrompts,
           highRisk: tasks.some(id => schedule!.assignments.some(a => a.id === id && a.highRisk)),
           worker: models.worker, adaptive: models.adaptive, maxAttempts: payload.maxAttempts ?? 3, prepared: wave,
           repair, thread: repair ? thread : undefined,
@@ -495,7 +497,11 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
         if (wave && wave.head !== head) {
           const preview = wave;
           const tree = yield* step(`wave-${cycle}-transplant`, { returns: Schema.NullOr(Schema.String) },
-            io(() => transplant(worktree, preview, head, schedule!)));
+            io(async () => {
+              if (resourcePhases && (preview.quietProbe || preview.ids.some(id => B.find(backlog, id)?.metric ||
+                  assignment(id).evidence?.length || assignment(id).exclusive?.includes("idle-host")))) return null;
+              return transplant(worktree, preview, head, schedule!);
+            }));
           wave = tree ? { ...preview, head, tree } : undefined;
         }
         if (!wave && room > 1 && (!priority || ready[0].parallel ||
@@ -684,7 +690,13 @@ Always report actual unmet obligations and explain why the previous rationale do
         yield* steer(key + "-review");
         const overlap = !pending.length && review && members.length === 1 && !final && !highRisk && !reason && round === 1 && cycle < limit() &&
           !deferredTasks.size;
-        const ahead = overlap ? waveFor(key + "-ahead", Math.min(6, limit() - cycle), true, available(false)) : Effect.void;
+        const readyAhead = overlap ? available(false) : [];
+        const changed = resourcePhases && readyAhead.some(t => t.parallel)
+          ? yield* step(key + "-review-paths", { returns: Schema.Array(Schema.String) }, io(async () =>
+              (await mustRun("git", ["diff", "--no-renames", "--name-only", "-z", base, head, "--"],
+                { cwd: worktree, maxOutput: Infinity })).split("\0").filter(Boolean)))
+          : undefined;
+        const ahead = overlap ? waveFor(key + "-ahead", Math.min(6, limit() - cycle), true, readyAhead, changed) : Effect.void;
         const launch = yield* ahead;
         const [roundResult, preview] = overlap
           ? yield* Effect.all([reviewCall, typeof launch === "function" ? launch() : Effect.void], { concurrency: 2 })

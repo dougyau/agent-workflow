@@ -148,6 +148,7 @@ export const commitMessage = (task: Pick<Task, "title">, result: Pick<WorkerResu
   result?.commitMessage?.trim().slice(0, 4_000) || task.title;
 
 export interface GateRun {
+  readonly quiet?: import("./exec.ts").ExecResult["quiet"];
   readonly cpuMs?: number;
   readonly waitMs?: number;
   readonly reused?: boolean;
@@ -160,7 +161,7 @@ export interface GateRun {
 
 export interface GateReport {
   readonly ran: boolean;
-  readonly metric: { readonly value: number | null; readonly timedOut: boolean; readonly tail: string } | null;
+  readonly metric: { readonly invalidTiming?: boolean; readonly value: number | null; readonly timedOut: boolean; readonly tail: string } | null;
   readonly gates: ReadonlyArray<GateRun>;
   readonly mutated: boolean;
 }

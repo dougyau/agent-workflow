@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { measure, measureJournals } from "../lib/measure.ts";
+import { measure, measureJournals, probeTiming } from "../lib/measure.ts";
 import trace from "./ralph-v2.json" with { type: "json" };
 
 const step = (name: string, result: object) => ({ kind: "step", name, result });
@@ -176,4 +176,15 @@ test("v6 counts recovered integrations once and excludes failed commits", () => 
     { name: "task-2-commit", result: failure },
   ].map(entry => ({ ...entry, kind: "step" }));
   assert.equal(measure({ version: 6, runId: "run", entries }).batches?.committedTasks, 2);
+});
+
+test("dispatch delay starts at the last phase and excludes lock and quiet waits", () => {
+  const name = "wave-1-probe-1-0";
+  const start = "2026-01-01T00:00:00Z";
+  const phase = (n: number) => ({ name: name + "-phase-" + n, startedAt: start,
+    endedAt: "2026-01-01T00:00:0" + n + "Z",
+    result: { value: { waitMs: 100, ms: 400, quiet: { waitedMs: 500 } } } });
+  assert.deepEqual(probeTiming([phase(2), phase(1), { name: name + "-resume", startedAt: "2026-01-01T00:00:05Z" }]),
+    { phases: 2, measured: 2, queueMs: 200, quietWaitMs: 1000, executionMs: 800, resumes: 1,
+      dispatchMs: 3000, maxDispatchMs: 3000 });
 });

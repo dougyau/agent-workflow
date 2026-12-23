@@ -7,7 +7,7 @@ import type { ModelChoice } from "./council-core.ts";
 import { activeProcess, localAgent, unsafeRetry } from "./delivery.ts";
 import { mustRun } from "./exec.ts";
 import { objective } from "./objective.ts";
-import { capacity } from "./quota.ts";
+import { slotsOf, capacity } from "./quota.ts";
 import { checkTasks, dirtyState } from "./gates.ts";
 import { headSha, onBranch, status, uncommitTo } from "./git.ts";
 import { io } from "./io.ts";
@@ -22,7 +22,7 @@ export type Input = {
   prepared?: Pick<import("./waves.ts").Wave, "tree" | "reports" | "early">;
   metrics?: Record<string, number>; step?: typeof T3.step; cache?: Map<string, B.GateRun>; pool: string;
   confirmIdle?: (name: string, reason: string) => Generator<unknown, void>;
-  scopedProbes?: boolean; agent?: typeof T3.agent.try;
+  onQuietProbe?: () => void; resourcePhases?: boolean; scopedProbes?: boolean; agent?: typeof T3.agent.try;
   repo: string; worktree: string; branch: string; head: string; specPath: string; backlog: B.Backlog;
   ids: readonly string[]; cycle: number; worker: ModelChoice; providerPrompts: boolean; maxAttempts: number;
   repair?: { findings: readonly string[]; number: number }; thread?: Thread; adaptive: boolean; highRisk: boolean;
@@ -82,8 +82,8 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
     const local = localAgent(join(worktree, ".ralph"), input.agent ?? T3.agent.try, step);
     const call = (name: string, options: Parameters<typeof local>[1]) => Effect.gen(function* () {
       if (repair || input.highRisk) return yield* local(name, options);
-      const limit = yield* step(name + "-budget", { returns: Schema.Number },
-        io(() => capacity(worktree, worker.instanceId, 6)));
+      const limit = slotsOf(yield* step(name + "-budget", { returns: Json },
+        io(() => capacity(worktree, worker.instanceId, 6))));
       return yield* objective(name, input, worktree, options.brief, limit, options);
     });
     let brief = instructions(input, tasks);
@@ -146,13 +146,19 @@ export function execute(prefix: string, input: Input, verification = prefix, ste
         const before = await dirtyState(worktree);
         const saved: [string, number, number][] = [];
         const reports = await checkTasks(worktree, tasks, result.status === "complete",
-          input.backlog.plan?.assignments, input.cache, (...entry) => saved.push(entry), prepared?.early, expected || undefined);
+          input.backlog.plan?.assignments, input.cache, (...entry) => saved.push(entry), prepared?.early, expected || undefined, input.resourcePhases);
         await checkBase();
         const mutated = before !== await dirtyState(worktree);
         if (input.prepared && (await changedLinks(worktree, head))?.length !== 0) {
           return { drift: "Submodule changes detected during verification" };
         }
-        if (mutated || result.status !== "complete" || reports.some(r => r.gates.some(g => g.status !== "pass"))) {
+        const failed = reports.flatMap(r => r.gates.filter(g => g.status !== "pass"));
+        const noise = reports.find(r => r.metric?.invalidTiming)?.metric ?? failed[0];
+        if (result.status === "complete" && !mutated && noise && failed.every(g => g.quiet && g.status === "error")) {
+          // Retry only this supervised step, preserving the worker answer and any in-place repairs.
+          throw new Error("Invalid timing. Recheck when the host is quiet. " + noise.tail);
+        }
+        if (mutated || result.status !== "complete" || failed.length) {
           return { tree: null, reports, mutated, corrected, ...(saved.length ? { saved } : {}) };
         }
         await git("add", "--all");

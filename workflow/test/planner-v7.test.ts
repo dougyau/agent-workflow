@@ -36,7 +36,7 @@ test("v7 reuses a first-cycle delta and improves a serial plan without changing 
         acceptance, reason: "A and B", visual: [], records: ["notes/**/*.md"],
         obligations: [{ requirement: "A and B", source: "spec", tasks: ids }],
         probeEnv: [{ name: "TOOL_VERSION", value: "stable" }],
-        assignments: ids.map(id => ({ id, component: id, highRisk: false, serialReason: "evidence",
+        assignments: ids.map(id => ({ id, component: id, highRisk: false, ...(id === "a" ? { serialReason: "evidence" } : {}),
           writes: [], reads: [], exclusive: [], evidence: ["notes/" + id + ".md"] })),
       });
     },

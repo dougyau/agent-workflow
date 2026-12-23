@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import type { Gate, GateReport, GateRun, NewTask } from "./backlog.ts";
-import { mustRun, runCommand, runShell } from "./exec.ts";
+import { mustRun, quietShell, runCommand, runShell } from "./exec.ts";
 import { fingerprint, status } from "./git.ts";
 
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
@@ -23,13 +23,14 @@ const lastNumber = (stdout: string) => {
   return Number.isFinite(value) ? value : null;
 };
 
-export const runGate = async (worktree: string, gate: Gate, measureCpu = false): Promise<GateRun> => {
-  const result = await runShell(gate.command, {
+export const runGate = async (worktree: string, gate: Gate, measureCpu = false, quiet = gate.resources?.includes("idle-host")): Promise<GateRun> => {
+  const result = await (quiet ? quietShell : runShell)(gate.command, {
     cwd: inside(worktree, gate.cwd),
     timeoutMs: gate.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   }, measureCpu);
   return {
     id: gate.id,
+    ...(result.quiet ? { quiet: result.quiet } : {}),
     status: result.timedOut ? "timeout" : result.code === 0 ? "pass" : result.code === null ? "error" : "fail",
     exit: result.code,
     ms: result.ms,
@@ -123,7 +124,7 @@ export function resourceQueue() {
 
 export async function checkTasks(worktree: string, tasks: readonly NewTask[], complete: boolean,
   assignments?: import("./planner.ts").Plan["assignments"], cache = new Map<string, GateRun>(),
-  remember?: (key: string, task: number, gate: number) => void, early?: EarlyGate[], tree?: string) {
+  remember?: (key: string, task: number, gate: number) => void, early?: EarlyGate[], tree?: string, monitor = false) {
   const resources = tasks.map(t => assignments?.find(a => a.id === t.id)?.exclusive);
   const serial = resources.some(keys => !keys);
   const reserve = resourceQueue();
@@ -138,9 +139,10 @@ export async function checkTasks(worktree: string, tasks: readonly NewTask[], co
     if (task.metric) {
       const command = task.metric.command;
       const result = await reserve(!serial ? exclusive : [],
-        () => runShell(command, { cwd: worktree, timeoutMs: DEFAULT_TIMEOUT_MS }), i);
+        () => (monitor && exclusive.includes("idle-host") ? quietShell : runShell)(command, { cwd: worktree, timeoutMs: DEFAULT_TIMEOUT_MS }), i);
       metric = {
-        value: result.timedOut ? null : lastNumber(result.stdout),
+        ...(result.quiet && result.code === null && !result.timedOut ? { invalidTiming: true } : {}),
+        value: result.timedOut || result.quiet && result.code === null ? null : lastNumber(result.stdout),
         timedOut: result.timedOut,
         tail: `${result.stderr}\n${result.stdout}`.trim().slice(-TAIL),
       };
@@ -151,7 +153,7 @@ export async function checkTasks(worktree: string, tasks: readonly NewTask[], co
     if (ran) for (const gate of task.gates) {
       const locks = gate.resources ?? exclusive;
       const key = gateKey(gate) + JSON.stringify([...locks].sort()) + (gate.inputs ? JSON.stringify(gate.inputs) : "");
-      const share = !seen.has(key) && gate.reusable;
+      const share = !locks.includes("idle-host") && !seen.has(key) && gate.reusable;
       seen.add(key);
       const proof = early?.find(e => e.task === task.id && e.run.id === gate.id);
       const verified = share && proof && tree && gate.inputs?.length && proof.key === await inputKey(worktree, tree, gate) ? proof.run : undefined;
@@ -161,7 +163,7 @@ export async function checkTasks(worktree: string, tasks: readonly NewTask[], co
       const started = Date.now();
       const run = prior ? Promise.resolve(prior) : pending || reserve(!serial ? locks : [], async () => {
         const waitMs = Date.now() - started;
-        const result = await runGate(worktree, gate, true);
+        const result = await runGate(worktree, gate, true, monitor && locks.includes("idle-host"));
         return { ...result, waitMs };
       }, i);
       if (share) checked.set(key, run);
