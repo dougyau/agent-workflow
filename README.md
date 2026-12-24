@@ -456,7 +456,9 @@ finish before Ralph asks the user. Global or unsafe stops cannot be deferred.
    increased impact to reopen them. Compliance still checks every requirement.
    It identifies unchanged minor deviations by their position in the saved
    list. New gaps and confirmed major defects go to repair first. When only
-   those deviations remain, choose `replan` to fix them, `accept` with a reason
+   deferred deviations remain, new runs can consult the supervisor once
+   for a repair plan if a cycle remains. Only the user can accept a deviation.
+   If Ralph still needs a decision, choose `replan` to fix them, `accept` with a reason
    for this commit, or `stop`. Accepted gaps stay visible in the final report.
    Older free-text follow-ups alone cannot authorize an exception.
    Include explicit checks for
@@ -476,9 +478,10 @@ The thread checks the source of any claimed approval requirement and
 can replan diagnosis of failed tests without relaxing checks. Ralph snapshots
 declared records from unsuccessful attempts except risk escalations under
 `.ralph/attempt-*/` before restoring the checkout. The usual record size
-limit applies. Ralph can replan a blocked task or retry a verification once
-per category on a commit. If a technical retry fails, the supervisor
-can send a diagnosis to the planner without another automatic retry. Unresolved conflicts,
+limit applies. The supervisor follows the Ralph skill and chooses among
+the actions offered for each incident. After a failed technical retry,
+new runs allow one more decision on that commit. The supervisor can replan
+or retry with fresh evidence. Unresolved conflicts,
 exceptions and uncertain decisions go to **Needs you**. Set `supervise: false`
 for notifications only.
 

@@ -95,7 +95,7 @@ export default workflow(
           repo,
           specId,
           specText,
-          ...(payload.thread && payload.supervise !== false ? { commId: randomUUID() } : {}),
+          ...(payload.thread && payload.supervise !== false ? { commId: randomUUID(), supervisorActions: true } : {}),
           poolId: randomUUID(),
           recoveryWaits: true, adaptiveProbes: true, resourcePhases: true, scopedProbes: true, codegraph: existsSync(join(worktree.path, ".codegraph")),
           supervised: Boolean(payload.thread && payload.supervise !== false),
