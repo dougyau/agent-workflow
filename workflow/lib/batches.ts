@@ -204,11 +204,12 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
       let questionReason = reason;
       if (!incidentKey && !deviations && !pendingQuestion && !deferredTasks.size)
         incidentKey = mode + ":" + head + ":" + B.digest(reason).slice(0, 12);
-      const diagnose = mode === "technical" && incidentKey && retried.delete(incidentKey);
-      if (setup.supervised && payload.thread && incidentKey && (!attempted.has(incidentKey) || diagnose) && !unsafe) {
+      const followUp = mode === "technical" && incidentKey && retried.delete(incidentKey);
+      if (setup.supervised && payload.thread && incidentKey && (!attempted.has(incidentKey) || followUp) && !unsafe) {
         attempted.add(incidentKey);
         const incident = name + "@" + head;
-        const actions = diagnose ? ["replan"] : choices.map(c => c.value).filter(c => c === "retry" || c === "replan");
+        const actions = followUp && !setup.supervisorActions ? ["replan"] :
+          choices.map(c => c.value).filter(c => c === "retry" || c === "replan");
         const reply = yield* call(name + "-supervisor", {
           thread: { threadId: payload.thread }, returns: SupervisorReply, timeout: "5 minutes",
           brief: progress({ kind: "supervise", incident, reason, actions,
@@ -232,7 +233,7 @@ export function batches(payload: typeof RalphPayload.Type, setup: typeof Setup.T
             }
           }
           if (supported(proposal, incident) && proposal.decision !== "human" && actions.includes(proposal.decision)) {
-            if (setup.recoveryWaits && mode === "technical" && proposal.decision === "retry") retried.add(incidentKey);
+            if (!followUp && setup.recoveryWaits && mode === "technical" && proposal.decision === "retry") retried.add(incidentKey);
             yield* resume();
             recovery = { ...proposal, reason: proposal.reason.slice(0, 600), evidence: proposal.evidence.slice(0, 600) };
             if (proposal.decision === "replan") advisory = JSON.stringify(recovery);
@@ -862,7 +863,8 @@ Always report actual unmet obligations and explain why the previous rationale do
         }
         let override: { acceptedBy?: string } = {};
         if (deferred.length && !pending.length) {
-          const answer = yield* decide(key + "-deviations", "Explicit minor deviations still open:\n" + deferred.join("\n"), "deviations");
+          const answer = yield* decide(key + "-deviations", "Explicit minor deviations still open:\n" + deferred.join("\n"),
+            "deviations", setup.supervisorActions && cycle < limit() ? "deviations" : undefined, false);
           if (typeof answer === "string") {
             gaps = deferred;
             if (roundResult) lastFinal = { head, repairs: deferred.join("\n") };

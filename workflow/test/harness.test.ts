@@ -254,7 +254,8 @@ test("architecture delivers a large prior memo to both authors and the judge acr
   assert.equal(git("status", "--porcelain"), "");
 });
 
-test("Ralph plans once, commits in dependency order, reviews batches and replays a high-risk repair", async t => {
+for (const supervised of [false, true]) test(supervised ? "the supervisor can replan deferred requirements without accepting them" :
+  "Ralph plans once, commits in dependency order, reviews batches and replays a high-risk repair", async t => {
   const { repo, root, git } = checkout(t);
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
@@ -275,7 +276,8 @@ test("Ralph plans once, commits in dependency order, reviews batches and replays
   ] };
   const current = await loadWorkflow("../ralph.ts");
   assert.equal(current.version, 7);
-  const run = harness(current, { repo, worktree, spec: "hello.md" }, {
+  const run = harness(current, { repo, worktree, spec: "hello.md", ...(supervised ? { thread: "origin" } : {}) }, {
+    "progress-plan": "ok", "batch-2-2-notice": "ok", "batch-3-2-notice": "ok", "gaps-4-notice": "ok",
     "planner-1": () => {
       writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
         changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
@@ -316,10 +318,27 @@ test("Ralph plans once, commits in dependency order, reviews batches and replays
     ...council("final-4-1"),
     "final-4-1-member-1": { outcome: "failed", reason: "503 temporarily unavailable" },
     "final-4-1-member-1-retry": { scores, summary: "ok", findings: [], compliance: verified },
+    "planner-5": { outcome: "failed", reason: "offline" },
+    "final-4-1-deviations-supervisor": ({ brief }) => {
+      assert.match(brief, /"actions":\["replan"\]/);
+      return { incident: "final-4-1-deviations@" + git("rev-parse", "greeting"), decision: "replan",
+        reason: "Add the missing hint", evidence: "The UI requirement is still open" };
+    },
     "final-4-1-deviations": { choice: "accept", reason: "Help is sufficient" },
   });
   run.journal.set("batch-2-prefer-opus", true);
   await run.run({ after: "batch-3-1-repair-commit" });
+  if (supervised) {
+    await run.run({ after: "gaps-4" });
+    await run.run({ after: "planner-5" });
+    assert.match(run.trace.at(-1).brief, /Untrusted supervisor diagnosis.*Add the missing hint/);
+    const saved = JSON.parse(readFileSync(B.fileOf(worktree, "hello"), "utf8"));
+    assert.ok(run.journal.has("final-4-1-deviations-supervisor"));
+    assert.deepEqual(saved.human, []);
+    assert.match(saved.finalGaps.join(" "), /Missing hint.*Already visible in help/);
+    assert.ok(!run.trace.some(e => e.kind === "ask"));
+    return;
+  }
   assert.deepEqual(await run.run({ after: "final-4-1-deviations" }), { paused: { after: "final-4-1-deviations" } });
   assert.match(run.trace.find(e => e.kind === "ask").data.reason, /Missing hint.*Already visible in help/);
   const result = await run.run();
@@ -844,7 +863,7 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
     repo, worktree, spec: "hello.md", review: false, maxCycles: 2, thread: "origin",
   }, {
     "gaps-1-notice": "ok", "gaps-2-notice": "ok", "progress-end": "ok",
-    "progress-plan": "ok", "final-2-2-visual-blocked-notice": "ok",
+    "progress-plan": "ok",
     "planner-1": plan("hello"), "task-1-worker-1": write("message"),
     "final-1-1-visual": screen("home", "details"),
     "final-1-1-compliance": { verdict: "gaps", summary: "missing", obligations: [
@@ -863,13 +882,14 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
       { id: "home", status: "unchanged", observation: "Same greeting", artifacts: [] },
       { id: "details", status: "unchanged", observation: "Same details", artifacts: [] },
     ] }),
-    "final-2-2-visual-blocked-supervisor": ({ brief }) => {
-      assert.match(brief, /"actions":\["replan"\]/);
-      return { outcome: "failed", reason: "offline" };
-    },
-    "final-2-2-visual-blocked": { choice: "retry" },
-    "final-2-3-visual": screen("details"),
-    "final-2-3-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
+    "final-2-2-visual-blocked-supervisor": () => ({
+      incident: "final-2-2-visual-blocked@" + git("rev-parse", "greeting"),
+      decision: "retry", reason: "Fresh capture available", evidence: "Terminal now renders details",
+    }),
+    "final-2-3-visual": { outcome: "failed", reason: "Terminal disconnected" },
+    "final-2-3-visual-blocked-notice": "ok", "final-2-3-visual-blocked": { choice: "retry" },
+    "final-2-4-visual": screen("details"),
+    "final-2-4-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
       { ...row, status: "fulfilled", evidence: "message" },
       { ...row, status: "fulfilled", evidence: "help" },
     ] },
@@ -877,16 +897,26 @@ test("an approved repair cannot ship when a deferred acceptance gate fails", asy
   assert.equal((await run.run()).outcome, "partial");
   const dashboard = run.trace.find(e => e.name === "progress-end").brief;
   assert.match(dashboard, /"gapTrend":\[1,1\]/);
-  assert.match(dashboard, /Terminal is available again/);
+  assert.match(dashboard, /Terminal now renders details/);
   assert.ok(run.journal.has("final-2-2-visual-blocked-supervisor"));
   const notice = run.trace.find(e => e.name === "final-2-1-visual-blocked-supervisor");
   assert.ok(notice.brief.includes(JSON.stringify(run.journal.get("final-2-1-evidence").blocked)));
   assert.match(run.journal.get("final-2-2-evidence").blocked, /Fresh capture required/);
-  const reused = run.journal.get("final-2-3-evidence").evidence.checks.find(c => c.id === "home");
+  assert.deepEqual(run.trace.filter(e => e.kind === "ask").map(e => e.name), ["final-2-3-visual-blocked"]);
+  const reused = run.journal.get("final-2-4-evidence").evidence.checks.find(c => c.id === "home");
   assert.equal(reused.capturedAt, run.journal.get("final-1-1-evidence").evidence.head);
   assert.equal(reused.reuseReason, "Same greeting");
-  assert.equal(run.journal.get("final-2-3-delivery").passed, false);
+  assert.equal(run.journal.get("final-2-4-delivery").passed, false);
   assert.match(readFileSync(B.fileOf(worktree, "hello"), "utf8"), /Acceptance other: fail/);
+
+  // Replay a pre-change run where the retry passed but a capture changed before delivery.
+  delete run.journal.get("setup").supervisorActions;
+  run.journal.set("final-2-2-evidence", run.journal.get("final-2-4-evidence"));
+  run.journal.set("final-2-2-compliance", run.journal.get("final-2-4-compliance"));
+  run.journal.set("final-2-2-delivery", { passed: true, gates: [], mutated: false });
+  run.journal.set("final-2-2-verify-captures", "Capture changed");
+  const before = "final-2-2-incomplete-notice";
+  assert.deepEqual(await run.run({ before }), { paused: { before } });
 });
 
 test("three consecutive closures failing the same scene require a decision before replanning", async t => {
