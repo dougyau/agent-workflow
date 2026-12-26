@@ -317,7 +317,8 @@ async function stage({ name, worktree, root, head, ids, answers, early }: Prepar
     files.forEach(f => touched.add(f));
     if (evidence?.length) (result.evidence ??= []).push({ cwd, paths: evidence });
     result.ids.push(id);
-    result.reports.push(report);
+    // T3 can decode absent optional agent fields as undefined. Stage journals require JSON.
+    result.reports.push(JSON.parse(JSON.stringify(report)));
   }
   result.tree = await mustRun("env", [...index, "write-tree"], opts);
   return result;
@@ -328,12 +329,16 @@ function assembled(batch: Prepared): Wave | undefined {
   const { base, staged, head, answers, ids, name } = batch;
   if (!base || !staged) return;
   const result: Wave = { head, tree: base, ids: [], reports: [], serial: [], escalated: [], early: [], evidence: [] };
+  const seen = new Set([base]);
   const pending = staged.filter(s => s && s.before !== s.tree);
   while (pending.length) {
     const index = pending.findIndex(s => s.before === result.tree);
     if (index < 0) return;
     result.tree = pending.splice(index, 1)[0].tree;
+    seen.add(result.tree);
   }
+  // A retry can see its own unjournaled patch as a conflict. Restage from HEAD.
+  if (staged.some(s => s?.before && !seen.has(s.before))) return;
   for (const [i, answer] of answers.entries()) {
     if (answer.outcome === "failed" && name.endsWith("-ahead")) continue;
     if (answer.outcome === "done" && answer.value.status === "escalate") result.escalated.push(ids[i]);
