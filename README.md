@@ -503,7 +503,8 @@ opens **Needs you** with the failure and offers retry or stop. The decision
 remains visible even if the thread notification fails. If T3 itself pauses
 the workflow, the supervisor cannot act inside the paused run. Check the
 journal and follow the [recovery procedure](skills/ralph/SKILL.md#paused-runs)
-from the originating thread.
+from the originating thread. You can request [scheduled pause checks](skills/ralph/SKILL.md#independent-pause-checks)
+there. Each check uses a supervisor turn, by default every ten minutes.
 
 #### Steering supervised runs
 

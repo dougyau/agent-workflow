@@ -1114,6 +1114,13 @@ test("a task rechecks the same condition after changing state even with a peer",
 });
 
 test("v7 integrates three independent edits once, prioritizes the critical path and shares exact gates across replay", async t => {
+  // T3 decodes a journaled null probe as an own undefined property on resume.
+  const agent = T3.agent.try;
+  t.mock.method(T3.agent, "try", (name, options) => effect(async context => {
+    const answer = await agent(name, options).run(context);
+    if (name === "wave-1-probe-2-1-resume") answer.value.probe = undefined;
+    return answer;
+  }));
   const { root, repo, git } = checkout(t);
   const module = join(root, "dependency");
   git("clone", "-q", repo, module);
@@ -1220,7 +1227,7 @@ test("v7 integrates three independent edits once, prioritizes the critical path 
   assert.equal(measure({ version: 7, runId: "wave", entries: run.trace }).batches!.committedTasks, 4);
 });
 
-for (const scenario of ["priority", "conflict", "fallback hold", "deferred replan", "supervisor replan", "dirty module", "module mutation", "gate mutation", "host noise", "failed gate", "ahead", "repaired", "collision", "local decision", "gate removal", "unsafe", "unsafe complete", "unsafe repair", "unsafe handoff"]) {
+for (const scenario of ["stage replay", "priority", "conflict", "fallback hold", "deferred replan", "supervisor replan", "dirty module", "module mutation", "gate mutation", "host noise", "failed gate", "ahead", "repaired", "collision", "local decision", "gate removal", "unsafe", "unsafe complete", "unsafe repair", "unsafe handoff"]) {
   test("v7 isolates work and preserves the verification boundary: " + scenario, async t => {
     const { root, repo, git } = checkout(t);
     const worktree = join(root, "linked");
@@ -1317,6 +1324,16 @@ for (const scenario of ["priority", "conflict", "fallback hold", "deferred repla
     }, true);
     run.journal.set("wave-1-capacity", 2);
     run.journal.set("batch-1-1-ahead-capacity", 2);
+    if (scenario === "stage replay") {
+      await run.run({ before: "wave-1-combine" });
+      // Lose only the last stage record after Git applied both patches.
+      const first = run.journal.get("wave-1-worker-1-stage").value;
+      const second = run.journal.get("wave-1-worker-2-stage").value;
+      run.journal.delete(first.before === second.tree ? "wave-1-worker-1-stage" : "wave-1-worker-2-stage");
+      await run.run({ after: "wave-1-combine" });
+      assert.deepEqual(run.journal.get("wave-1-combine").ids, ids);
+      return;
+    }
     if (scenario === "priority") {
       await run.run({ after: "task-1-commit" });
       const command = { run: run.journal.get("setup").commId, id: "order", action: "prioritize", task: "second" };
