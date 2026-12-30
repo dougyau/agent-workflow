@@ -137,20 +137,6 @@ export const uncommitTo = async (cwd: string, branch: string, sha: string) => {
 };
 
 /**
- * The parent of the oldest commit on HEAD that ralph made for `specId`, if any. Only commits from before
- * the backlog kept its base carry this subject; it recovers the base of such a backlog.
- */
-export const ralphBase = async (cwd: string, specId: string) => {
-  const subject = `ralph(${specId}): `;
-  const oldest = (await git(cwd, "log", "--topo-order", "--fixed-strings", `--grep=${subject}`, "--format=%H%x00%s"))
-    .split("\n")
-    .map((line) => line.split("\0"))
-    .filter(([, title]) => title?.startsWith(subject))
-    .at(-1)?.[0];
-  return oldest === undefined ? undefined : git(cwd, "rev-parse", `${oldest}^`);
-};
-
-/**
  * The checked-out branch's full name without `refs/heads/`, or "HEAD" when detached. Never an
  * abbreviation, which a tag of the same name would make ambiguous.
  */

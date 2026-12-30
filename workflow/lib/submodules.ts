@@ -8,8 +8,12 @@ const exists = (path: string) => stat(path).then(() => true, error => {
   throw error;
 });
 
+// Apple Git 2.39 lacks --no-lazy-fetch. Restrict local probes even when it ignores GIT_NO_LAZY_FETCH.
+const localGit = ["GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=" +
+  ((process.env.GIT_ALLOW_PROTOCOL ?? "file").split(":").includes("file") ? "file" : ""), "git"];
+
 const git = (cwd: string, ...args: string[]) =>
-  mustRun("git", ["--no-lazy-fetch", "-c", "core.hooksPath=/dev/null", ...args],
+  mustRun("env", [...localGit, "-c", "core.hooksPath=/dev/null", ...args],
     { cwd, timeoutMs: 120_000, maxOutput: Infinity });
 
 async function cloneFiles(source: string, dest: string, sha: string) {
@@ -43,7 +47,7 @@ export async function prepareModules(run: string, worker: string, required: read
     let local: string | undefined;
     for (const candidate of [...sources, cache]) {
       if (!await exists(join(candidate, candidate === cache ? "HEAD" : ".git"))) continue;
-      if ((await runCommand("git", ["--no-lazy-fetch", "-C", candidate, "cat-file", "-e", sha + "^{commit}"],
+      if ((await runCommand("env", [...localGit, "-C", candidate, "cat-file", "-e", sha + "^{commit}"],
         { cwd: run, timeoutMs: 30_000 })).code === 0) {
         local = candidate;
         break;
@@ -55,7 +59,8 @@ export async function prepareModules(run: string, worker: string, required: read
       await git(dest, "read-tree", sha);
       if (local === cache || !await cloneFiles(local, dest, sha)) await git(dest, "reset", "--hard", sha);
     } else if (requested) {
-      await git(worker, "--literal-pathspecs", "submodule", "update", "--init", "--checkout", "--depth", "1", "--", path);
+      await mustRun("git", ["-c", "core.hooksPath=/dev/null", "--literal-pathspecs", "submodule", "update",
+        "--init", "--checkout", "--depth", "1", "--", path], { cwd: worker, timeoutMs: 120_000 });
     } else continue;
     if (await git(dest, "rev-parse", "HEAD") !== sha ||
         await git(dest, "status", "--porcelain", "-uall", "--ignore-submodules=none")) {

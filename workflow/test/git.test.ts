@@ -17,7 +17,6 @@ import {
   IGNORED_CHANGED_MAX,
   IGNORED_LIST_MAX,
   ignoredChanges,
-  ralphBase,
   resetToHead,
   status,
   uncommitTo,
@@ -195,29 +194,4 @@ test("a timed-out command leaves nothing behind that ignores SIGTERM and writes 
   await runShell(`(trap '' TERM; sleep 0.5; touch late) >/dev/null 2>&1 & wait`, { cwd: scratch, timeoutMs: 200 });
   await new Promise((done) => setTimeout(done, 900));
   assert.equal(existsSync(marker), false);
-});
-
-test("ralphBase finds where ralph's commits for a spec began, past commits that are not its own", async () => {
-  const dir = repo();
-  gitIn(dir, "add", ".gitignore");
-  gitIn(dir, "commit", "--quiet", "-m", "base");
-  assert.equal(await ralphBase(dir, "s"), undefined);
-  const base = await headSha(dir);
-  for (const [file, message] of [["a", "ralph(s): a Add a"], ["x", "someone else"], ["b", "ralph(s): b Add b"], ["c", "ralph(other): c"]]) {
-    write(dir, file);
-    gitIn(dir, "add", file);
-    gitIn(dir, "commit", "--quiet", "-m", message);
-  }
-  assert.equal(await ralphBase(dir, "s"), base);
-
-  const sha256 = mkdtempSync(join(scratch, "sha256-"));
-  execFileSync("git", ["init", "--quiet", "--object-format=sha256", sha256]);
-  write(sha256, "a");
-  gitIn(sha256, "add", "a");
-  gitIn(sha256, "commit", "--quiet", "-m", "base");
-  const base256 = await headSha(sha256);
-  write(sha256, "b");
-  gitIn(sha256, "add", "b");
-  gitIn(sha256, "commit", "--quiet", "-m", "ralph(s): b Add b");
-  assert.equal(await ralphBase(sha256, "s"), base256);
 });

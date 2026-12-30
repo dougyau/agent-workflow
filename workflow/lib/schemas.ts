@@ -23,7 +23,7 @@ const payloadFields = {
    * worktree). Default: a new worktree on branch ralph/<spec-id>.
    */
   worktree: Schema.optional(Schema.String),
-  /** A fixed limit of cycles for this run. Default: 2 per task in the backlog, plus 3, recounted each cycle. */
+  /** A fixed limit of cycles for this run. Default: 2 per initial task plus 3. */
   maxCycles: Schema.optional(Schema.Number),
   /** Worker attempts per cycle on the selected task. */
   maxAttempts: Schema.optional(Schema.Number),
@@ -32,9 +32,9 @@ const payloadFields = {
   compliance: Schema.optional(Model),
   /** Enable council review. Defaults to true. */
   review: Schema.optional(Schema.Boolean),
-  /** Council repair limit per batch. */
+  /** Closure repairs, capped at two across resumes. */
   maxRepairs: Schema.optional(Schema.Number),
-  /** Notes for the dispatcher and workers, as if a person had answered them (host facts, rulings). */
+  /** Advisory context, never authorization. */
   notes: Schema.optional(Schema.Array(Schema.String)),
   /**
    * The thread that started the run (its T3CODE_THREAD_ID). It gets each cycle's result, each
@@ -47,7 +47,6 @@ const payloadFields = {
 
 export const RalphPayload = Schema.Struct({
   ...payloadFields,
-  providerPrompts: Schema.optional(Schema.Boolean),
 });
 
 export const Gate = Schema.Struct({
@@ -96,7 +95,6 @@ export const Change = Schema.Union([
 export const Selection = Schema.Struct({
   changes: Schema.Array(Change),
   acceptance: Schema.NullOr(Schema.Array(Gate)),
-  guide: Schema.NullOr(Schema.String),
   records: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
   reason: Schema.String,
 });
@@ -138,7 +136,6 @@ export const Setup = Schema.Struct({
   recoveryWaits: Schema.optional(Schema.Boolean),
   adaptiveProbes: Schema.optional(Schema.Boolean),
   resourcePhases: Schema.optional(Schema.Boolean),
-  scopedProbes: Schema.optional(Schema.Boolean),
   codegraph: Schema.optional(Schema.Boolean),
   poolId: Schema.String,
   commId: Schema.optional(Schema.String),
@@ -161,18 +158,9 @@ export const ReviewSettings = Schema.Struct({
   threshold: Schema.Number,
 });
 
-/** What the `models` step of ralph resolves, including the council it reviews each task with. */
-const modelFields = {
-  dispatcher: Model,
-  worker: Model,
-  compliance: Model,
-  review: ReviewSettings,
-};
 export const RalphModels = Schema.Struct({
-  ...modelFields,
-  adaptive: Schema.Boolean,
-  taskFallback: Schema.optional(Model),
-  final: ReviewSettings,
+  dispatcher: Model, worker: Model, adaptive: Schema.Boolean,
+  compliance: Model, correctness: Model, simplicity: Model, synthesizer: Model,
 });
 
 /** What the compliance agent returns: every obligation of the spec, and whether it is met. */
@@ -183,8 +171,6 @@ export const Compliance = Schema.Struct({
       source: Schema.String,
       status: Schema.Literals(["fulfilled", "gap", "not-applicable"]),
       evidence: Schema.String,
-      planRefs: Schema.Array(Schema.Number),
-      unchangedMinor: Schema.optional(Schema.NullOr(Schema.Number)),
     }),
   ),
   verdict: Schema.Literals(["fulfilled", "gaps", "blocked"]),

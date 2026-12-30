@@ -1,17 +1,28 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { Gate, GateRun, NewTask } from "../lib/backlog.ts";
-import { checkTasks, inputKey, runAcceptance } from "../lib/gates.ts";
+import { checkTasks, inputKey, runAcceptance, runGate } from "../lib/gates.ts";
 
 function scratch(t: TestContext) {
   const cwd = mkdtempSync(join(tmpdir(), "ralph-checks-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   return cwd;
 }
+
+test("gate writes stay in the checkout and cannot change git metadata or a sibling via a link", async t => {
+  const root = scratch(t), sibling = scratch(t);
+  symlinkSync(sibling, join(root, "other"));
+  writeFileSync(join(root, ".git"), "gitdir: elsewhere");
+  const gate = await runGate(root, { id: "scope", command:
+    'touch local && ! touch other/leak && ! echo changed > .git' });
+  assert.equal(gate.status, "pass", gate.tail);
+  assert.ok(existsSync(join(root, "local")));
+  assert.ok(!existsSync(join(sibling, "leak")));
+});
 
 const task = (id: string, gates: Gate[]): NewTask => ({
   id, gates, title: id, goal: id, expectedResult: id, metric: null, dependsOn: [], specRefs: [id],

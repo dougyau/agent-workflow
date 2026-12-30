@@ -12,25 +12,6 @@ type Provider = {
   };
 };
 
-export function preferOpus(providers: Provider[], now = Date.now()) {
-  function remaining(instanceId: string, weekly: string, ids: string[]) {
-    const limits = providers.find(p => p.instanceId === instanceId)?.usageLimits;
-    if (!limits || limits.unavailable || !Array.isArray(limits.windows)) return;
-    const age = now - Date.parse(limits.checkedAt);
-    if (!(age >= 0 && age <= 20 * 60_000)) return;
-    const windows = limits.windows.filter(w => ids.includes(w.id));
-    if (!windows.some(w => w.id === weekly)) return;
-    for (const w of windows) {
-      if (!Number.isFinite(w.usedPercent) || w.usedPercent < 0 || w.usedPercent > 100 ||
-          (w.resetsAt != null && !(Date.parse(w.resetsAt) > now))) return;
-    }
-    return 100 - Math.max(...windows.map(w => w.usedPercent));
-  }
-  const neon = remaining("antigravity", "gemini-weekly", ["gemini-weekly", "gemini-5h"]);
-  const opus = remaining("claudeAgent", "seven_day", ["seven_day", "five_hour", "seven_day_opus"]);
-  return neon !== undefined && neon < 50 && opus !== undefined && opus > neon;
-}
-
 // Stock T3 v0.1.17. Keep the bearer, one-use ticket and full server config outside the journal.
 async function providers(origin: string, token: string): Promise<Provider[]> {
   const response = await fetch(origin + "/api/auth/websocket-ticket/rpc", {
@@ -83,10 +64,6 @@ async function quotas() {
   }
 }
 
-export async function useOpus() {
-  return preferOpus(await quotas());
-}
-
 export function quotaBudget(usage: Provider["usageLimits"], now = Date.now()) {
   const age = now - Date.parse(usage?.checkedAt ?? "");
   const windows = Array.isArray(usage?.windows) && usage.windows.filter(w =>
@@ -102,17 +79,13 @@ export async function diskSlots(cwd: string) {
   return Math.floor(disk.bavail * disk.bsize / 2 ** 30);
 }
 
-export async function capacity(cwd: string, provider: string, max = 3) {
+export async function capacity(cwd: string, provider: string) {
+  const max = 6;
   const cpus = availableParallelism();
   const limits = { max, cpu: Math.floor(cpus / 2), memory: Math.floor(freemem() / 2 ** 30),
-    disk: await diskSlots(cwd), load: loadavg()[0] > cpus ? (max === 3 ? 1 : 2) : max };
+    disk: await diskSlots(cwd), load: loadavg()[0] > cpus ? 2 : max };
   const slots = Math.min(...Object.values(limits));
   const quota = slots > 1 ? quotaBudget((await quotas()).find(p => p.instanceId === provider)?.usageLimits) : null;
   const limit = Math.max(1, Math.min(slots, quota?.limit ?? max));
   return { limit, limits, quota };
-}
-
-// Earlier v7 journals stored only the numeric limit.
-export function slotsOf(budget: number | Awaited<ReturnType<typeof capacity>>) {
-  return typeof budget === "number" ? budget : budget.limit;
 }

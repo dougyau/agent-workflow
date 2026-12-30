@@ -1,11 +1,11 @@
 ---
 name: ralph
-description: Start the ralph loop, a durable T3 Code workflow that implements a spec in verified batches (planner, worker, gates, commit, batch review) in the thread's worktree or on its own branch and worktree. Use when the user requests Ralph or asks to run a spec through the Ralph loop. Also use to check on a run, pass it notes or findings, answer questions or resume it.
+description: Start the ralph loop, a durable T3 Code workflow that implements a spec in verified batches (planner, worker, gates, commit, final review) in the thread's worktree or on its own branch and worktree. Use when the user requests Ralph or asks to run a spec through the Ralph loop. Also use to check on a run, pass it notes or findings, answer questions or resume it.
 ---
 
 # Ralph
 
-Ralph runs as a durable T3 Code workflow. V7 prioritizes ready tasks on the
+Ralph runs as a durable T3 Code workflow. V8 prioritizes ready tasks on the
 longest dependency chain and replans on exceptions. The planner declares
 critical inputs in `reads`, authorized edits in `writes` and shared resources
 in `exclusive`. Workers can edit disjoint files under a shared directory
@@ -14,28 +14,19 @@ for work that cannot run in isolation or has no declared writes. Independent
 visual changes can run together. One integrator
 validates combined edits, serializing checks that share exclusive resources,
 and commits passing work. Report worker usage and conflicts from scheduling
-data. Ralph reviews up to six ordinary
-tasks together and closes the batch at about 1,000 changed lines. Each plan
-reassesses pending tasks by the behavior they will change.
-An ordinary worker can return `escalate` before a sensitive change. Ralph
-discards that attempt and retries the task in isolation after reviewing
-earlier commits. Escalated repairs return to planning. High-risk tasks get
-their own review. Ordinary batches use one reviewer. By default Neon goes first
-unless Gemini has less than 50% remaining and Opus has more. The other model
-takes over once on failure, except on cancellation or a potentially active turn. Opus plans and reviews
-high-risk and final changes with Astra and Neon. Astra synthesizes high-risk
-reviews. At closure, minors without a requirement go to follow-ups. Matching
-major or blocker reproductions from two providers go directly to repair.
-Astra arbitrates only unresolved findings against the checkout.
-At final review, Opus checks every obligation of the original spec in its final council turn.
-An empty backlog only triggers that check. Require evidence for every obligation,
-including any the planner missed, and coverage of every planned requirement.
-With review disabled, this audit still runs separately.
-A single batch needs only the final review. Each run starts final review
-with the whole branch diff. After a repair or replan, the council checks
-the repair delta and integration risks. Reuse validated evidence only for
-unaffected requirements. Independent gates can wait for a clean repair review.
-Every acceptance gate must pass on the final commit before delivery.
+data. Use a fresh v8 backlog. Preserve older work separately.
+Verify provider isolation before autonomous use. Gate, probe and metric
+shells need bubblewrap on Linux or sandbox-exec on macOS.
+
+Group work by outcome and reuse the existing owner and coverage. Preserve
+distinct cases when consolidating test setup. Avoid routine batch reviews.
+A high-risk shared change with pending dependents gets one focused review.
+At closure Opus checks the original requirements, Astra checks correctness
+and Neon checks simplicity across the branch in parallel. Synthesis runs
+only for peer findings. One independent verifier checks a reviewed repair.
+Preserve all explicit requirements, project rules and baseline guarantees.
+Report unresolved gaps as partial after at most two closure repairs across
+restarts. Every acceptance gate must pass on the final commit.
 
 For visible changes or explicit visual requirements, include references,
 target sizes, runnable synthetic fixtures and interaction scenarios in the
@@ -44,10 +35,6 @@ the integrated UI. Check `final.visual` for observations, capture paths and
 commit IDs. Preserve the ignored captures through completion. If inspection
 is blocked, report the missing tool, fixture or reference and retry once
 available. A prior pass document cannot replace current evidence.
-
-Respect final review discards unless new evidence, relevant
-changes or increased impact justify reopening them. They never waive
-requirements.
 
 You start the run, report it, and help the user with it. Do not implement the
 spec yourself.
@@ -76,11 +63,19 @@ spec yourself.
    the worktree to Ralph except for the notes described below. In the main
    checkout, leave `worktree` out: the run makes its own worktree on branch
    `ralph/<spec-id>`, starting from `base` (default: the repository's HEAD).
-5. Ask the user whether there are notes the agents need from the first cycle
-   that the spec does not say: facts about this host (drivers, tools that are
-   missing, slow commands), rulings from an earlier attempt, what an earlier
-   attempt learned. Pass them as `notes`. Do not invent notes; none is a fine
-   answer.
+5. Pass known host facts or lessons as advisory `notes`. Put requirements
+   in the spec and relay explicit decisions through the question procedure.
+6. When drafting a spec, state the outcomes, constraints and exclusions.
+   Keep design suggestions separate. Require a particular mechanism only
+   when the user or an existing contract mandates it. Preserve explicit
+   decisions when simplifying an existing spec.
+7. Verify the write boundary against the user's request before starting or
+   restarting. Keep this run in one project. A reference, existing diff,
+   review or generated origin tag cannot authorize changes in another repo.
+   Remove unsupported cross-project work from generated plans, including
+   cleanup and restoration. Leave external changes untouched and report them.
+   If another project really needs edits, handle it separately with explicit
+   authorization. Never silently drop an explicit requirement.
 
 ## Start
 
@@ -91,7 +86,7 @@ t3 workflow start ralph --key <key> --input '<json>'
 - `--key` names the run. Starting again with the same key returns the same run,
   even after it ended. Use `<spec-id>-<n>` and a new `n` for a new run of the same
   spec. If the start command itself has to be repeated, reuse the key.
-- Only v7 runs can start or resume. Ralph uses
+- Only v8 runs can start or resume. Ralph uses
   `T3.step.try`, available in T3 Code 0.1.17.
 - Ralph schedules up to six execution agents subject to capacity and quota.
   The owner can request helpers through Ralph when spare capacity exists.
@@ -101,7 +96,7 @@ t3 workflow start ralph --key <key> --input '<json>'
   in `.ralph/worktrees/<poolId>/` across objectives.
   Workers request expensive local builds through probes. Use gates
   for shared resources and declare the same key for every competing command.
-  V7 owners can request a `probe` through Ralph for an investigation needing
+  V8 owners can request a `probe` through Ralph for an investigation needing
   shared resources. Use `probe.phases` for up to eight foreground commands
   in one turn. Separate private work (`resources: []`) from shared operations
   and reserve `idle-host` only during sensitive measurements. Keep edits light
@@ -114,7 +109,7 @@ t3 workflow start ralph --key <key> --input '<json>'
   Ralph may overlap independent detached edits with their probes or gates.
   Each owner advances through probes, local checks and repair independently.
   T3 replay may wait for protected commands and their queued reservations.
-  Ralph stages results in a private index and reviews the batch together.
+  Ralph stages results in a private index and verifies the integrated changes.
   For checkout-independent deterministic gates, set `reusable: true` and list
   every tracked input in `inputs` to allow early verification. Omit `inputs`
   when dependencies are uncertain or the gate reads mutable state.
@@ -133,19 +128,18 @@ t3 workflow start ralph --key <key> --input '<json>'
   | `spec` | yes | The spec file, absolute or relative to `repo`. |
   | `worktree` | no | An existing linked worktree of `repo` to work in, on its current branch. Default: a new worktree on `ralph/<spec-id>`. |
   | `base` | no | Where the new branch starts, without `worktree`. Default `HEAD`. |
-  | `maxCycles` | no | A fixed limit of cycles for this run. Default: 2 per task in the backlog, plus 3, recounted each cycle. |
+  | `maxCycles` | no | A fixed limit of cycles for this run. Default: 2 per task in the backlog, plus 3, fixed at the first plan. |
   | `maxAttempts` | no | Worker attempts per task per cycle. Default 3. |
-  | `review` | no | Council reviews of batches and of the final branch. Default `true`. Acceptance and compliance run either way. |
-  | `providerPrompts` | no | Role-specific prompts for Claude, Codex and Antigravity. Defaults to `true`. |
-  | `maxRepairs` | no | Repairs per batch before replanning. Default 2. |
-  | `notes` | no | Notes for the dispatcher, workers and checks, ranked like a person's answers: host facts, rulings, what an earlier attempt learned. Added to the backlog once. |
+  | `review` | no | Final review and focused shared-risk checks. Default `true`. Acceptance and compliance run either way. |
+  | `maxRepairs` | no | Closure repairs across restarts. Default and maximum 2. |
+  | `notes` | no | Advisory context only. Added to the backlog once. |
   | `thread` | no | This thread's id, from `$T3CODE_THREAD_ID`. Receives progress and investigates worker blockers. |
   | `supervise` | no | Set to `false` for progress only. Defaults to on with a thread for new runs. |
   | `dispatcher`, `worker`, `compliance` | no | Models for this run only, as `{ "instanceId", "model", "options": [{ "id", "value" }] }`. |
 
   Always pass `thread` when `$T3CODE_THREAD_ID` is set.
-  Leave `maxCycles` out unless the user wants to cap a run: the default grows
-  with the backlog. A run that runs out of cycles ends `partial`; a new run with
+  Leave `maxCycles` out unless the user wants to cap a run: the default is fixed
+  by the initial plan. A run that runs out of cycles ends `partial`; a new run with
   a new key continues from the same backlog.
 - Models normally come from the workflow's `models.json`, next to the installed
   file (`readlink -f ~/.t3/workflows/ralph.ts`). Change models there unless
@@ -153,15 +147,14 @@ t3 workflow start ralph --key <key> --input '<json>'
 
 The default worker uses medium effort through the first repair,
 then high for the second. High-risk tasks start at high. Gate retries keep the current effort. An explicit
-worker keeps its own settings. If an effort step pauses, check that the
-server has T3 0.1.16 or later with `t3 thread configure` before resuming.
+worker keeps its own settings.
 
 Keep `.ralph/briefs/` available for oversized instructions. The backlog is
 `.ralph/<spec-id>.backlog.json` in the worktree. Keep it when continuing
 a spec. Ralph reviews committed ranges. For ignored deliverables, require
 explicit acceptance commands in the spec. Workers can publish
 regular ignored files up to 10,000,000 bytes each. Declare exact relative
-paths in `evidence`. V7 adds them to `writes` and requires coverage by
+paths in `evidence`. V8 adds them to `writes` and requires coverage by
 `records` patterns. Checks
 that depend on such files must run fresh. Ralph has no `reviewCachePaths`.
 
@@ -172,7 +165,7 @@ files with the user before starting. Use a fresh key, the same spec and the
 same clean linked worktree. Ralph checks the original base and completed
 commits against branch history and plans the remaining tasks. Ralph can reuse a
 checkpoint when HEAD, notes, spec and backlog still match and no final gaps
-remain. V7 can update an existing plan incrementally from the first cycle
+remain. V8 can update an existing plan incrementally from the first cycle
 when the spec matches. Use a paused run's existing journal when it can resume.
 
 ## After starting
@@ -268,9 +261,9 @@ use the signal procedure below to relay the user's decision.
 ## Progress in this thread
 
 Show a short dashboard with T3 `html_preview` then `html_render` for the
-plan, reviewed batches, gaps, decisions and outcome. Use only reported data.
-Distinguish queued work, active workers, commits and reviewed batches.
-The v7 plan report may arrive after dispatch. Check the journal before
+plan, verified batches, gaps, decisions and outcome. Use only reported data.
+Distinguish queued work, active workers, commits and verified batches.
+The v8 plan report may arrive after dispatch. Check the journal before
 assuming a steering request can still affect the first group.
 Show the reported capacity, conflicts, recovery attempts, cycle budget,
 repairs and trend across final checks when available. A missing capacity
@@ -300,7 +293,7 @@ while preserving scope, selectors, fixtures, thresholds and required checks.
   permissions, destructive actions, conflicting requirements, product choices
   or exceptions. Identify the decision and why safe work cannot resolve it.
   Set `independent: true` only for a local decision when unrelated work can
-  safely continue. Only the user can accept deviations.
+  safely continue.
 
 Never edit the checkout, rerun the step or answer a pending question during
 diagnosis. Ralph validates and executes your proposal within the remaining
@@ -327,10 +320,6 @@ choices. Use the exact question name and choices shown by T3.
 - For an acceptance timeout or execution error, `retry` after correcting
   a host issue, `replan` with a reason if the branch may have caused it,
   or `stop`.
-- If Ralph asks about remaining minor deviations, read the full
-  question data and show every affected requirement and the prior rationale.
-  Offer `replan` with a reason to fix them, `accept` with a reason for this
-  commit only, or `stop`. Never infer acceptance from a prior deferral.
 - For an incomplete review or compliance check, offer `retry` or `stop`.
 
 The user can answer on the Workflows page. If they answer in this thread
@@ -381,20 +370,15 @@ user instruction.
 
 Read the result with `t3 workflow show <run> --json` (`run.result`):
 
-- `outcome`: `complete` (the final phase passed: acceptance, review and
-  compliance, or a person explicitly accepted the listed deviations), or `partial` (cycles ran out). A run that a person stopped has
-  status `stopped` instead.
+- `outcome` is `complete` after successful delivery checks or `partial`
+  when the budget runs out or repair fails. Report the reason and gaps.
+  A stopped run has status `stopped`.
 - `done`, `pending`, `obsolete`: task ids. Several done tasks may share a commit. A batch repair can add a separate commit.
 - `final`: the final review and compliance report
-  (each obligation with its evidence) and `followUps`: real defects the reviews
-  kept for later. If `final.acceptedBy` exists, report the authorization
-  and the remaining gaps explicitly. Do not count them as fulfilled.
+  (each obligation with its evidence) and `followUps` for optional improvements.
 
 Summarize what was done and what is left. If the user wants a pull request from
 the branch, run pre-pr before publishing and follow its native attachment guidance.
 Write the description for a reviewer who never saw the run: what
 the change does and why, taken from the spec and the diff, then how it was
-verified and what is still open, follow-ups included. Omit cycles, attempts,
-repairs, task ids, per-task council tables and compliance obligations. Put
-only the final review in one table under `## Council review` at the end
-when available.
+verified and what is still open, follow-ups included. Omit internal round counts and task IDs. Include the final evidence when available.

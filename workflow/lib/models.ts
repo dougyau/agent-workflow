@@ -43,9 +43,8 @@ export interface ModelsFile {
   readonly ralph?: {
     readonly dispatcher?: ModelChoice;
     readonly worker?: ModelChoice;
-    readonly taskMembers?: ReadonlyArray<ModelChoice>;
-    readonly taskFallback?: ModelChoice;
-    readonly taskSynthesizer?: ModelChoice;
+    readonly correctness?: ModelChoice;
+    readonly simplicity?: ModelChoice;
     readonly adaptiveWorker?: boolean;
     /** Checks the finished branch against every obligation of the spec. */
     readonly compliance?: ModelChoice;
@@ -97,25 +96,12 @@ const roles = (file: ModelsFile, payload: RalphOverrides) => {
   };
 };
 
-export const canBalance = (members: readonly ModelChoice[], fallback?: ModelChoice) =>
-  members.length === 1 && members[0].instanceId === NEON.instanceId && members[0].model === NEON.model &&
-  // In-flight runs replay the fallback recorded at startup.
-  fallback?.instanceId === OPUS.instanceId && (fallback.model === OPUS.model || fallback.model === "claude-opus-5-5");
-
-export const ralphModels = (file: ModelsFile, payload: RalphOverrides) => {
-  const review = reviewSettings(file, {});
-  const members = file.ralph?.taskMembers ?? [NEON];
-  return {
-    ...roles(file, payload),
-    taskFallback: file.ralph?.taskFallback ?? OPUS,
-    review: {
-      members,
-      synthesizer: members.length === 1 ? null : file.ralph?.taskSynthesizer ?? OPUS,
-      threshold: review.threshold,
-    },
-    final: { ...review, synthesizer: review.synthesizer ?? ASTRA_REVIEW },
-  };
-};
+export const ralphModels = (file: ModelsFile, payload: RalphOverrides) => ({
+  ...roles(file, payload),
+  correctness: file.ralph?.correctness ?? ASTRA_REVIEW,
+  simplicity: file.ralph?.simplicity ?? NEON,
+  synthesizer: file.review?.synthesizer ?? ASTRA_REVIEW,
+});
 
 export const reviewSettings = (
   file: ModelsFile,

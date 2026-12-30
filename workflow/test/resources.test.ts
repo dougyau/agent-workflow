@@ -22,7 +22,7 @@ test("Ralph serializes conflicting probes, resumes the right owner and never rep
   ];
   const ids = probes.map((_, i) => String(i));
   const assignments = ids.map(id => ({ id, exclusive: ["gpu", "db"] }));
-  const input = { scopedProbes: true, worktree: join(root, "main"), backlog: { plan: { assignments } } } as unknown as Input;
+  const input = { worktree: join(root, "main"), backlog: { plan: { assignments } } } as unknown as Input;
   const script = {};
   const answers = probes.map(([key, command], i) => {
     mkdirSync(join(root, String(i)));
@@ -49,7 +49,7 @@ test("a serial owner can probe in the run checkout and continue without helper c
   const { objective } = await import("../lib/objective.ts");
   const worktree = mkdtempSync(join(tmpdir(), "ralph-serial-probe-"));
   t.after(() => rmSync(worktree, { recursive: true, force: true }));
-  const input = { resourcePhases: true, worktree, ids: ["task", "other"], backlog: { plan: { assignments: [{ id: "other", exclusive: ["db"] }] } }, scopedProbes: true } as unknown as Input;
+  const input = { resourcePhases: true, worktree, ids: ["task", "other"], backlog: { plan: { assignments: [{ id: "other", exclusive: ["db"] }] } } } as unknown as Input;
   const run = harness({ name: "serial", version: 7, payload: Schema.Json, body: () =>
     objective("owner", input, worktree, "Look at timing", 1, { brief: "", timeout: "4 hours" }) }, {}, {
     owner: { status: "continue", work: "probe timing", remaining: [],
@@ -79,7 +79,7 @@ test("checkout-local probes overlap, release shared keys before resume and inher
   const value = "tool's $(touch injected) $HOME";
   const ids = ["a", "b", "c"];
   const assignments = ids.map(id => ({ id, exclusive: ["local:output", "service"] }));
-  const input = { resourcePhases: true, scopedProbes: true, worktree: join(root, "main"),
+  const input = { resourcePhases: true, worktree: join(root, "main"),
     backlog: { plan: { assignments, probeEnv: [{ name: "PROJECT_TOOL", value }] } } } as unknown as Input;
   const commands = [
     'printf %s "$PROJECT_TOOL" > output',
@@ -116,7 +116,7 @@ test("extra probes require distinct successful output and stop at six across rep
   const { objective } = await import("../lib/objective.ts");
   const worktree = mkdtempSync(join(tmpdir(), "ralph-budget-"));
   t.after(() => rmSync(worktree, { recursive: true, force: true }));
-  const input = { worktree, ids: ["one"], backlog: {}, adaptiveProbes: true, resourcePhases: true, scopedProbes: true } as unknown as Input;
+  const input = { worktree, ids: ["one"], backlog: {}, adaptiveProbes: true, resourcePhases: true } as unknown as Input;
   for (const [name, commands, last] of [
     ["failed", ["echo a", "echo b; exit 1", "echo a"], 3],
     ["repeat", ["echo a", "echo b", "false", "echo b"], 4],

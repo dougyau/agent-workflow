@@ -11,7 +11,7 @@ A `git pull` updates already linked skills and workflows.
 Rerun `scripts/install.sh` to link new skills, workflows or agent directories.
 
 1. **Check the requirements.** `t3 --version` must work (T3 Code 0.1.16 or
-   later). For Ralph v7, use a build with `T3.step.try` such as
+   later). For Ralph v8, use a build with `T3.step.try` such as
    T3 Code 0.1.17. Ralph uses Git 2.45+
    for offline submodule preparation. `t3 workflow list` must not say "Workflows are off"; if it does, ask
    the user to turn on **Settings → Labs → Workflows** in T3 Code. Do not edit
@@ -20,9 +20,7 @@ Rerun `scripts/install.sh` to link new skills, workflows or agent directories.
    Recommended: the [Ponytail](https://github.com/DietrichGebert/ponytail)
    plugin in Claude Code and Codex. In Codex, also open `codex`,
    trust its hooks under `/hooks`, and start a new thread; until then Codex
-   agents have its skills but not its session rules. The workflows' briefs ask
-   for `ponytail` (dispatcher, worker) and `ponytail-review` (reviewers) when
-   the agent has them.
+   agents have its skills but not its session rules. Ralph uses focused role prompts.
 2. **Install from a stable checkout.** Use the clone the user keeps, on the
    branch they want, not a temporary worktree: the links point at this folder.
 3. **Run the installer** from the repository root:
@@ -93,19 +91,7 @@ Standalone `review` checks every member message before starting the council.
 If a message exceeds the limit, reference paths in the checkout and retry.
 An oversized synthesis leaves the round incomplete and still checks the checkout.
 
-### Provider prompts
-
-Ralph enables role-specific guidance for `codex`, `claudeAgent` and
-`antigravity` by default. Set `"providerPrompts": false` to disable it.
-Standalone `review` opts in with `"providerPrompts": true`.
-Each agent gets its own skill names and reuses skills already active in the
-requested mode and level. Reviewers share the same material and criteria.
-The synthesizer uses its own provider, even when it defaults to the first
-member. Other providers keep generic prompts.
-
-Compare similar runs with the same models and effort. Check missed defects,
-unnecessary repairs and total tokens per role before changing defaults.
-Different workloads can explain a change in consumption.
+Standalone `review` opts into provider-specific guidance with `"providerPrompts": true`.
 
 ### Models
 
@@ -118,28 +104,18 @@ Each agent role takes its model from, in order: the run's input, then
 | Workflow | Role | Shipped configuration |
 | --- | --- | --- |
 | `ralph` | `dispatcher` (writes only its answer file) | Claude Opus 5.6, xhigh |
-| `ralph` | `worker` (full access) | GPT-6.3 Astra, medium → medium → high |
-| `ralph` | `compliance` (plan mode, final phase) | Claude Opus 5.6, xhigh |
-| `ralph` ordinary batches | `ralph.taskMembers` | Gemini 4 Neon high, with Opus xhigh as `ralph.taskFallback` |
-| Standalone `review`, high-risk batches and final review | `review.members` | Claude Opus 5.6 xhigh, Astra high and Gemini 4 Neon high via Antigravity |
-| Ralph | High-risk and final synthesis | Astra high |
+| `ralph` | `worker` | GPT-6.3 Astra, adaptive effort |
+| `ralph` | `compliance` | Claude Opus 5.6 xhigh |
+| `ralph` | `correctness` | Astra high |
+| `ralph` | `simplicity` | Gemini 4 Neon high |
+| `ralph` | Synthesis when needed | Astra high by default |
+| Standalone `review` | `review.members` | Claude Opus 5.6 xhigh, Astra high and Gemini 4 Neon high |
 | Standalone `review` | `synthesizer` | `null`: the first member |
 | Standalone `review` | `threshold` (every question) | 10 |
 | `architecture` | `authors` (exactly two) | Claude Opus 5.6, xhigh, and GPT-6.3 Astra, medium |
 | `architecture` | `judge` | GPT-6.3 Astra, medium |
 
-An explicit `members` input replaces the standalone roster. Each council
-needs at least two providers. Ralph defaults to one reviewer for ordinary batches.
-Multiple providers in `ralph.taskMembers` opt into a council
-with `ralph.taskSynthesizer` (default Opus).
-
-For the default Neon/Opus pair, Ralph checks local T3 quota once per ordinary
-batch using a short-lived `orchestration:read` session. Below 50% remaining on
-Gemini, Opus goes first if it has more remaining. The other model stays as
-fallback. Each provider's lowest applicable remaining percentage wins across
-reported session and weekly limits. Missing weekly data, expired windows,
-snapshots older than 20 minutes or RPC failures keep Neon first. The journal
-stores only the choice for repairs and resumes.
+An explicit `members` input replaces the standalone roster. Ralph uses three distinct providers for its final roles.
 
 Each run reads `models.json` once, in its `models` step, so edits apply to the
 next run without a restart and a resumed run keeps the models it started with.
@@ -148,9 +124,12 @@ plan mode, such as Pi.
 
 ### `ralph`: the ralph loop
 
-**Ralph v7** is the only registered version. Earlier workflows cannot resume.
-Start a new run on the same clean worktree to continue a saved backlog.
-The measurement tool can still read historical journals.
+**Ralph v8** requires a fresh backlog. It will not migrate, overwrite or resume an earlier
+version. Preserve older work separately. Historical journals remain measurable.
+Gate, metric and probe commands require bubblewrap with working user namespaces
+on Linux or sandbox-exec on macOS. They need writable build outputs inside the
+checkout, the mbx cache or private temporary storage. Agent permissions depend on the T3 provider.
+Verify file isolation with the chosen provider before unattended use.
 
 ```sh
 t3 workflow start ralph --key <spec-id> \
@@ -159,7 +138,7 @@ t3 workflow start ralph --key <spec-id> \
 
 - `repo` must be a registered T3 project. `spec` is any Markdown file, relative
   to `repo` or absolute. Its filename without `.md` is the spec ID. Pass
-  host facts or rulings in `notes`, a list of strings added once to the backlog.
+  advisory host facts in `notes`, a list of strings added once to the backlog.
 - With `worktree` (an existing linked worktree of `repo`, such as the starting
   thread's), work happens there, on the branch checked out there, from its HEAD.
   It must be on a branch with nothing uncommitted. Without
@@ -179,7 +158,7 @@ t3 workflow start ralph --key <spec-id> \
   For a paused run, [diagnose the failed step](skills/ralph/SKILL.md#paused-runs)
   before resuming its journal.
 
-#### Scheduling in v7
+#### Scheduling in v8
 
 The planner defines independently verifiable objectives. Workers decide
 how to meet them. Ralph chooses ready tasks in longest-chain order. Use
@@ -194,10 +173,14 @@ before integration.
 
 Use `serialReason` for work that cannot run in isolation or has no declared
 writes. A shared verification step alone does not require serial execution.
-High-risk work stays isolated. V7 can implement independent visual changes
-together and inspect them on the integrated commit.
+On new runs, independent high-risk and ordinary tasks can start together
+in separate checkouts. A high-risk task requires disjoint write scopes even
+for directory claims. Only shared changes with pending dependents need an early review.
+After a replan, a failed objective can join a wave again if its base commit,
+definition or assignment changed. The new plan must still pass dependency,
+path, resource and capacity checks.
 
-On new runs, a normal objective that needs the main checkout can start
+An objective that needs the main checkout, including a retry, can start
 one group of independent workers during its first probe or verification.
 Ralph reserves one slot for the owner and uses the remaining batch and
 host capacity for detached edits. Required checks that reserve `idle-host`
@@ -206,7 +189,7 @@ peers with metrics, evidence or an `idle-host` reservation. Workers whose reads 
 with the owner stay out. Probes, gates and staging share a resource queue.
 Ralph waits for both sides, commits the owner first and verifies compatible
 edits against the resulting base. A changed base invalidates measured
-previews. Repairs and high-risk work stay isolated.
+previews. Batch repairs stay isolated.
 
 Ralph queues up to six compatible objectives. As a slot opens, another
 queued worker can start. Ralph still collects the group's results before
@@ -222,7 +205,7 @@ owner to verify and consolidate their work. Helpers use spare capacity within
 the execution budget. Workers must not launch other agents directly.
 
 To return an ignored file, list its exact relative path in the assignment's
-`evidence`. In v7 Ralph adds the file to `writes` and checks that a pattern
+`evidence`. In v8 Ralph adds the file to `writes` and checks that a pattern
 in `records` covers it. Use regular files up to 10,000,000 bytes each.
 Ralph copies the declared outputs into the run
 checkout for validation. Keep explicit acceptance gates for these outputs.
@@ -234,7 +217,7 @@ only for independent commands. For idle-host measurements, give every
 competing check the same key. Reservations depend on consistent names within
 the run. They cannot exclude unrelated processes on the host.
 
-When a worker needs a shared resource to investigate a change, the v7
+When a worker needs a shared resource to investigate a change, the v8
 owner can return `status: "continue"` with a `probe` instead of helpers.
 Supply a foreground Bash `command` with `resources` (empty for private work), or use
 `probe.phases` for up to eight ordered commands in one request. Each phase
@@ -277,7 +260,7 @@ Ralph stages each completed objective in a private Git index. The next
 independent objective can use the freed capacity up to the six-objective
 batch limit. Each worker retains its own checkout. The journal records each
 tree transition so replay can recover the candidate even when workers finish
-out of order. The main checkout, commit and batch review wait for all writers.
+out of order. The main checkout and commit wait for all writers.
 
 Keys are shared by default. Use `local:<key>` only for state private to
 each detached checkout. Integrated gates still share that key. Keep shared
@@ -319,7 +302,7 @@ clean submodule matches the base and all other edits match the candidate.
 It reports recovery to the originating thread. Unresolved verification
 drift preserves the checkout and opens a retry or stop decision.
 
-In v7, task gates with explicit `resources: []` can run in the worker
+In v8, task gates with explicit `resources: []` can run in the worker
 checkout before integration. If a gate fails, Ralph can send that worker
 one repair request while retaining the other results. One integrator checks the
 combined change in the run checkout and commits passing tasks together.
@@ -333,178 +316,35 @@ Without the shim Ralph keeps the login shell's PATH.
 Capacity steps record the selected limit alongside the individual CPU,
 load, memory, disk and configured limits and the quota decision when consulted. With fresh T3 quota
 data, Ralph allows up to six execution agents below 50% usage, two from 50%
-and one from 80%. Unknown quota caps concurrency at two. A solo review can use one slot
-while workers prepare at most one objective per remaining slot. Ralph checks the actual reviewed diff,
-declared reads and evidence paths for overlap. The review waits for these workers
-before repairs, with a 15-minute timeout per concurrent worker. Ralph reapplies
-compatible edits after repairs and reruns gates on the new base.
-It replans execution of previews with affected reads, declared metrics,
-evidence or a declared or observed idle-host reservation. Final acceptance and compliance still run on the integrated branch.
+and one from 80%. Unknown quota caps concurrency at two.
 
 When the supervisor confirms a decision is local, independent components can
 finish before Ralph asks the user. Global or unsafe stops cannot be deferred.
 
 #### Planning, batches and review
 
-1. The planner uses static analysis and existing evidence. It defines gates
-   without running them and schedules runtime investigation as tasks. Ralph
-   validates the plan after each submission, including corrections.
-   The planner maps spec obligations to tasks, dependencies, observable
-   results and gates. It identifies components, high-risk tasks and acceptance
-   commands that can run early. Ralph checks the map. A blocked task, exhausted repairs or a final gap can
-   bring the planner back.
+The original spec, project rules and verified human decisions define the work.
+Plans, notes and findings are advisory. The planner groups related outcomes under
+one owner and records dependencies, checks, resource needs and visual scenarios.
+Workers trace existing behavior and tests before adding code. Keep new tests for
+distinct realistic failures or explicit requirements. Shared setup alone does
+not make two scenarios equivalent.
 
-   V7 gives the planner pending work and summaries of completed tasks.
-   The full spec and backlog remain available. When the checkout has a
-   CodeGraph index, Ralph asks the planner to use it first to locate code
-   and callers.
-   With a prior plan for the same spec, even the first cycle can use
-   `delta: true`. Omitted fields carry forward and each supplied list
-   replaces the previous list. Ralph can ask once for a better grouping
-   when even one eligible objective is blocked and capacity remains.
-   Conflict reports identify the overlapping paths. Declare reads for
-   dependencies on file contents and keep general guidance separate.
+Ralph checks and commits batches without routine model review. A high-risk
+change to a shared guarantee with pending dependents gets one focused reviewer.
+At closure, acceptance gates and required visual checks must pass. Three reviewers
+independently assess the branch against the request in parallel. Opus checks
+obligations, Astra checks correctness and regressions, and Neon checks intent,
+unnecessary complexity and duplication across tasks. Reviewers receive no
+planner checklist or worker rationale. Only disputed work from peer findings
+needs synthesis. Confirmed contract violations always block delivery.
+`review: false` retains acceptance and compliance.
 
-2. A worker implements one task. Ralph runs its gates and commits passing
-   work. New plans group up to six ordinary tasks and close the batch after a commit
-   brings the cumulative diff to 1,000 changed lines or more.
-   Replays keep the limits recorded at planning time.
-   The planner reassesses each pending task by its expected changes. Tests of
-   sensitive code alone are ordinary. Changes to security, persistence/storage
-   format, migrations, concurrency or external/public contracts get an isolated
-   review.
-   Before making such a change, an ordinary worker can return `escalate`.
-   Ralph discards the attempt, reviews any preceding batch and retries the
-   task separately with the reason and adaptive high effort. Escalating a
-   batch repair sends the findings and reason back to planning.
-3. At a batch boundary Ralph runs applicable acceptance commands and the
-   reviewer checks the committed range. Ordinary solo reviews and high-risk
-   batch council members are static: Ralph already ran each task's gates
-   before committing and any applicable checkpoints at HEAD, so batch
-   reviewers inspect the diff, spec and code without running builds or test
-   suites (a high-risk synthesis may run one proposed foreground command when
-   static checks cannot resolve a major or blocker). A single reviewer sends scoped
-   blockers, majors and minors with a cited requirement straight to repair.
-   Other minors become follow-ups. Only councils use synthesis.
-   If the solo call fails, the other reviewer takes over once unless the call
-   was cancelled or may still be running. Council
-   members, synthesis and compliance retry a transient failure once after
-   15 seconds, keeping successful peers. A failed acceptance assertion gets
-   one local repair within budget when the batch owns the checkpoint or
-   covers the whole branch. Other defects go to the planner. Scores are diagnostic. Nits alone
-   require neither synthesis nor repair. One worker handles the batch's
-   accepted findings together. Ralph reruns the affected gates and gives
-   the reviewer the repair diff to check.
-   For visible changes and explicit visual requirements, the planner maps
-   each reference or interaction to tasks in `visual` with a stable ID,
-   surface (`web`, `tui`, `desktop`) and scenario.
-   Ralph checks that listed reference files exist and are nonempty. The
-   inspector checks which states they show. For uncovered states the inspector
-   checks fresh captures against observable requirements. Missing comparisons
-   required by the spec or user still block closure. Waiting notifications include
-   the full reason alongside the short title.
-   Workers check the affected flow. Once its tasks finish, a separate inspector
-   (the Codex council member, otherwise the worker model) exercises it on
-   the committed batch with synthetic data. The council shares the result.
-   Missing tools or required evidence pause verification. Visual repairs must
-   cite an unmet requirement or a regression introduced by the branch. Other
-   findings stay in follow-ups with capture paths. If the same scene prevents
-   three consecutive final closures, Ralph asks for a replan with a reason or
-   a stop before adding more work. Local repairs and retries do not count as
-   separate closures.
-   Non-UI plans use `visual: []` and launch no inspector.
-4. At the first closure Ralph runs all acceptance commands, then reviews branch
-   integration. Opus also audits the entire original spec in its final
-   council turn. It derives obligations from the spec, including anything
-   the planner missed, then maps evidence back to every planned obligation.
-   An empty backlog only triggers verification. Missing coverage or evidence
-   blocks completion, and synthesis cannot dismiss spec gaps. A custom
-   compliance model takes its provider’s seat or joins if absent.
-   The first final council reviews the entire branch diff. After repairs,
-   including those assigned by a replan, it checks the delta from the last
-   completed final review, affected callers and integration risks. It can
-   inspect the full range as needed. Retries retain the original range.
-   Journal replay restores the range. A fresh run starts with the full diff.
-   For localized repairs the planner may list independent acceptance gates
-   in `deferUntilApproval`. These run after a clean review, before any minor
-   waiver or delivery. Every acceptance gate must pass on the delivery commit.
-   Compliance can reuse the last validated inventory, checking gaps, changes,
-   dependencies and uncertain evidence again. Every audit returns full coverage.
-   High-risk work clears the prior evidence used for incremental checks.
-   The first final visual inspection covers all scenarios. Later inspections
-   must recapture affected scenarios and justify any reuse against the diff.
-   `final.visual` records the verified commit, observations, capture commits,
-   paths and SHA-256 hashes. Keep the ignored `.ralph/visual-*` directories
-   until review finishes. Ralph checks the files again before delivery.
-   Final technical review sends minors explicitly marked as lacking a requirement
-   to follow-ups. Two providers reporting the same reproduced major or blocker
-   (same location, claim, dimension, severity, requirement and reproduction)
-   trigger one repair. Astra arbitrates remaining findings using the Git range,
-   scope and evidence, without another copy of the patch or member summaries.
-   The original spec audit remains independent of these decisions.
-   A single batch uses that final review once. For multi-batch work, the
-   planner routes integration findings to tasks with the relevant gates.
-   Confirmed gaps survive a failure of the other verification.
-   The backlog keeps final review discards with their evidence, rationale
-   and commit, even without a follow-up. Batch scope decisions cannot
-   exclude findings from integration review. Reviewers, synthesis, compliance and the
-   planner must cite new evidence, relevant code changes or demonstrably
-   greater impact to reopen them. A discard cannot waive a requirement.
-   Changing the spec clears these decisions.
-   Ralph records minor deviations that synthesis explicitly defers, including
-   the requirement, commit and rationale. Reviewers need new evidence or
-   increased impact to reopen them. Compliance still checks every requirement.
-   It identifies unchanged minor deviations by their position in the saved
-   list. New gaps and confirmed major defects go to repair first. When only
-   deferred deviations remain, new runs can consult the supervisor once
-   for a repair plan if a cycle remains. Only the user can accept a deviation.
-   If Ralph still needs a decision, choose `replan` to fix them, `accept` with a reason
-   for this commit, or `stop`. Accepted gaps stay visible in the final report.
-   Older free-text follow-ups alone cannot authorize an exception.
-   Include explicit checks for
-   ignored deliverables in the acceptance commands. Git diffs omit those
-   files. Only declared records have rollback protection within the size limit.
-
-The default worker uses medium effort for implementation and the first
-repair, then high for the second. High-risk tasks start at high. Gate retries keep the current
-effort. An explicit worker or `ralph.adaptiveWorker: false` keeps effort
-fixed. Defaults are `maxAttempts: 3` per task, `maxRepairs: 2` per batch and
-a growing cycle budget of two per task plus three unless `maxCycles` is
-set. With `review: false`, acceptance and compliance still run.
-Pass `thread` for visual progress in T3 and read-only investigation of worker
-blocks. In v7 the first worker can start while the thread renders the plan.
-Steering sent after dispatch takes effect at a later safe point.
-The thread checks the source of any claimed approval requirement and
-can replan diagnosis of failed tests without relaxing checks. Ralph snapshots
-declared records from unsuccessful attempts except risk escalations under
-`.ralph/attempt-*/` before restoring the checkout. The usual record size
-limit applies. The supervisor follows the Ralph skill and chooses among
-the actions offered for each incident. After a failed technical retry,
-new runs allow one more decision on that commit. The supervisor can replan
-or retry with fresh evidence. Unresolved conflicts,
-exceptions and uncertain decisions go to **Needs you**. Set `supervise: false`
-for notifications only.
-
-New supervised runs wait 15, 30, 60, 120 and 240 seconds between attempts
-when only timing is invalid and the checks left the checkout unchanged.
-Only skipped measurements and invalidated successes qualify. A serial
-worker can use the wait for one compatible detached wave, which finishes
-before the next measurement. Acceptance checks retry on the clean commit.
-T3 journals the waits and results so replay preserves the retry budget.
-
-After setup, the originating thread can authorize up to two retries of a
-failed operation with fresh evidence. For transient problems it can schedule
-up to four reassessments per consultation. The two consultations share
-15 minutes of scheduled delays, including a 30-second cooldown when available.
-Command and diagnosis time are separate. Setup keeps its single retry.
-Ralph checks the incident ID, reason and evidence. When the issue persists,
-the reply is missing or the operation is unsafe to retry automatically, Ralph
-opens **Needs you** with the failure and offers retry or stop. The decision
-remains visible even if the thread notification fails. If T3 itself pauses
-the workflow, the supervisor cannot act inside the paused run. Check the
-journal and follow the [recovery procedure](skills/ralph/SKILL.md#paused-runs)
-from the originating thread. You can request [scheduled pause checks](skills/ralph/SKILL.md#independent-pause-checks)
-there. Each check uses a supervisor turn, by default every ten minutes.
+The closure budget allows two repair attempts across restarts with the same
+backlog. After a reviewed change, one independent verifier checks the repairs,
+remaining requirements and regressions. Unresolved gaps yield a partial result.
+The default cycle budget is fixed at twice the initial task count plus three.
+See the [Ralph skill](skills/ralph/SKILL.md) for run options and recovery.
 
 #### Steering supervised runs
 
@@ -520,7 +360,7 @@ are ignored. A hold opens a T3 question. Resume checks for further messages.
 Agents and gates already running finish their turn.
 
 Findings and replan requests invalidate pending speculative work. Ralph
-verifies already integrated work and reviews committed batches before
+verifies already integrated work and checks applicable gates before
 replanning. A late request prevents successful closure until the planner
 has considered it. The cycle limit still applies. At completion, partial
 completion or an explicit stop, Ralph archives the inbox as
@@ -560,7 +400,7 @@ cannot establish that total. The report groups `usage` by role and shows
 `known` out of `steps`. A partial group has `tokens: null`. Message bytes
 cannot establish provider usage or subscription cost.
 
-V4 through v7 group usage by role and provider from `options.model.instanceId` or
+V4 through v8 group usage by role and provider from `options.model.instanceId` or
 `model.instanceId`. Keep thread IDs in exports to attribute continuations.
 Missing providers appear as `unknown`. These versions report batch totals for
 committed tasks, review rounds and completed repairs. Their task-cycle
@@ -679,7 +519,7 @@ Four skills drive the workflows from a thread:
 - `council` is the review on its own: say "council" in a thread and that
   thread orchestrates three delegates by default from different providers, checks their
   findings and fixes in rounds. The `review` workflow does the same with code
-  in charge of the rounds. Ralph reviews committed batches.
+  in charge of the rounds. Ralph runs its own final review.
 - `architecture` anchors the problem, scouts the facts with read-only
   subagents, grills the user (`grilling`), writes the decision file and starts
   the `architecture` workflow with `thread` set, so the run's questions and its
@@ -714,9 +554,7 @@ always-loaded instructions so short requests also trigger the check.
 
 Ralph and direct implementation keep permanent tests that catch a realistic
 product failure other checks miss or that the project explicitly requires.
-Use temporary checks when the added value is unclear. Every council member
-scores simplicity and reviews tests of changed behavior, and the final council
-looks for duplication across batches.
+Use temporary checks when the added value is unclear. Ralph checks for duplication across batches during its final simplicity review.
 
 The rest are skills an agent loads on its own: investigation (`how`, `why`,
 `blast-radius`, `investigate-first`), design (`architecture-design`), the 20

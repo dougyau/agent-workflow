@@ -87,7 +87,7 @@ export function inspectVisual(key: string, input: {
     }));
     const answer = yield* localAgent(dir, verifyAgent, input.step)(key + "-visual", {
       project: repo, workspace: { type: "existing_worktree", worktreePath: worktree },
-      runtimeMode: "full-access", model, title: `Inspect UI at ${head.slice(0, 12)}`, timeout: "1 hour", returns: Inspection,
+      runtimeMode: "auto", model, title: `Inspect UI at ${head.slice(0, 12)}`, timeout: "1 hour", returns: Inspection,
       brief: `Independently verify the actual UI at clean HEAD ${head} against ${specPath}.
 Do not edit project files, commit, delegate or run suites. Use isolated synthetic data, local fixtures
 and the project's capture commands. No live operations or external uploads. Stop processes you start.
