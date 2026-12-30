@@ -224,8 +224,8 @@ ${PLAN_SECTIONS}
    "Rejected" (the attacks and alternatives you rejected, each with its reason). Choose one plan or
    combine them; either way the result must be the baseline unless the decision asks for more.
 4. End the recommendation with a suggested implementation route and one reason specific
-   to this design. Prefer \`execute\` for autonomous work in this thread, or \`plan\` then
-   Ralph when the user needs a durable workflow with step records.
+   to this design. Suggest \`execute\` for a settled memo or \`plan\` to clarify outcomes
+   before using \`execute\` in this thread.
    This is advice only. Keep it current when revising the plan. Leave the choice to the human.
 
 ${JUDGMENT}
@@ -299,9 +299,8 @@ The memo is ${report.memo}: the final plan first, then how it was reached.
 If this consultation was one step of your task (for example, writing a spec from it), read the memo
 and go on with that task now. Otherwise, read the memo and give the human its recommendation, the
 open questions and the disagreements, briefly, in the language they use here.
-Include the suggested route (direct execute or plan then Ralph) and why. If missing, suggest
-one based on whether the user needs durable workflow step records. Never start either
-route merely because it was recommended.
+Explain the suggested route. If missing, suggest execute for a settled memo or plan
+to clarify outcomes before execution. A recommendation never starts either skill.
 
 ${fenced(report)}`;
 

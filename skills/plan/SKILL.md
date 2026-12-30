@@ -1,92 +1,83 @@
 ---
 name: plan
-description: Turn a planning conversation into one complete spec that the ralph loop can execute. Uses an existing architecture memo or runs the `architecture` skill, confirms the shared understanding with the user, then writes exactly one spec. Use when the user says 'plan', asks for a spec, or wants work planned before ralph runs it. Never implements.
+description: Compare independent plans from Opus, Astra and Neon in this thread and recommend one for execute. Use when the user asks to plan work or draft a specification. Planning alone never starts implementation.
 ---
 
 # Plan
 
-Planning does not authorize implementation. Change no product files. The only
-files you write are the `architecture` decision file and the spec.
+## Establish the scope
 
-## 1. Decide the design
+Start from the user's original problem, latest decisions and explicit exclusions.
+Inspect the current checkout, relevant callers, existing checks and repository
+rules. Trace how the affected behavior works today and identify the smallest
+change that delivers the requested outcome.
 
-If the user chose plan after a consultation or supplied a memo, read it in
-full. Reuse it when the decision still matches the request and checkout.
+Check any supplied memo against the request and the code. Treat previous plans,
+backlogs and review findings as evidence. Carry forward only work still needed
+for an authorized outcome. Permission to inspect another project does not
+authorize modifying it.
 
-Otherwise follow the [architecture skill](../architecture/SKILL.md) from
-step 1 with `thread` set to this thread. Use the spec's id as the decision
-id. Skip the workflow only when the user says so or grilling leaves nothing
-to design (one obvious shape, no open questions). Say which and why.
+Resolve technical questions from available evidence. Ask together only for
+decisions that materially affect scope, compatibility or acceptance.
 
-When using an existing or new memo, read the final plan, the user's answers
-and the rejected attacks before confirmation. Bring open disagreements and
-deferred questions to the user in the next step.
+## Compare three independent plans
 
-## 2. Confirm with the user
+Stay in this thread. Do not start a workflow. Give three independent planners
+the same brief with the original request, constraints, exclusions, relevant paths
+and known facts. Leave the solution open. Ask each for the smallest complete
+plan, evidence from the checkout, trade-offs and how to verify the result.
+Keep them read-only. No edits, further delegation, builds or test runs.
 
-Present the whole shared understanding, not a delta of an earlier version:
+In T3, resolve the models with `orchestrator_capabilities` and launch three
+parallel `delegate_task` calls in the shared checkout. Use Claude Opus 5.6
+(xhigh), GPT-6.3 Astra (high) and Gemini 4 Neon (antigravity, thought_level
+high). Follow each task's `next` and read `task_status` on completion notices.
+Elsewhere use available native delegation. Keep each proposal linked to its
+author's thread for the vote.
 
-- the original problem and the minimal fix,
-- objective, scope, exclusions, expected behavior, constraints,
-- the decisions with their reasons,
-- acceptance criteria and how to verify them,
-- a **scope balance**: the minimal fix against the plan (areas, surfaces,
-  acceptance criteria, rough size), and every requirement whose origin is
-  `agent-accepted`, `repo` or `derived`, listed separately so the user sees what
-  nobody asked for.
+## Council vote
 
-Offer the minimal fix only, the fix plus a chosen subset, or the full plan, and
-wait for an explicit confirmation. An earlier request to plan is not that
-confirmation. If a material gap appears, go back to grilling instead of
-deciding it yourself.
+If all three plans agree on approach, affected areas and observable outcomes,
+explain that agreement in one line and skip the vote. With fewer than three
+plans, disclose the missing proposals and skip the vote.
 
-**One plan, one spec.** Never split the work into a spec and a follow-up,
-`-extra` or later-phase spec, not for size and not for optional guarantees.
-Whatever the user declines goes under Exclusions, with the reason. If the spec
-would be too large, ask the user to cut scope; do not move the cut to a second
-spec.
+Otherwise hold one parallel vote. Use `t3_thread_send` on each original
+planner's `childThreadId` (native follow-up elsewhere), retaining context.
+Track the returned tasks as above. Give each author only the other two
+proposals, labeled without author names. Keep the label mapping per voter
+and votes private until all responses settle. Ask for one choice and a brief
+reason, favoring the smallest complete solution with the least risk. Allow
+“neither” only with a concrete failure for each option. No tools, new
+research, self-votes, additions, debate or further rounds.
 
-## 3. Write the spec
+Check claims and objections against the checkout and user decisions. Discard
+any plan proven to violate a constraint or miss a required outcome regardless
+of votes. A technical preference cannot veto a plan or expand scope.
 
-Write it to `.ralph/plans/<id>.md` in the folder this thread works in, unless
-the user names another place. Git does not track `.ralph/`: add `.ralph/` to
-`$(git rev-parse --git-common-dir)/info/exclude` if it is not there. The file
-name, `<id>.md`, is the id ralph uses: letters, digits, `-` and `_`. Do not
-overwrite a different spec without permission.
+A viable plan chosen by both other authors wins. Otherwise, including a tie,
+skipped vote or missing ballots, choose the simplest viable plan yourself.
+If none qualifies, correct the closest proposal or draft one if none arrived.
+Verify the correction and label it as yours. Never merge proposals. Report
+the tally or reason for skipping, any missing votes, material dissent and
+why the selected plan fits. Resolve technical ties without asking the user.
 
-Sections, each with real content (`None` is fine for Exclusions and Non-blocking
-uncertainty):
+## Hand off to execute
 
-```markdown
-# <title>
-## Original problem
-## Objective
-## Scope
-## Exclusions
-## Expected behavior
-## Constraints
-## Decisions and reasons
-## Acceptance criteria
-## Verification
-## Source context
-## Non-blocking uncertainty
-```
+Present one plan in the thread. Keep it proportional to the work. Include:
 
-- **Original problem**: the reported symptom with its reference, the known cause
-  and the minimal fix. End it with `Verified by: #n[, #m]`, naming the
-  acceptance criteria that show the fix works.
-- **Acceptance criteria**: a numbered list. Tag each item with its origin:
-  `[origin: human <ref>]`, `[origin: agent-accepted <ref>]`,
-  `[origin: repo <rule>]` or `[origin: derived #k]`. Tag Scope and Constraints
-  items the same way. Check each human reference against what the user
-  actually authorized. Access to inspect a dependency does not authorize
-  changing it. Keep other projects read-only and distinguish suggested
-  designs from required behavior. Never infer wider scope from a review.
-- **Verification**: the commands and observations that prove each criterion.
-  Ralph's final phase checks every obligation here, so make them concrete.
-- **Source context**: what a fresh agent needs: files, versions, links, the
-  memo's path, and the real decisions with reasons, not a task list. Ralph's
-  dispatcher builds the backlog.
+- The problem, current behavior and proposed change, with relevant code references.
+- What must stay unchanged, what is out of scope and any decisions that constrain the solution.
+- Observable outcomes and how to verify each, reusing existing checks and required gates.
 
-Then tell the user the spec's path, and offer to run it with the `ralph` skill.
-Do not start ralph without their word.
+Explain why any change outside the obvious path is necessary. Leave optional
+improvements out. Mention real dependencies, but let `execute` decide task
+boundaries, sequencing, parallelism and review timing as evidence emerges.
+
+Save the plan as a file only on request. Use the requested location and
+format. Preserve unrelated work. Do not change Git settings to save the plan.
+Planning never authorizes product edits.
+
+Identify any decisions still needed. Otherwise offer `$execute` in Codex or
+`/execute` in Claude to implement this plan. Only proceed when the user
+explicitly invokes it and the scope is settled. A request to plan alone ends
+with the plan.
