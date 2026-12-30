@@ -1,6 +1,6 @@
 interface:
   display_name: "Execute"
   short_description: "Carry a request through implementation and verification"
-  default_prompt: "Use $execute to complete the agreed work autonomously, delegate independent parts when useful, and verify the integrated result."
+  default_prompt: "Use $execute to complete the agreed work autonomously, delegate independent parts when useful, verify the integrated result and obtain final Council approval."
 policy:
   allow_implicit_invocation: false
