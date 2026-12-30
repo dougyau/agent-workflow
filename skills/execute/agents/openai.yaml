@@ -1,6 +1,6 @@
 interface:
   display_name: "Execute"
-  short_description: "Implement a clear task or an architecture memo"
-  default_prompt: "Use $execute to implement the agreed change and verify its behavior."
+  short_description: "Carry a request through implementation and verification"
+  default_prompt: "Use $execute to complete the agreed work autonomously, delegate independent parts when useful, and verify the integrated result."
 policy:
   allow_implicit_invocation: false
