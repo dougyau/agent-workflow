@@ -1,6 +1,6 @@
 ---
 name: architecture
-description: Settle a design decision before code. This thread anchors the problem, scouts the facts with read-only subagents, grills the user, writes a decision file, then starts the T3 Code workflow `architecture`, where Opus and Astra each plan, attack each other's plan, and Astra judges into one plan. Use when the user says 'architecture', asks for an architecture consultation, or wants a design decided before planning or implementing. The `plan` skill uses it.
+description: Settle a design decision before code. This thread anchors the problem, scouts the facts with read-only subagents, grills the user, writes a decision file, then starts the T3 Code workflow `architecture`, where Opus and Astra each plan, attack each other's plan, and Astra judges into one plan. Use when the user says 'architecture', asks for an architecture consultation, or wants a design decided before planning or implementing.
 ---
 
 # Architecture
@@ -13,8 +13,7 @@ writes one plan. Then both attack that plan until the judge accepts no blocker o
 major attack, at most 5 rounds. The result is a memo.
 
 Research and design do not authorize implementation. Change no product files.
-The only files you write are the decision file and, when asked, the spec of the
-`plan` skill.
+Write only the decision file for the consultation.
 
 ## 1. Anchor the scope
 
@@ -141,11 +140,9 @@ answers and the open disagreements. Outcome `unresolved` means the judge still
 accepted serious attacks after the last round, or an agent did not answer: say
 so, and show what is unresolved.
 
-If the consultation is part of the `plan` skill, go on with it. Otherwise give
-the user the recommendation, the open questions and the disagreements, briefly.
-Include the judge's suggested route and reason. If omitted, suggest direct
-`execute` for autonomous work in this thread or `plan` then Ralph when the
-user needs a durable workflow with step records.
+Give the user the recommendation, open questions and disagreements briefly.
+Include the judge's suggested route and reason. If omitted, suggest
+`execute` for a settled memo or `plan` to clarify outcomes before execution.
 Keep the choice with the user. A suggestion never starts either route.
 
 A run pauses when a step fails (`t3 workflow show <run>` names it). Fix the

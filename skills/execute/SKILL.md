@@ -1,6 +1,6 @@
 ---
 name: execute
-description: Own a request or accepted memo through implementation, integration and verification in this thread, including long autonomous work. Use only on explicit user invocation (/execute in Claude or $execute in Codex).
+description: Own a request, plan or accepted memo through implementation, integration and verification in this thread, including long autonomous work. Use only on explicit user invocation (/execute in Claude or $execute in Codex).
 disable-model-invocation: true
 ---
 
@@ -11,8 +11,10 @@ route or a delegated brief never invokes it.
 
 ## Own the outcome
 
-Stay responsible for the whole request through verification. Check any accepted
-memo against the current checkout. Inspect the diff and preserve unrelated work.
+Stay responsible for the whole request through verification. When continuing from `plan`, use the
+agreed outcomes, exclusions and verification as the brief. Check the plan or
+memo against the latest user decisions and current checkout. Inspect the diff
+and preserve unrelated work.
 Identify the observable outcome, exclusions, required checks and the original
 baseline for this change. On a resumed branch, distinguish that baseline from today's HEAD.
 

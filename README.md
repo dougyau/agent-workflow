@@ -58,7 +58,7 @@ Rerun `scripts/install.sh` to link new skills, workflows or agent directories.
 5. **Tell the user** what was linked and anything reported as `skip` or
    `warn`.
 
-To use it: say "plan" in a thread to plan work into a spec, "ralph" to run a
+To use it: say "plan" to prepare work for `execute`, "ralph" to run a
 spec through the loop, "architecture" to settle a design, or "council" for a
 review. The rest of this file explains both parts.
 
@@ -511,7 +511,7 @@ Skills an agent reads inside a thread. The layout is flat, one level deep
 (`skills/<name>/SKILL.md`), because that is how Claude Code, Codex and
 Antigravity find skills. [Install](#install) links them.
 
-Four skills drive the workflows from a thread:
+Skills you can use in a thread include the following.
 
 - `ralph` starts the `ralph` workflow for a spec (with the `t3` CLI, since T3
   does not give agents in threads its workflow tool), reports the run, relays
@@ -524,14 +524,18 @@ Four skills drive the workflows from a thread:
   subagents, grills the user (`grilling`), writes the decision file and starts
   the `architecture` workflow with `thread` set, so the run's questions and its
   memo come back to the same thread.
-- `plan` runs `architecture`, confirms the shared understanding with a scope
-  balance, and writes exactly one spec for `ralph`. Declined scope goes to the
-  spec's Exclusions, never to a second spec.
+- [plan](skills/plan/SKILL.md) asks Opus, Astra and Neon for independent
+  proposals in parallel without starting a workflow. If all three respond
+  and their plans differ materially, each votes once between the other two.
+  Two votes win for a viable plan. Otherwise the coordinator selects the
+  simplest viable plan. The thread reports the decision and saves a plan
+  only on request.
+  Invoke `execute` explicitly to implement the agreed plan.
 
-For a standalone consultation, the judge suggests a route and explains why.
+For a standalone `architecture` consultation, the judge suggests a route and explains why.
 You choose whether to proceed.
 
-- Use the [execute skill](skills/execute/SKILL.md) with a request or accepted
+- Use the [execute skill](skills/execute/SKILL.md) with a request, plan or accepted
   memo for autonomous work in the current thread, including large migrations.
   Invoke `/execute` in Claude or `$execute` in Codex. The coordinator delegates
   independent work in the same checkout by default, integrates the changes,
@@ -541,8 +545,7 @@ You choose whether to proceed.
   For continuation across turns, explicitly request a native goal where
   supported. For example, in Codex, send `$execute Create a native goal to
   complete the agreed migration and verify all acceptance criteria.`
-- For a durable workflow with recorded steps and checkpoints, use `plan`
-  to prepare a spec and start `ralph` when ready.
+- To run an existing spec with durable steps and checkpoints, request `ralph` explicitly.
 
 A request to publish a PR includes `pre-pr`. The skill checks the base,
 cleans the diff, runs project gates and obtains an independent council review.
