@@ -92,6 +92,30 @@ Use the child's ponytail name and include its provider guidance.
 - Claude: `ponytail:ponytail`. Locate the task within the agreed scope and exclusions.
 - Other providers: `ponytail`. Trace current behavior before choosing the smallest change.
 
+## Review work in progress
+
+At substantial or risky milestones with more implementation ahead, request
+one focused read-only review. Exclude unavailable or exhausted models and
+models that implemented the changes under review.
+Prefer Gemini 4 Neon (`antigravity`, `thought_level: high`) with Claude Opus
+5.6 (`claudeAgent`, `effort: xhigh`) as the alternative. Use the sole eligible
+model if only one qualifies. When both qualify, prefer Opus only if Neon
+has less than 50% remaining and Opus has more. Read `t3 usage limits` in T3.
+Use each model's lowest `remainingPercent` across its unexpired weekly and
+applicable shorter or model-specific windows. Default to Neon among eligible
+models unless both have weekly data checked within the last 20 minutes.
+
+If dispatch fails or the review ends in a provider error, try the other
+eligible model once. Never retry a cancellation or a possibly active review.
+If no reviewer is available, report the gap and retain the final Council.
+
+Give the reviewer the request, current milestone, exclusions, baseline and
+evidence. Exclude pending milestones. Ask for static inspection of the relevant
+diff and callers without edits, delegation or rerunning gates.
+Verify findings yourself and fix demonstrated in-scope
+failures. Skip optional improvements. At the last milestone go straight to
+final verification and Council.
+
 ## Verify and finish
 
 Account for all writers before final checks. Inspect the combined diff against
@@ -101,13 +125,13 @@ behavior, including affected UI when applicable. Run the project's required
 gates on the integrated result, following GATES.md when present, and run
 `git diff --check`. Reuse valid results for unchanged inputs.
 
-For substantial or risky changes, obtain a focused independent read-only review
-of the integrated result. Reuse an applicable required review such as pre-pr.
-Give the reviewer the original request, exclusions, baseline and evidence.
-Ask for static inspection of the diff and relevant callers only, without edits,
-further delegation or rerunning gates.
-Check findings yourself. Repair demonstrated in-scope failures and regressions,
-then recheck affected behavior. Keep optional improvements out of the loop.
+Require approval from the `council` skill on the complete integrated diff
+before declaring success, even without a PR. For publication, use the Council
+in `pre-pr` for this step. Reuse approval only for the same base and diff.
+Give Council the original request, exclusions and verification evidence.
+After fixes, rerun affected checks and follow Council's closure review rules.
+An intermediate review, missing reviewer or unresolved objection cannot count
+as approval. Report any blocker and keep the work open.
 
 Leave changes uncommitted unless the user requested a commit or publication.
 Run pre-pr before pushing for review or opening a PR. Finish any requested

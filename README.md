@@ -535,7 +535,9 @@ You choose whether to proceed.
   memo for autonomous work in the current thread, including large migrations.
   Invoke `/execute` in Claude or `$execute` in Codex. The coordinator delegates
   independent work in the same checkout by default, integrates the changes,
-  and verifies the result. Changes stay uncommitted unless requested.
+  and verifies the result. Neon or Opus reviews substantial intermediate
+  changes. Final Council approval is required even without a PR and can be
+  reused by pre-pr for the same base and diff. Changes stay uncommitted unless requested.
   For continuation across turns, explicitly request a native goal where
   supported. For example, in Codex, send `$execute Create a native goal to
   complete the agreed migration and verify all acceptance criteria.`
