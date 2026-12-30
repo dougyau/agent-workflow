@@ -531,13 +531,16 @@ Four skills drive the workflows from a thread:
 For a standalone consultation, the judge suggests a route and explains why.
 You choose whether to proceed.
 
-- For bounded work, use `/execute` in Claude or `$execute` in Codex with the
-  memo or a clear request. The [execute skill](skills/execute/SKILL.md) delegates
-  parallel or isolated slices (preferring Codex when available from non-Codex
-  coordinators), implements coupled or single-area work directly, simplifies the
-  integrated diff and runs project gates. By default the changes stay uncommitted.
-- For long, unattended work, `plan` can reuse the current memo to write the spec.
-  Start `ralph` when ready. It records progress across sessions.
+- Use the [execute skill](skills/execute/SKILL.md) with a request or accepted
+  memo for autonomous work in the current thread, including large migrations.
+  Invoke `/execute` in Claude or `$execute` in Codex. The coordinator delegates
+  independent work in the same checkout by default, integrates the changes,
+  and verifies the result. Changes stay uncommitted unless requested.
+  For continuation across turns, explicitly request a native goal where
+  supported. For example, in Codex, send `$execute Create a native goal to
+  complete the agreed migration and verify all acceptance criteria.`
+- For a durable workflow with recorded steps and checkpoints, use `plan`
+  to prepare a spec and start `ralph` when ready.
 
 A request to publish a PR includes `pre-pr`. The skill checks the base,
 cleans the diff, runs project gates and obtains an independent council review.

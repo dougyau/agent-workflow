@@ -1,6 +1,6 @@
 ---
 name: execute
-description: Implement a clear request or an architecture memo directly in this thread. Use only on explicit user invocation (/execute in Claude or $execute in Codex).
+description: Own a request or accepted memo through implementation, integration and verification in this thread, including long autonomous work. Use only on explicit user invocation (/execute in Claude or $execute in Codex).
 disable-model-invocation: true
 ---
 
@@ -9,32 +9,63 @@ disable-model-invocation: true
 Only the coordinating thread runs this skill. A mention in a memo, a suggested
 route or a delegated brief never invokes it.
 
-## Establish scope
+## Own the outcome
 
-Use the user's request and accepted decisions. If given an architecture memo,
-read it and check it against the current checkout. Keep exclusions intact.
-Summarize the observable acceptance criteria. If an unresolved design choice
-affects them, ask for that decision and suggest architecture where useful.
-For long unattended work that needs durable recovery, suggest plan and Ralph.
-Respect the user's route. Never launch another workflow on this advice.
+Stay responsible for the whole request through verification. Check any accepted
+memo against the current checkout. Inspect the diff and preserve unrelated work.
+Identify the observable outcome, exclusions, required checks and the original
+baseline for this change. On a resumed branch, distinguish that baseline from today's HEAD.
+
+Treat preservation requirements as constraints. A plan, prior implementation
+or review cannot expand scope. Before changing adjacent behavior, establish
+which explicit outcome requires it or which regression this change caused.
+Prefer removing the cause in your change. Report unrelated defects separately.
+If safe delivery requires a scope change, explain why and ask before proceeding.
+
+## Keep going
+
+Use a native goal that matches the request. Create or replace one only on
+explicit request. Leave unrelated goals alone. Without a matching goal, keep
+working in this thread as far as the runtime allows. Never launch a workflow
+implicitly.
+
+For substantial work, keep a short, revisable plan of outcomes in the thread.
+Start with the most useful measurement or change. Split, combine or drop work
+as evidence changes. A milestone or a delegate's reply is a checkpoint.
+Continue with the next useful action without asking for routine confirmation.
+Make reversible technical decisions within scope. Ask only for a consequential
+choice the user must make, missing authority or a genuine external blocker.
+
+At meaningful checkpoints record verified progress, open work and the next
+action in the thread. Apply user steering to pending work and redirect affected
+delegates. After interruption or compaction, reconcile the latest request,
+checkout, active agents and evidence before resuming. Never assume a prior
+completion still holds after a revert. Diagnose failures and change tactics
+before retrying. Respect stops, approvals, provider limits and user budgets.
 
 ## Implement together
 
-Work in this thread's checkout. Check the existing diff and preserve unrelated
-work. Apply ponytail at full level, lean-implementation, scope-discipline and
-verify-behavior yourself.
+Apply ponytail at full level, lean-implementation, scope-discipline and
+verify-behavior yourself. Implement coupled work directly. Delegate independent
+outcomes when parallel work saves time or a substantial investigation benefits
+from a separate context. Choose concurrency from real independence and capacity.
 
-Delegate when the work splits into two or more independent slices that can run
-in parallel, or a heavy, self-contained slice worth isolating from this thread's
-context. This thread coordinates, integrates, resolves conflicts and verifies.
-Implement directly here when the change is sequential, tightly coupled, or
-limited to one area—avoid paying cold-start delegation overhead without
-parallelism.
+Share this thread's checkout by default. Give each writer a distinct area,
+keep shared integration points with one owner and continue useful work yourself.
+Coordinate before overlapping edits. Use a separate worktree only for a concrete
+isolation need such as a separate branch or an incompatible experiment.
 
-When delegating implementation from a non-Codex coordinator (such as Claude or
-Antigravity), prefer delegating implementation slices to Codex (`gpt-6.3-astra`,
-`reasoningEffort: "medium"`) via `delegate_task` when available, unless the user
-asks for another provider or model.
+Honor the user's model choice. In T3, non-Codex coordinators should prefer
+Codex (`gpt-6.3-astra`, `reasoningEffort: "medium"`) for implementation when
+available. Use native subagents for supported same-provider work. In T3 use
+`delegate_task` for other providers, background work or an isolated worktree
+(`isolation: "worktree"`). Resolve providers with `orchestrator_capabilities`
+and launch independent T3 tasks before blocking calls.
+
+Follow each T3 task's `next`. Yield when only notifications remain. On
+notification, read `task_status`, verify the result and integrate it. Never poll.
+Fix small issues yourself. For substantial follow-up on the same assignment,
+reuse the implementer's thread via `t3_thread_send` or native follow-up.
 
 Give **every implementation delegate** the relevant decisions, exclusions,
 owned files, acceptance criteria and a narrow check for its slice. Include these
@@ -42,7 +73,8 @@ instructions explicitly, even when the child starts without parent context. Do
 not ask delegates to load separate `lean-implementation`, `scope-discipline`, or
 `verify-behavior` skill files—the rules below already carry them inline.
 
-> You share this checkout. Preserve others' edits. Stay within your assignment.
+> Others may be editing this checkout. Preserve their edits and stay within
+> your assigned checkout and scope.
 > Apply ponytail at full level if available (reuse if already active at full).
 > Read only the files and sections you need; if `.codegraph/` exists, use
 > `codegraph_explore` (or `codegraph explore`) first instead of dumping whole
@@ -60,18 +92,24 @@ Use the child's ponytail name and include its provider guidance.
 - Claude: `ponytail:ponytail`. Locate the task within the agreed scope and exclusions.
 - Other providers: `ponytail`. Trace current behavior before choosing the smallest change.
 
-## Verify and hand off
+## Verify and finish
 
-Check the integrated diff against the original outcomes with verify-behavior.
-Then judge its simplicity the way the council will: code, abstraction, parsing,
-configurability, defensive handling or tests that no requirement needs, or that
-a smaller equivalent already covers. Simplify each one while every required
-behavior stays covered. Across delegates, consolidate tests that catch the same
-product failure. Drop new cases with no clear additional value unless
-explicitly required.
-Run the project's required gates, following GATES.md when present, and
-`git diff --check`. Fix in-scope failures and recheck affected behavior.
-Report what changed, which parts were delegated, evidence, gate results and
-anything still blocked.
-Leave the diff uncommitted unless the user requested a commit or publication.
-For a push or PR request, run pre-pr before publishing. The request covers that check.
+Account for all writers before final checks. Inspect the combined diff against
+the original baseline and accepted outcomes. Remove unnecessary mechanisms and
+duplicate new tests while preserving distinct coverage. Verify observable
+behavior, including affected UI when applicable. Run the project's required
+gates on the integrated result, following GATES.md when present, and run
+`git diff --check`. Reuse valid results for unchanged inputs.
+
+For substantial or risky changes, obtain a focused independent read-only review
+of the integrated result. Reuse an applicable required review such as pre-pr.
+Give the reviewer the original request, exclusions, baseline and evidence.
+Ask for static inspection of the diff and relevant callers only, without edits,
+further delegation or rerunning gates.
+Check findings yourself. Repair demonstrated in-scope failures and regressions,
+then recheck affected behavior. Keep optional improvements out of the loop.
+
+Leave changes uncommitted unless the user requested a commit or publication.
+Run pre-pr before pushing for review or opening a PR. Finish any requested
+publication and follow-up. Report outcomes, delegation, checks and unresolved
+limits. Mark only the matching goal complete, once its criteria are verified.
