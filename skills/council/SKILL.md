@@ -5,10 +5,8 @@ description: Trigger this if the user says 'council'.
 
 # Council
 
-Before an audit, address outstanding PR comments, fix known issues, and run
-relevant checks. Give council the updated implementation; do not defer known
-fixes until reviews return. If the user wants to discard the implementation
-and explore new ideas, skip fixes to code being replaced.
+Before auditing, address outstanding PR comments, fix known issues and run
+relevant checks. Skip fixes to code being replaced.
 
 Unless the user specifies the members, bring in three independent reviewers
 with Claude Opus 5.6 at `xhigh` and GPT-6.3 Astra and Gemini 4 Neon at `high`. In T3,
@@ -42,17 +40,22 @@ late result as feedback and do not record its score.
 Decide each finding on the evidence in the code. A majority vote cannot
 establish a defect or dismiss one raised by a single reviewer.
 
-For a code review, ask each delegate for four scores out of 10: completeness,
-correctness, scope and simplicity. Simplicity asks whether this is the simplest
-complete change. Code,
-abstraction, parsing, configurability, defensive handling or tests that no
-requirement needs, or that a smaller equivalent already covers, lower it. Each
-such finding names the simpler equivalent and where every required behavior
-stays covered. It is major when the simpler version keeps every required
-behavior and removes a notable amount of code, tests or gate time; a cosmetic
-simplification that removes little is a nit and does not lower the score. A
-simplicity score below 10 blocks like any other: fix the finding or show why the simpler
-version loses a required behavior.
+## Code review approval
+
+Tell each required reviewer to score completeness, correctness, scope and
+simplicity independently out of 10. Approval requires every required reviewer
+to explicitly score the applicable diff **10/10 in all four dimensions**.
+An "approve" verdict with a 9, a missing score or an average cannot pass.
+This rule applies to code reviews, not design discussions or plan votes.
+
+Every deduction must identify a concrete defect in the change. Report
+pre-existing issues the change does not aggravate, optional improvements
+and cosmetic nits separately without deducting points. For unnecessary
+abstractions, parsing, configuration, defensive handling or tests, name the
+simpler alternative and show how it preserves each required behavior.
+Removing substantial unnecessary code, duplicate tests or gate time while
+preserving coverage is a major finding.
+
 Tell code-review delegates not to deduct points for missing permanent tests on
 narrow fixes, UI polish, or exotic edges when the author provides verification
 proof, and to flag low-value or redundant new tests in the diff.
@@ -80,21 +83,28 @@ plausible or rare. A trigger that needs the repository or environment set up on 
 sabotaging the run) is a note, never a defect to fix, unless the damage would
 be grave and unrecoverable, such as lost data. Apply the same test when you
 check their findings.
-Count each review pass as one round; a follow-up review after fixes starts a
-new round. In follow-up rounds, scope each delegate's brief to the delta since
-the previous round, the findings addressed (and any explicitly discarded), the
-updated check summary, and affected callers; tell them not to re-audit
-untouched code from scratch unless the delta calls an earlier assumption into
-question.
 
-When a follow-up fix is narrow and localized—only addressing findings from
-specific delegates without changing shared interfaces or other areas—you may
-run a targeted closing check with only the delegates who scored below 10
-instead of a full-roster round. For broader or cross-cutting fixes, run the
-full roster. In the council table, write `–` for any delegate not consulted in
-a targeted closing round so a partial round is never presented as a full-roster
-pass.
+## Running rounds
 
+Fix verified in-scope defects, rerun affected checks and request a fresh
+review. If a score is missing or a deduction is unsupported, give the
+reviewer the evidence and request an explicit reassessment. Never change
+a score yourself. If the gap persists without new evidence or an in-scope
+fix, report the blocker. Do not repeat identical rounds or expand the PR
+to chase a score. Ask before taking on additional scope.
+
+Count each pass as one round. Give follow-up reviewers the delta, prior
+findings and dispositions, updated evidence and affected callers. Revisit
+unchanged code only when the delta challenges a prior assumption.
+
+For a narrow local fix, recheck only the reviewers with outstanding findings
+or incomplete scores and anyone whose prior approval the fix affects.
+Carry forward other valid perfect scores and mark skipped cells `–`.
+For broad or cross-cutting changes, recheck the full roster.
+
+## Reporting
+
+Report the result in the thread, including any outstanding score gaps.
 If the work ends in a pull request, put the results in the PR description.
 Put this section before the model and harness line at the end:
 
@@ -112,12 +122,4 @@ Rounds: 2. Scores out of 10: completeness · correctness · scope · simplicity.
 
 If a delegate gives no score, write `no score`. Do not invent one.
 If the PR is open, edit the description. Do not post a comment for this.
-If there is no PR, put the same results in the final reply only.
-
-If you agree with their recommendations, make the changes, rerun the affected
-checks, and request a follow-up review after. Continue this process until all
-delegates are satisfied with the outcome.
-
-Do not let repeated reviews result in scope creep. It is your job to fight to
-keep scope limited. Never add tests or extract helpers solely to satisfy
-optional nits or chase a higher score once real bugs are fixed.
+If there is no PR, include the table in the final reply only.

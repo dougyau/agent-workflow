@@ -96,14 +96,15 @@ passed. A failed required gate is `BLOCKED`.
 ## 4. Independent review
 
 Reuse a prior council report only if it covers the same base commit and
-reviewed diff under these criteria. For Ralph, verify full final council
-coverage at that HEAD with no accepted deviations or unresolved blockers.
-Completion alone is insufficient. For a narrow follow-up to a known reviewed
-commit on the same base, use the closure review below on the full delta and
-affected callers. Otherwise run `council` on the complete final diff.
+reviewed diff and every required reviewer scored 10/10 in all four Council
+dimensions. A verbal approval or missing score cannot satisfy this check.
+Ralph's final review has no scores. Use it as evidence only. Run `council`
+on the complete final diff unless a qualifying scored review already covers
+it. For a narrow follow-up to a commit with qualifying scores on the same
+base, use the closure review below on the full delta and affected callers.
 Give reviewers the
 scope, the requirements and the user's decisions with where they came from, and
-the gate results. Here the council only returns findings: it does not edit
+the gate results. Here the council returns scores and findings: it does not edit
 files or a PR description. Reviewers judge; you fix.
 
 Before fixing a finding the council admits, write down the requirement or
@@ -122,8 +123,8 @@ council again as a **closure review**: the earlier report, the admitted findings
 the complete fix delta and the current evidence. It checks the fixes and the
 guarantees they touch; a new finding blocks only if it shows a regression, a
 missed material defect in scope, or a grave risk. An A change needs no new
-review while the earlier coverage still holds. A review that failed or did not
-cover the final diff leaves the branch `BLOCKED`.
+review while the earlier coverage still holds. Until the final diff has
+full 10/10 Council approval, the branch is `BLOCKED`.
 
 ## 5. Final look
 

@@ -518,8 +518,10 @@ Skills you can use in a thread include the following.
   answers to the run's questions and summarizes the result.
 - `council` is the review on its own: say "council" in a thread and that
   thread orchestrates three delegates by default from different providers, checks their
-  findings and fixes in rounds. The `review` workflow does the same with code
-  in charge of the rounds. Ralph runs its own final review.
+  findings and fixes in rounds. Code review requires 10/10 from each required
+  reviewer for completeness, correctness, scope and simplicity. This threshold
+  does not apply to planning votes or design consultations. The `review` workflow
+  and Ralph have separate review rules.
 - `architecture` anchors the problem, scouts the facts with read-only
   subagents, grills the user (`grilling`), writes the decision file and starts
   the `architecture` workflow with `thread` set, so the run's questions and its
