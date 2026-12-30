@@ -127,9 +127,10 @@ behavior, including affected UI when applicable. Run the project's required
 gates on the integrated result, following GATES.md when present, and run
 `git diff --check`. Reuse valid results for unchanged inputs.
 
-Require approval from the `council` skill on the complete integrated diff
-before declaring success, even without a PR. For publication, use the Council
-in `pre-pr` for this step. Reuse approval only for the same base and diff.
+Before declaring success, require `council` approval of the integrated diff
+with 10/10 in every dimension from each required reviewer, even without a PR.
+For publication, use the Council in `pre-pr` for this step. Reuse approval
+only for the same base and diff.
 Give Council the original request, exclusions and verification evidence.
 After fixes, rerun affected checks and follow Council's closure review rules.
 An intermediate review, missing reviewer or unresolved objection cannot count

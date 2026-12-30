@@ -14,10 +14,10 @@ relative links between skills were rewritten to match.
 | pstack, through Pitako | plugin `6ed0f7a9504f577d7529064103cecce9be7dfc5e` | MIT | `scope-discipline`, `verify-behavior` |
 
 `council` comes from [tstack](https://github.com/t3dotgg/tstack/tree/main/skills/council)
-(commit `1a1d7b076a63`, MIT, Copyright (c) 2026 Theo Browne), changed from three
-providers to two, with a note that two members agreeing is not proof, and a
-rule that a finding needs a trigger from normal use, not a contrived setup,
-unless the damage would be grave and unrecoverable. The
+(MIT, Copyright (c) 2026 Theo Browne). Adapted from `1a1d7b076a63` with
+selected round and reporting guidance from [`b4260d8`](https://github.com/t3dotgg/tstack/commit/b4260d887cf22bd26617cdf86847138577d46414).
+Local rules pin three providers, require evidence for deductions and require
+10/10 from each reviewer across four dimensions. The
 `review` workflow (`workflow/lib/council-core.ts`) adapts its reviewer rules.
 
 `verify-behavior` adapts three retired pstack skills into one contract.
