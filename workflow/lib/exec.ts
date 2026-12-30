@@ -1,6 +1,8 @@
 // Run a command without blocking the T3 server's event loop.
 // Workflow files run inside the server process, so never use execSync here.
-import { cpus } from "node:os";
+import { cpus, homedir, tmpdir } from "node:os";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { spawn } from "node:child_process";
 
@@ -16,6 +18,7 @@ export interface ExecResult {
 
 export interface ExecOptions {
   readonly cwd: string;
+  readonly checkout?: string;
   readonly timeoutMs?: number;
   /** Keep only the tail of each stream so step results stay small. */
   readonly maxOutput?: number;
@@ -77,9 +80,28 @@ export const runShell = async (line: string, options: ExecOptions, measureCpu = 
   export PATH="$HOME/.local/share/mbx/bin:$PATH"
 fi
 ${line}`];
-  if (!measureCpu) return runCommand("bash", args, options);
-  // The outer shell measures the whole login shell, including commands that call exit.
-  const result = await runCommand("bash", ["-c", 'TIMEFORMAT="RALPH_CPU %3U %3S"; time "$@"', "time", "bash", ...args], options);
+  // Agent runtime settings do not apply to workflow-owned gates, probes or metrics.
+  const root = options.checkout ?? options.cwd;
+  const shell = measureCpu ? ["bash", "-c", 'TIMEFORMAT="RALPH_CPU %3U %3S"; time "$@"', "time", "bash", ...args]
+    : ["bash", ...args];
+  const mbx = join(homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache", "mbx");
+  let result: ExecResult;
+  if (process.platform === "darwin") {
+    const temp = await mkdtemp(join(tmpdir(), "ralph-"));
+    try {
+      result = await runCommand("/usr/bin/sandbox-exec", ["-D", "MBX=" + mbx, "-D", "ROOT=" + await realpath(root), "-D", "TEMP=" + await realpath(temp),
+        "-p", '(version 1)(allow default)(deny file-write*)(allow file-write* (subpath (param "ROOT")) (subpath (param "TEMP")) (subpath (param "MBX")) (literal "/dev/null"))(deny file-write* (subpath (string-append (param "ROOT") "/.git")))', "/usr/bin/env", "TMPDIR=" + temp, ...shell], options);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  } else {
+    result = await runCommand("bwrap", ["--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--proc", "/proc",
+        "--dev", "/dev", "--tmpfs", "/var/tmp", "--setenv", "TMPDIR", "/var/tmp",
+        ...(root.startsWith("/tmp/") ? [] : ["--tmpfs", "/tmp"]),
+        "--bind-try", mbx, mbx, "--bind", root, root,
+        "--ro-bind-try", root + "/.git", root + "/.git", "--chdir", options.cwd, ...shell], options);
+  }
+  if (!measureCpu) return result;
   const time = /RALPH_CPU (\d+[.,]\d+) (\d+[.,]\d+)\n$/.exec(result.stderr);
   if (!time) return result;
   const cpuMs = Math.round((Number(time[1].replace(",", ".")) + Number(time[2].replace(",", "."))) * 1000);

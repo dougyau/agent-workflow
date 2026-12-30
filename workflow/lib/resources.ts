@@ -91,7 +91,7 @@ export function runProbes(batch: Pick<Prepared, "name" | "root" | "ids" | "answe
           const reports = [];
           let remaining = 900_000;
           for (const [index, { command, resources }] of phases.entries()) {
-            const locks = input.scopedProbes && !serial ? resources.filter(k => !k.startsWith("local:")) : resources;
+            const locks = !serial ? resources.filter(k => !k.startsWith("local:")) : resources;
             const name = phases.length === 1 ? key : key + "-phase-" + (index + 1);
             const probe = T3.step.try(name, { returns: Json }, io(() => {
               const queued = Date.now();
@@ -104,7 +104,7 @@ export function runProbes(batch: Pick<Prepared, "name" | "root" | "ids" | "answe
               }, slot);
             }));
             // Protect each command independently so completed phases survive a durable wait.
-            const report = yield* (input.scopedProbes ? Effect.uninterruptible(probe) : probe);
+            const report = yield* Effect.uninterruptible(probe);
             reports.push(report);
             if (report.outcome === "failed") break;
             const result = report.value as unknown as import("./exec.ts").ExecResult;
@@ -119,10 +119,8 @@ export function runProbes(batch: Pick<Prepared, "name" | "root" | "ids" | "answe
           }
           results.set(i, phases.length === 1 ? reports[0] : { phases: reports });
         } else results.set(i, "Invalid probe phases, concurrent helper request or undeclared resource");
-        if (input.scopedProbes) yield* resume(item);
+        yield* resume(item);
       })), { concurrency: slots });
-      // Preserve the dispatch order of v7 runs already in progress when scoped probes shipped.
-      if (!input.scopedProbes) yield* Effect.all(waiting.map(resume), { concurrency: slots });
       if (!serial) return answers; // Check the writer before its next request.
     }
     if (answers.some((a, i) => a !== batch.answers[i])) return answers;

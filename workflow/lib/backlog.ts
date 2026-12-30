@@ -63,19 +63,12 @@ export interface Task extends NewTask {
     readonly definition?: string;
   }>;
   readonly commit?: string;
-  /** Council scores per review round, for the PR description. */
-  readonly reviews?: ReadonlyArray<ReadonlyArray<ReviewScore>>;
-}
-
-export interface ReviewScore {
-  readonly member: string;
-  readonly scores: { readonly completeness: number; readonly correctness: number; readonly scope: number; readonly simplicity?: number } | null;
 }
 
 export interface Backlog {
   readonly checkpoint?: string;
   readonly plan?: import("./planner.ts").Plan;
-  readonly version: 1;
+  readonly version: 8;
   readonly specId: string;
   readonly specDigest: string;
   readonly tasks: ReadonlyArray<Task>;
@@ -92,23 +85,17 @@ export interface Backlog {
    * dispatcher. The final phase runs it on the finished branch.
    */
   readonly acceptance?: ReadonlyArray<Gate>;
-  /** What the last final phase found missing. The next selection must add tasks for it. */
+  readonly cycleLimit?: number;
+  readonly repairs?: number;
+  readonly pendingReview?: { base: string; ids: string[]; correction?: string };
+  readonly confirmedAt?: string;
   readonly finalGaps?: ReadonlyArray<string>;
-  /** Instructions for every task, set by the dispatcher; workers and reviews get them with each task. */
-  readonly guide?: string;
+  readonly notes?: readonly string[];
   /** Patterns of the files out of git that tasks write, set by the dispatcher; see records.ts. */
   readonly records?: ReadonlyArray<string>;
-  /**
-   * Real defects a review found outside the change it reviewed. The dispatcher adds tasks for the
-   * ones the spec covers; the run reports the rest to a person.
-   */
+  /** Optional improvements outside the required change. */
   readonly followUps?: ReadonlyArray<string>;
-  /** Review history, never an exemption from a spec obligation. */
-  readonly discardedFindings?: readonly {
-    head: string; claim: string; file?: string; evidence: string; classification: string; reason: string;
-  }[];
-  /** Only confirmed, scoped minors deferred by synthesis on this spec. */
-  readonly deferredMinors?: readonly { head: string; requirement: string; issue: string; reason: string }[];
+
 }
 
 export type Change =
@@ -126,8 +113,6 @@ export interface Selection {
   readonly changes: ReadonlyArray<Change>;
   /** Replaces the backlog's acceptance commands; null keeps them. */
   readonly acceptance: ReadonlyArray<Gate> | null;
-  /** Replaces the backlog's guide; null keeps it. */
-  readonly guide: string | null;
   /** Replaces the backlog's record patterns; null or absent keeps them. */
   readonly records?: ReadonlyArray<string> | null;
   readonly reason: string;
@@ -170,17 +155,9 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const MAX_FINDINGS = 20;
 const MAX_TEXT = 2048;
 const MAX_HISTORY = 8;
-export const MAX_GUIDE = 16_000;
 export const MAX_TITLE = 80;
-/** Without a fixed maxCycles, a run gets this many cycles per task in the backlog, plus the extra. */
-export const CYCLES_PER_TASK = 2;
-export const EXTRA_CYCLES = 3;
-
-/**
- * How many cycles a run may use: room for one retry per task, plus the final phase and the gaps it
- * finds. It grows as the dispatcher adds tasks; an empty backlog leaves room to build it.
- */
-export const cycleBudget = (backlog: Backlog) => CYCLES_PER_TASK * backlog.tasks.length + EXTRA_CYCLES;
+/** Freeze the allowance on the first plan; replanning cannot purchase more cycles. */
+export const cycleBudget = (backlog: Backlog) => backlog.cycleLimit ?? (2 * backlog.tasks.length + 3);
 export const STALL_AFTER = 3;
 export const DECIDE_AFTER_STALLS = 2;
 
@@ -201,7 +178,7 @@ export const definitionOf = (task: NewTask) =>
   );
 
 export const empty = (specId: string, specDigest: string): Backlog => ({
-  version: 1,
+  version: 8,
   specId,
   specDigest,
   tasks: [],
@@ -270,19 +247,7 @@ export const applySelection = (
   if (backlog.specDigest !== specDigest && backlog.tasks.length > 0 && selection.changes.length === 0) {
     problems.push("the spec changed since the backlog was written; return at least one change");
   }
-  const gaps = backlog.finalGaps ?? [];
-  if (gaps.length > 0 && !selection.changes.some((change) => change.kind === "add")) {
-    problems.push("the final phase found gaps; add at least one task that closes them");
-  }
-  let next: Backlog = { ...backlog, specDigest, ...(gaps.length > 0 ? { finalGaps: [] } : {}) };
-  if (backlog.specDigest !== specDigest && backlog.deferredMinors) next = { ...next, deferredMinors: [] };
-  if (backlog.specDigest !== specDigest && backlog.discardedFindings) next = { ...next, discardedFindings: [] };
-  if (selection.guide != null) {
-    if (selection.guide.length > MAX_GUIDE) {
-      problems.push(`guide is ${selection.guide.length} characters; keep it to at most ${MAX_GUIDE}`);
-    }
-    next = { ...next, guide: selection.guide };
-  }
+  let next: Backlog = { ...backlog, specDigest };
   if (selection.records != null) {
     problems.push(...patternsProblems(selection.records));
     next = { ...next, records: selection.records };
@@ -437,17 +402,16 @@ export const endCycle = (backlog: Backlog, id: string, cycle: number, end: Cycle
       : withHistory({ ...task, progress }, { cycle, event: end, reason });
   });
 
-/** The task is done: its work is committed as `sha`, after the review rounds in `reviews`. */
+/** The task is done: its work is committed as `sha`. */
 export const markCommitted = (
   backlog: Backlog,
   id: string,
   cycle: number,
   sha: string,
-  reviews: Task["reviews"] = [],
 ): Backlog =>
   withTask(backlog, id, (task) =>
     withHistory(
-      { ...task, status: "done", commit: sha, ...(reviews.length > 0 ? { reviews } : {}) },
+      { ...task, status: "done", commit: sha },
       { cycle, event: "done", reason: sha },
     ),
   );
@@ -459,9 +423,10 @@ export const addFollowUps = (backlog: Backlog, texts: ReadonlyArray<string>): Ba
   return added.length === 0 ? backlog : { ...backlog, followUps: [...known, ...added] };
 };
 
-/** What a final phase found missing; the next selection must add tasks for it. */
+/** Evidence for the next audit; the planner cannot turn it into new obligations. */
 export const recordFinalGaps = (backlog: Backlog, gaps: ReadonlyArray<string>): Backlog => ({
   ...backlog,
+  confirmedAt: undefined,
   finalGaps: gaps.map((gap) => clip(gap)),
 });
 
@@ -491,7 +456,7 @@ export const humanNotes = (backlog: Backlog): ReadonlyArray<string> =>
 
 /** Notes given when a run starts; a note the backlog already has is not added again. */
 export const addNotes = (backlog: Backlog, notes: ReadonlyArray<string>): Backlog =>
-  notes.reduce((next, note) => (next.human.includes(note) ? next : addHuman(next, note)), backlog);
+  notes.length ? { ...backlog, notes: [...new Set([...backlog.notes ?? [], ...notes])] } : backlog;
 
 export const summary = (backlog: Backlog) => ({
   done: backlog.tasks.filter((task) => task.status === "done").map((task) => task.id),
@@ -504,19 +469,19 @@ export const fileOf = (worktree: string, specId: string) => join(worktree, ".ral
 /** What the run's agents learned about the repository, kept across tasks, cycles and runs in this worktree. */
 export const notesOf = (worktree: string) => join(worktree, ".ralph", "notes.md");
 
-export async function checkpoint(worktree: string, head: string, backlog: Backlog, scopedProbes = false) {
+export async function checkpoint(worktree: string, head: string, backlog: Backlog) {
   const notes = await readFile(notesOf(worktree), "utf8").catch(error => {
     if (error.code !== "ENOENT") throw error;
     return "";
   });
-  return (scopedProbes ? "v7:scoped:" : "v7:") + digest(JSON.stringify([head, notes, { ...backlog, checkpoint: undefined }]));
+  return "v8:" + digest(JSON.stringify([head, notes, { ...backlog, checkpoint: undefined }]));
 }
 
 export const load = async (worktree: string, specId: string, specDigest: string): Promise<Backlog> => {
   const file = fileOf(worktree, specId);
   if (!existsSync(file)) return empty(specId, specDigest);
   const parsed = JSON.parse(await readFile(file, "utf8")) as Backlog;
-  if (parsed.version !== 1 || parsed.specId !== specId) throw new Error(`${file} is not a v1 backlog for ${specId}`);
+  if (parsed.version !== 8 || parsed.specId !== specId) throw new Error(`${file} is not a v8 backlog for ${specId}. Preserve it and use a fresh worktree or spec ID`);
   return parsed;
 };
 

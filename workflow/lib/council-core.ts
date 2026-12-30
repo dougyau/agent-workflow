@@ -39,7 +39,6 @@ export interface Disposition {
   readonly reason: string;
   /** For a discarded finding: a real defect outside the target's scope, for later work. */
   readonly followUp?: string | null;
-  readonly deferredMinor?: boolean;
 }
 
 export interface Target {
@@ -99,31 +98,6 @@ export const numberFindings = (
     (report?.findings ?? []).map((finding, n) => ({ ...finding, id: `m${index + 1}-${n + 1}`, member })),
   );
 
-export const optionalMinor = (f: Finding) => f.severity === "minor" && !f.requirement?.trim();
-
-/** Only final reviews attest a reproduction or explicitly mark a minor as optional. */
-export function finalDecisions(findings: readonly NumberedFinding[], providers: ReadonlyMap<string, string>) {
-  const direct: Disposition[] = [];
-  const pending: NumberedFinding[] = [];
-  for (const f of findings) {
-    if (optionalMinor(f)) {
-      direct.push({ id: f.id, decision: "discard", classification: "related-improvement",
-        requirement: null, reason: "No explicit requirement", followUp: f.claim + where(f) });
-      continue;
-    }
-    const peers = findings.filter(g => !optionalMinor(g) && g.file === f.file && g.line === f.line);
-    if ((f.severity === "major" || f.severity === "blocker") && f.file?.trim() && f.line && f.line > 0
-      && f.claim.trim() && f.reproduction?.trim() && peers.every(g => g.reproduction === f.reproduction &&
-        g.claim === f.claim && g.requirement === f.requirement && g.dimension === f.dimension && g.severity === f.severity && g.evidence.trim())
-      && new Set(peers.map(g => providers.get(g.member)).filter(Boolean)).size >= MIN_PROVIDERS) {
-      const first = peers[0];
-      direct.push({ id: f.id, decision: first === f ? "include" : "discard", classification: "scoped-defect",
-        requirement: f.requirement ?? null, reason: first === f ? "Independently reproduced: " + f.reproduction : "duplicate of " + first.id });
-    } else pending.push(f);
-  }
-  return { direct, pending };
-}
-
 /**
  * Decide the round. Evidence decides through the dispositions; scores only gate admission.
  * - incomplete: fewer than two members answered, the synthesis is missing, or the checkout changed.
@@ -140,8 +114,7 @@ export const decide = (input: {
   readonly dispositions: ReadonlyArray<Disposition> | null;
   /** The synthesis's `conflict`, when it ran. */
   readonly conflict?: string | null;
-  /** null for Ralph batches: scores are diagnostic and minor fixes need an explicit requirement. */
-  readonly threshold: number | null;
+  readonly threshold: number;
   /** A live round needs every score; measuring old journals keeps the three-score verdicts they had. */
   readonly requireSimplicity?: boolean;
   readonly mutated: boolean;
@@ -156,10 +129,6 @@ export const decide = (input: {
     const found = given.get(finding.id);
     if (!found) {
       return { id: finding.id, decision: "uncertain", classification: "uncertain", requirement: null, reason: "no disposition" };
-    }
-    if (input.threshold === null && finding.severity === "minor" && found.decision === "include"
-      && found.classification === "scoped-defect" && !found.requirement?.trim()) {
-      return { ...found, decision: "discard", followUp: found.followUp?.trim() || finding.claim + where(finding) };
     }
     // Only an in-scope defect that is not a nit can be included.
     const includable = found.classification === "scoped-defect" && finding.severity !== "nit";
@@ -182,9 +151,6 @@ export const decide = (input: {
   if (input.findings.length > 0 && input.dispositions === null) {
     return { verdict: "incomplete", reason: input.synthesisError ?? "the synthesis did not finish", dispositions };
   }
-  if (input.threshold === null && given.size !== known.size) {
-    return { verdict: "incomplete", reason: "the synthesis omitted a finding", dispositions };
-  }
   if (input.conflict) {
     return { verdict: "conflict", reason: `the brief cannot be met as written: ${input.conflict}`, dispositions };
   }
@@ -193,7 +159,6 @@ export const decide = (input: {
     return { verdict: "revise", reason: `${included.length} finding(s) to fix: ${included.map((d) => d.id).join(", ")}`, dispositions };
   }
   const threshold = input.threshold;
-  if (threshold === null) return { verdict: "admit", reason: "no finding requires a repair", dispositions };
   const low = answered.filter((score) => {
     const min = lowest(score.scores);
     return min === null || min < threshold || (input.requireSimplicity === true && score.scores?.simplicity === undefined);
@@ -416,8 +381,6 @@ ${section("Brief", input.brief)}\
 ${targetSection(input.target, input.material)}`;
 
 export const synthesisBrief = (input: {
-  readonly arbitration?: boolean;
-  readonly batch?: boolean;
   readonly staticMembers?: boolean;
   readonly target: Target;
   readonly material: string;
@@ -430,7 +393,6 @@ You are the synthesizer of a review council. ${input.reports.length} members fro
 reviewed the same target independently. You are read-only: do not edit files, commit, or delegate.
 
 ${investigation("synthesis", provider)}\
-${input.arbitration ? "Arbitrate only the listed findings. Inspect the referenced Git range and relevant paths as needed. Spec gaps are handled separately.\n" : ""}\
 ${input.staticMembers ? `Members reviewed statically and could not execute commands. Prefer static verification; only when static
 inspection cannot resolve a suspected major or blocker, you may run the single specific foreground command
 the member proposed (never suites, builds, linters, or background tasks such as manage_task).\n` : ""}\
@@ -441,7 +403,7 @@ Return { dispositions, conflict, summary }:
 - dispositions: exactly one per finding id below:
   { id, decision: "include" | "discard" | "uncertain",
     classification: "scoped-defect" | "related-improvement" | "out-of-scope" | "uncertain",
-    requirement, reason, followUp${input.batch ? ", deferredMinor" : ""} }
+    requirement, reason, followUp }
   - scoped-defect: the target misses a requirement of the brief, breaks a requirement or an existing
     guarantee, does work outside the brief's scope, or adds complexity a simpler equivalent avoids
     while keeping every required behavior (simplicity). Cite the requirement, scope or exclusion in
@@ -460,13 +422,8 @@ ${input.target.kind === "diff" ? `  - Include a confirmed material, avoidable pe
     purpose, not normal use by a person or an agent) is discarded, unless the damage would be grave
     and unrecoverable, such as lost data.
   - Duplicates: include or keep one, discard the rest with reason "duplicate of <id>".
-  - followUp: ${input.batch ? `discard confirmed minors without an explicit requirement and keep them as follow-ups.
-    Set deferredMinor true only for a confirmed scoped defect you discard as minor despite an explicit
-    requirement. Give the requirement, reason for the low impact and actionable followUp. Otherwise
-    set it false. Include confirmed majors and blockers. Reopen prior minors only with new evidence
-    or increased impact since the recorded decision. Cite the change. Also keep real defects outside
-    this target's scope as follow-ups. Otherwise use null. Give one or two` : `null, unless you discard a finding that the evidence confirms as a real defect outside
-    this target's scope (it is already on the base, or it belongs to other work). Then one or two`}
+  - followUp: null, unless you discard a finding that the evidence confirms as a real defect outside
+    this target's scope (it is already on the base, or it belongs to other work). Then one or two
     sentences that later work can act on: what is wrong, where, and the consequence. A defect the
     brief already records for later gets no followUp.
 - conflict: null, unless the brief cannot be met as written: meeting one of its requirements would
@@ -480,7 +437,7 @@ ${skills([
 ], provider)}\
 ${earlierRounds(input.prior, `Keep the decision an earlier round made on the same claim: what it discarded stays discarded, unless a member brings evidence that round did not have or the changes since made the claim true; say which in reason. What it admitted and the changes fixed is no longer a finding.`)}\
 ${section("Findings", JSON.stringify(input.findings, null, 2))}\
-${input.arbitration ? "" : section(
+${section(
   "Member summaries",
   input.reports
     .map(({ member, report }) => `- ${member}: ${report ? `${scoreText(report.scores)}. ${report.summary}` : "did not answer"}`)

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { harness, loadWorkflow } from "./harness.ts";
 import { Effect, Schema } from "./shims.ts";
 
-test("v7 schedules visual peers in a shared directory, repairs one slot and isolates actual collisions", async t => {
+test("v8 schedules visual peers in a shared directory, repairs one slot and isolates actual collisions", async t => {
   await loadWorkflow("../ralph.ts");
   const { readyTasks, waveCandidates, combine, verifySlots } = await import("../lib/waves.ts");
   const worktree = mkdtempSync(join(tmpdir(), "ralph-wave-"));
@@ -29,6 +29,12 @@ test("v7 schedules visual peers in a shared directory, repairs one slot and isol
   const backlog = { tasks, plan };
   const ready = readyTasks(backlog, plan, new Set(), new Set());
   assert.deepEqual(waveCandidates([...ready, { ...ready[0], id: "dependency", reads: ["src/a"] }], 6).candidates, ids);
+  const mixed = { ...plan, assignments: [{ ...plan.assignments[0], highRisk: true }, ...plan.assignments.slice(1)] };
+  const legacy = readyTasks(backlog, mixed, new Set(), new Set());
+  assert.deepEqual(waveCandidates(legacy, 6).candidates, ["b", "c", "d"]);
+  const current = readyTasks(backlog, mixed, new Set(), new Set(), true);
+  assert.deepEqual(waveCandidates(current, 6).candidates, ["a"]);
+  assert.deepEqual(waveCandidates(current.reverse(), 6).candidates, ["d", "c", "b"]);
   const value = { status: "complete", work: "done", remaining: [] };
   const answers = ids.map((id, i) => {
     const cwd = join(root, String(i));
@@ -41,7 +47,7 @@ test("v7 schedules visual peers in a shared directory, repairs one slot and isol
     }
     return { outcome: "done", thread: { threadId: id }, value };
   });
-  const run = harness({ name: "test", version: 7, payload: Schema.Json, body: () => Effect.gen(function* () {
+  const run = harness({ name: "test", version: 8, payload: Schema.Json, body: () => Effect.gen(function* () {
     let batch = { ids, head, root, worktree, name: "wave", answers,
       local: { slots: 4, input: { backlog, worktree } } };
     while (batch.local) {

@@ -1,6 +1,5 @@
 // Progress a ralph run sends to the thread that started it. Each event is a turn in that thread,
 // with the event as JSON; the thread's agent shows the user what matters in it.
-import type { MemberScore } from "./council-core.ts";
 import type { SupervisorReply } from "./schemas.ts";
 import type { Backlog } from "./backlog.ts";
 
@@ -21,13 +20,12 @@ export type Event =
   | { readonly kind: "recovered"; readonly reason: string; readonly tasks: string[] }
   | { readonly kind: "plan"; readonly highRisk: string[]; readonly acceptance: number; readonly scenes: number }
   | { readonly kind: "supervise"; readonly incident: string; readonly reason: string; readonly actions: string[]; readonly context: unknown }
-  | { readonly kind: "batch"; readonly tasks: string[]; readonly head: string; readonly repairs: number; readonly scores?: readonly MemberScore[]; readonly review: string }
+  | { readonly kind: "batch"; readonly tasks: string[]; readonly head: string; readonly repairs: number; readonly review: string }
   | { readonly kind: "final-gaps"; readonly final?: boolean; readonly repairs?: number; readonly source: string; readonly gaps: ReadonlyArray<string> }
   | { readonly kind: "waiting"; readonly question: string; readonly title: string; readonly reason: string; readonly choices: ReadonlyArray<string> }
   | {
       readonly kind: "ended";
       readonly repairs?: number;
-      readonly scores?: readonly MemberScore[];
       /** complete, partial (cycles ran out) or stopped. */
       readonly outcome: string;
       readonly reason?: string;

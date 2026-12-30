@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { setupTestEnv } from "./fake-cli.ts";
 import { harness, loadWorkflow } from "./harness.ts";
 
-test("v7 reuses a first-cycle delta and improves a serial plan without changing gates or evidence", async t => {
+test("v8 reuses a first-cycle delta without changing gates or evidence", async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "planner-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   setupTestEnv(t, root);
@@ -19,7 +19,7 @@ test("v7 reuses a first-cycle delta and improves a serial plan without changing 
   git("worktree", "add", "-q", "-b", "work", worktree);
   mkdirSync(join(worktree, ".codegraph"));
   writeFileSync(join(repo, "spec.md"), "A and B");
-  const workflow = await loadWorkflow("../ralph.ts", 7);
+  const workflow = await loadWorkflow("../ralph.ts", 8);
   const input = { repo, worktree, spec: "spec.md" };
   const ids = ["a", "b"];
   const acceptance = [{ id: "proof", command: "test -f notes/a.md && test -f notes/b.md" }];
@@ -41,18 +41,14 @@ test("v7 reuses a first-cycle delta and improves a serial plan without changing 
       });
     },
   });
-  first.journal.set("planner-1-capacity", 1);
   await first.run({ after: "planned-1" });
   writeFileSync(join(worktree, ".ralph/notes.md"), "Keep both notes");
   const run = harness(workflow, input, {
     "planner-1": () => write({ delta: true, changes: [], reason: "Preserve both notes" }),
-    "planner-1-optimize": () => ({ updates: ids.map(id => ({ id, reason: "local evidence",
-      reads: [], writes: [], serialReason: null })) }),
   });
-  run.journal.set("planner-1-capacity", 2);
   await run.run({ after: "planned-1" });
   const backlog = JSON.parse(readFileSync(join(worktree, ".ralph/spec.backlog.json"), "utf8"));
   assert.deepEqual(backlog.acceptance, acceptance);
   assert.deepEqual(backlog.plan.probeEnv, [{ name: "TOOL_VERSION", value: "stable" }]);
-  assert.deepEqual(backlog.plan.assignments.map(a => [a.serialReason, a.writes]), [[undefined, ["notes/a.md"]], [undefined, ["notes/b.md"]]]);
+  assert.deepEqual(backlog.plan.assignments.map(a => [a.serialReason, a.writes]), [["evidence", ["notes/a.md"]], [undefined, ["notes/b.md"]]]);
 });

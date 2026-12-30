@@ -12,11 +12,11 @@ import { covers, type Plan } from "./planner.ts";
 import { changedLinks } from "./submodules.ts";
 import { checkoutSlot, copyEvidence } from "./pool.ts";
 import { objective } from "./objective.ts";
-import { slotsOf, capacity, diskSlots } from "./quota.ts";
+import { capacity, diskSlots } from "./quota.ts";
 import { runProbes } from "./resources.ts";
 import { Json, WorkerResult } from "./schemas.ts";
 
-export function readyTasks(backlog: B.Backlog, plan: Plan, excluded: Set<string>, serial: Set<string>) {
+export function readyTasks(backlog: B.Backlog, plan: Plan, excluded: Set<string>, serial: Pick<Set<string>, "has">, parallelRisk = false) {
   const pending = backlog.tasks.filter(t => t.status === "pending");
   const successors = new Map<string, string[]>();
   for (const t of pending) for (const dep of t.dependsOn) {
@@ -33,7 +33,7 @@ export function readyTasks(backlog: B.Backlog, plan: Plan, excluded: Set<string>
   return pending.filter(t => !excluded.has(t.id) && t.dependsOn.every(d => done.has(d)))
     .sort((a, b) => length(b.id) - length(a.id)).map(t => {
       const a = assignments.get(t.id)!;
-      const reason = a.highRisk ? "high risk" : serial.has(t.id) ? "retry" :
+      const reason = a.highRisk && !parallelRisk ? "high risk" : serial.has(t.id) ? "retry" :
         a.serialReason || "";
       return { ...a, reason, parallel: !reason, optimistic: true };
     });
@@ -66,7 +66,7 @@ export function waveCandidates(ready: ReturnType<typeof readyTasks>, room: numbe
   for (const task of ready) {
     const against = (others: Assignment[], optimistic = false) => {
       for (const other of others) {
-        const paths = collision(task, other, optimistic);
+        const paths = collision(task, other, optimistic && !task.highRisk && !other.highRisk);
         if (paths !== undefined) return "conflict with " + other.id + " (" + paths + ")";
       }
     };
@@ -86,8 +86,8 @@ const git = (cwd: string, ...args: string[]) =>
 export function prepareWave(name: string, input: Input, candidates: string[], overlap: boolean, plan: Plan, report: (capacity: number, ids: string[], attempted?: string[]) => void) {
   return Effect.gen(function* () {
     const { worktree, head, worker, backlog } = input;
-    const limit = slotsOf(yield* (input.step ?? T3.step)(name + "-capacity", { returns: Json },
-      io(() => capacity(worktree, worker.instanceId, 6))));
+    const { limit } = yield* (input.step ?? T3.step)(name + "-capacity", { returns: Json },
+      io(() => capacity(worktree, worker.instanceId)));
     const root = input.pool;
     const slots = limit - Number(overlap);
     if (slots < 1) {
@@ -111,7 +111,7 @@ export function prepareWave(name: string, input: Input, candidates: string[], ov
       }));
     })), { concurrency: slots });
     report(limit, ids.filter((_, i) => setups[i].outcome === "done"), ids);
-    const streaming = input.scopedProbes && setups.some(s => s.outcome === "done");
+    const streaming = setups.some(s => s.outcome === "done");
     const base = streaming ? yield* (input.step ?? T3.step)(name + "-index", { returns: Schema.String }, io(async () => {
       await indexGit(worktree, root, "read-tree", head);
       return indexGit(worktree, root, "write-tree");
@@ -128,7 +128,9 @@ export function prepareWave(name: string, input: Input, candidates: string[], ov
         const setup = setups[i];
         if (setup.outcome === "failed") return { outcome: "done" as const,
           value: { status: "gaps" as const, remaining: [], work: "Checkout failed: " + setup.reason } };
-        const owner = { ...input, ids: [id] };
+        const model = assignment.highRisk && input.adaptive
+          ? { ...worker, options: [{ id: "reasoningEffort", value: "high" }] } : worker;
+        const owner = { ...input, ids: [id], highRisk: assignment.highRisk, worker: model };
         const brief = instructions(owner, [B.find(backlog, id)!]) + `
 ${plan.visual.some(s => s.tasks.includes(id)) ? `Ralph inspects the integrated commit. For local inspection use a private free port, never reuse a server, and resolve reference paths from ${worktree}.` : ""}
 Work only inside ${cwd}. Read notes and prior evidence from ${worktree}. Use Ralph probes for expensive operations. Keep direct commands lightweight.
@@ -137,9 +139,9 @@ Only write these paths: ${JSON.stringify(assignment.writes)}. Publish ignored ev
 Return gaps for work needing the main checkout. Finish all processes before returning.`;
         const spare = Math.max(0, slots - ids.length);
         const budget = 1 + Math.floor(spare / ids.length) + Number(i < spare % ids.length);
-        const first = yield* objective(key, owner, cwd, brief, budget, {
+        const first = yield* objective(key, owner, cwd, brief, assignment.highRisk ? 1 : budget, {
           project: input.repo, workspace: { type: "existing_worktree", worktreePath: cwd },
-          runtimeMode: "full-access", title: `ralph ${backlog.specId}: ${id}`, model: worker,
+          runtimeMode: "auto", title: `ralph ${backlog.specId}: ${id}`, model,
           brief, returns: WorkerResult, timeout: overlap ? "15 minutes" : "4 hours",
         });
         if (!streaming) return first;

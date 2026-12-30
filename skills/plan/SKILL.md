@@ -78,7 +78,10 @@ uncertainty):
 - **Acceptance criteria**: a numbered list. Tag each item with its origin:
   `[origin: human <ref>]`, `[origin: agent-accepted <ref>]`,
   `[origin: repo <rule>]` or `[origin: derived #k]`. Tag Scope and Constraints
-  items the same way.
+  items the same way. Check each human reference against what the user
+  actually authorized. Access to inspect a dependency does not authorize
+  changing it. Keep other projects read-only and distinguish suggested
+  designs from required behavior. Never infer wider scope from a review.
 - **Verification**: the commands and observations that prove each criterion.
   Ralph's final phase checks every obligation here, so make them concrete.
 - **Source context**: what a fresh agent needs: files, versions, links, the

@@ -25,7 +25,7 @@ const lastNumber = (stdout: string) => {
 
 export const runGate = async (worktree: string, gate: Gate, measureCpu = false, quiet = gate.resources?.includes("idle-host")): Promise<GateRun> => {
   const result = await (quiet ? quietShell : runShell)(gate.command, {
-    cwd: inside(worktree, gate.cwd),
+    cwd: inside(worktree, gate.cwd), checkout: worktree,
     timeoutMs: gate.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   }, measureCpu);
   return {

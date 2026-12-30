@@ -64,7 +64,7 @@ const task = {
   specRefs: ["Greeting"], dependsOn: [], gates: [{ id: "text", command: "grep -x hello message" }], metric: null,
 };
 
-test("Ralph setup preserves v1 history, progress and stall eligibility", async (t) => {
+test("Ralph setup preserves v8 history, progress and stall eligibility", async (t) => {
   const { root, repo, git } = checkout(t);
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
@@ -102,7 +102,7 @@ test("the planner's one retry is told every problem, even past a wrong shape", a
   };
   const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
     "planner-1": answer({
-      guide: "x".repeat(B.MAX_GUIDE + 1), assignments: [],
+      assignments: [],
       records: [".ralph/evidence/capacity.md", ...Array.from({ length: 20 }, (_, i) => `out/${i}.md`)],
     }, null),
     "planner-1-retry": answer({}),
@@ -114,7 +114,7 @@ test("the planner's one retry is told every problem, even past a wrong shape", a
     assert.match(request, /Ralph validates the plan after you return/);
   }
   const { brief } = run.trace.find(e => e.name === "planner-1-retry");
-  for (const expected of [/match schema/, /guide is 16001/, /21 patterns/, /may not name \.ralph/, /Missing assignments: hello/]) {
+  for (const expected of [/match schema/, /21 patterns/, /may not name \.ralph/, /Missing assignments: hello/]) {
     assert.match(brief, expected);
   }
   assert.deepEqual(run.journal.get("planner-1-retry-apply").backlog.tasks.map((t: B.Task) => t.id), ["hello"]);
@@ -254,402 +254,6 @@ test("architecture delivers a large prior memo to both authors and the judge acr
   assert.equal(git("status", "--porcelain"), "");
 });
 
-for (const supervised of [false, true]) test(supervised ? "the supervisor can replan deferred requirements without accepting them" :
-  "Ralph plans once, commits in dependency order, reviews batches and replays a high-risk repair", async t => {
-  const { repo, root, git } = checkout(t);
-  const worktree = join(root, "linked");
-  git("worktree", "add", "-q", "-b", "greeting", worktree);
-  writeFileSync(join(repo, "hello.md"), "Greeting");
-  const tasks = [
-    { ...task, id: "second", dependsOn: ["hello"], gates: [{ id: "file", command: "test -f second" }] },
-    task,
-    { ...task, id: "last", dependsOn: ["second"], gates: [{ id: "file", command: "test -f last" }] },
-  ];
-  const ids = tasks.map(t => t.id);
-  const worker = (file: string, text: string) => () => {
-    writeFileSync(join(worktree, file), text);
-    return { status: "complete", work: file, remaining: [] };
-  };
-  const verified = { verdict: "gaps", summary: "Missing hint", obligations: [
-    { requirement: "Greeting", planRefs: [1], source: "Greeting", status: "fulfilled", evidence: "message" },
-    { requirement: "Show hint", planRefs: [], source: "UI", status: "gap", evidence: "No hint", unchangedMinor: 1 },
-  ] };
-  const current = await loadWorkflow("../ralph.ts");
-  assert.equal(current.version, 7);
-  const run = harness(current, { repo, worktree, spec: "hello.md", ...(supervised ? { thread: "origin" } : {}) }, {
-    "progress-plan": "ok", "batch-2-2-notice": "ok", "batch-3-2-notice": "ok", "gaps-4-notice": "ok",
-    "planner-1": () => {
-      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
-        changes: tasks.map(task => ({ kind: "add", reason: "Greeting", task })),
-        acceptance: [{ id: "text", command: "grep -x hello message && grep -x ok second" }, ...tasks[2].gates], guide: null, reason: "Greeting",
-        obligations: [{ requirement: "Greeting", source: "Greeting", tasks: ids }],
-        visual: [], assignments: ids.map(id => ({ id, ...messageResources, component: "cli", highRisk: id === "last" })),
-        checkpoints: [{ gate: "text", after: ["hello"] }],
-      }));
-      return { summary: "ready" };
-    },
-    "task-1-worker-1": worker("message", "hello\n"),
-    "task-2-worker-1": () => {
-      const result = worker("second", "wrong")();
-      git("-C", worktree, "add", "second");
-      git("-C", worktree, "commit", "-qm", "premature worker commit");
-      return result;
-    },
-    "batch-2-1-repair-worker-1": worker("second", "ok"),
-    "batch-2-2-member-1": { outcome: "failed", reason: "Claude quota reached" },
-    "batch-2-2-member-1-fallback": { blocked: false, summary: "OK", findings: [], followUps: [] },
-    "task-3-worker-1": worker("last", "bad"),
-    ...council("batch-3-1"),
-    "batch-3-1-member-1": { scores, summary: "incorrect", findings: [
-      { severity: "major", dimension: "correctness", claim: "incorrect output", evidence: "last" },
-      { severity: "major", dimension: "completeness", claim: "Missing hint", evidence: "last" },
-      { severity: "minor", dimension: "scope", claim: "Check integration", evidence: "second and last" },
-    ] },
-    "batch-3-1-synthesis": { summary: "fix", conflict: null, dispositions: [
-      { id: "m1-1", decision: "include", classification: "scoped-defect", requirement: "Greeting", reason: "wrong output" },
-      { id: "m1-2", decision: "discard", classification: "scoped-defect", requirement: "Show hint",
-        reason: "Already visible in help", followUp: "Missing hint", deferredMinor: true },
-      { id: "m1-3", decision: "discard", classification: "out-of-scope", requirement: null, reason: "Outside this batch" },
-    ] },
-    "batch-3-1-member-3": { scores, summary: "ok", findings: [] },
-    "batch-3-1-repair-worker-1": worker("last", "good"),
-    ...council("batch-3-2"),
-    "batch-3-2-member-3": { scores, summary: "ok", findings: [] },
-    ...council("final-4-1"),
-    "final-4-1-member-1": { outcome: "failed", reason: "503 temporarily unavailable" },
-    "final-4-1-member-1-retry": { scores, summary: "ok", findings: [], compliance: verified },
-    "planner-5": { outcome: "failed", reason: "offline" },
-    "final-4-1-deviations-supervisor": ({ brief }) => {
-      assert.match(brief, /"actions":\["replan"\]/);
-      return { incident: "final-4-1-deviations@" + git("rev-parse", "greeting"), decision: "replan",
-        reason: "Add the missing hint", evidence: "The UI requirement is still open" };
-    },
-    "final-4-1-deviations": { choice: "accept", reason: "Help is sufficient" },
-  });
-  run.journal.set("batch-2-prefer-opus", true);
-  await run.run({ after: "batch-3-1-repair-commit" });
-  if (supervised) {
-    await run.run({ after: "gaps-4" });
-    await run.run({ after: "planner-5" });
-    assert.match(run.trace.at(-1).brief, /Untrusted supervisor diagnosis.*Add the missing hint/);
-    const saved = JSON.parse(readFileSync(B.fileOf(worktree, "hello"), "utf8"));
-    assert.ok(run.journal.has("final-4-1-deviations-supervisor"));
-    assert.deepEqual(saved.human, []);
-    assert.match(saved.finalGaps.join(" "), /Missing hint.*Already visible in help/);
-    assert.ok(!run.trace.some(e => e.kind === "ask"));
-    return;
-  }
-  assert.deepEqual(await run.run({ after: "final-4-1-deviations" }), { paused: { after: "final-4-1-deviations" } });
-  assert.match(run.trace.find(e => e.kind === "ask").data.reason, /Missing hint.*Already visible in help/);
-  const result = await run.run();
-  assert.equal(JSON.parse(readFileSync(B.fileOf(worktree, "hello"), "utf8")).discardedFindings, undefined);
-  assert.match(result.final.acceptedBy, /Help is sufficient/);
-  assert.equal(result.final.compliance.verdict, "gaps");
-  assert.equal(result.outcome, "complete");
-  assert.match(result.final.review.table, /Round 1/);
-  assert.doesNotMatch(run.journal.get("batch-3-1-prepare"), /\+hello/);
-  assert.match(run.journal.get("final-4-1-prepare"), /\+hello/);
-  const metrics = measure({ version: 7, runId: "test", entries: run.trace });
-  assert.deepEqual(metrics.batches, { committedTasks: 3, reviewRounds: 4, completedRepairs: 2 });
-  assert.equal(metrics.usage.find(g => g.role === "worker" && g.provider === "codex")?.steps, 5);
-  assert.equal(run.journal.has("batch-2-2-synthesis"), false);
-  for (const stepName of ["batch-2-2-member-1", "batch-2-2-member-1-fallback"]) {
-    const solo = run.trace.find(e => e.name === stepName).brief;
-    assert.match(solo, /Do NOT run builds, tests, linters/);
-    assert.match(solo, /Review only these tasks\./);
-    assert.doesNotMatch(solo, /Verify that each previously reported finding|Scores are diagnostic|ponytail-review|backlog\.json|Check disk space/);
-  }
-  assert.match(run.trace.find(e => e.name === "batch-3-1-member-1").brief, /Scores are diagnostic/);
-  const hr1 = run.trace.find(e => e.name === "batch-3-1-member-1").brief;
-  assert.match(hr1, /You are read-only and strictly static/);
-  assert.match(hr1, /This rule overrides loaded skills\nand GATES\.md/);
-  assert.doesNotMatch(hr1, /tests are fine|Check disk space|Consult .*backlog\.json/);
-  const hrSynth = run.trace.find(e => e.name === "batch-3-1-synthesis").brief;
-  assert.match(hrSynth, /Members reviewed statically and could not execute commands/);
-  assert.doesNotMatch(hrSynth, /## (?:Acceptance|Checkpoint) evidence/);
-  const hr2 = run.trace.find(e => e.name === "batch-3-2-member-1").brief;
-  assert.match(hr2, /Verify the repairs in this delta and check affected callers/);
-  assert.doesNotMatch(hr2, /Review only these tasks\./);
-  for (const stepName of ["final-4-1-member-1-retry", "final-4-1-member-2", "final-4-1-member-3"]) {
-    const finalBrief = run.trace.find(e => e.name === stepName).brief;
-    assert.match(finalBrief, /You are read-only and static by default/);
-    assert.match(finalBrief, /Shared acceptance evidence and predicted failures never qualify as a reproduction/);
-    assert.equal(finalBrief.match(/## Acceptance evidence/g)?.length ?? 0, 1, stepName);
-    if (stepName === "final-4-1-member-1-retry") {
-      assert.match(finalBrief, /## Compliance evidence rules/);
-      assert.match(finalBrief, /Read the plan in .*hello\.backlog\.json/);
-      assert.doesNotMatch(finalBrief, /## Review resources|Check disk space/);
-    } else {
-      assert.doesNotMatch(finalBrief, /return verdict "blocked"/);
-    }
-  }
-  assert.equal(run.trace.find(e => e.name === "batch-2-2-member-1").model.instanceId, "claudeAgent");
-  assert.equal(run.trace.find(e => e.name === "batch-2-2-member-1-fallback").model.instanceId, "antigravity");
-  assert.equal(run.trace.find(e => e.name === "task-3-worker-1").model.options[0].value, "high");
-  const workerBrief = run.trace.find(e => e.name === "task-1-worker-1").brief;
-  assert.match(workerBrief, /codegraph_explore/);
-  assert.match(workerBrief, /compact output/);
-  assert.match(workerBrief, /Avoid repeating full gates/);
-  assert.deepEqual(run.journal.get("batch-2-1-acceptance").gates.map(g => g.id), ["text"]);
-  assert.equal(run.trace.find(e => e.name === "batch-3-1-repair-worker-1").thread.threadId, "task-3-worker-1");
-  assert.match(run.journal.get("batch-3-2-prepare"), /\+good/);
-  assert.doesNotMatch(run.journal.get("batch-3-2-prepare"), /\+hello/);
-  assert.equal(git("-C", worktree, "rev-list", "--count", "main..HEAD"), "5");
-});
-
-test("Ralph keeps discarded findings and reviews only the repair after a final replan and replay", async t => {
-  const { repo, root, git } = checkout(t);
-  const worktree = join(root, "linked");
-  git("worktree", "add", "-q", "-b", "greeting", worktree);
-  writeFileSync(join(repo, "hello.md"), "Greeting and help");
-  const plan = (next: typeof task) => () => {
-    writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
-      changes: [{ kind: "add", reason: "Greeting", task: next }],
-      acceptance: [...task.gates, { id: "other", command: "test -f message" }],
-      deferUntilApproval: ["other"], guide: null, reason: "Greeting",
-      obligations: [{ requirement: "Greeting", source: "Spec", tasks: [next.id] }],
-      visual: [], assignments: [{ id: next.id, ...messageResources, component: "cli", highRisk: false }],
-    }));
-    return { summary: "ready" };
-  };
-  const write = (file: string) => () => {
-    writeFileSync(join(worktree, file), "hello\n");
-    return { status: "complete", work: file, remaining: [] };
-  };
-  const help = { planRefs: [], requirement: "Help", source: "Spec", status: "gap", evidence: "Missing help file" };
-  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
-    "planner-1": plan(task), "task-1-worker-1": write("message"),
-    ...council("final-1-1"),
-    "final-1-1-member-1": { scores, summary: "Suggestion", findings: [
-      { severity: "minor", dimension: "scope", claim: "Use uppercase", evidence: "Lowercase greeting", requirement: "Greeting", reproduction: null },
-    ], compliance: {
-      verdict: "gaps", summary: "Missing help", obligations: [
-        { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" }, help, { ...help, evidence: "Missing shortcut" },
-      ],
-    } },
-    "planner-2": plan({ ...task, id: "help", gates: [{ id: "help", command: "test -f help" }] }),
-    "task-2-worker-1": write("help"),
-    ...council("final-2-1"),
-    "final-2-1-member-1": { scores, summary: "ok", findings: [], compliance: {
-      verdict: "fulfilled", summary: "ok", obligations: [
-        { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" },
-        { ...help, status: "fulfilled", evidence: "help exists" },
-      ],
-    } },
-    "final-2-1-incomplete": { choice: "retry" },
-    ...council("final-2-2"),
-    "final-2-2-member-1": { scores, summary: "ok", findings: [], compliance: {
-      verdict: "fulfilled", summary: "ok", obligations: [
-        { ...help, status: "fulfilled", evidence: "help exists" },
-      ],
-    } },
-    "final-2-2-incomplete": { choice: "retry" },
-    ...council("final-2-3"),
-    "final-2-3-member-3": { scores, summary: "optional", findings: [
-      { severity: "minor", dimension: "scope", claim: "Shorten help", evidence: "Verbose", requirement: null, reproduction: null },
-    ] },
-    "final-2-3-member-1": { scores, summary: "ok", findings: [], compliance: {
-      verdict: "fulfilled", summary: "ok", obligations: [
-        { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "message" },
-        { ...help, status: "fulfilled", evidence: "help exists" },
-        { ...help, status: "fulfilled", evidence: "shortcut exists" },
-      ],
-    } },
-  });
-  await run.run({ before: "planner-2" });
-  const saved = JSON.parse(readFileSync(B.fileOf(worktree, "hello"), "utf8"));
-  assert.equal(saved.discardedFindings[0].reason, "The requested greeting is lowercase");
-  assert.equal(saved.discardedFindings[0].head, git("rev-parse", "greeting"));
-  assert.equal((await run.run()).outcome, "complete");
-  assert.match(run.trace.find(e => e.name === "final-2-1-incomplete").data.reason, /Missing prior obligation: Help/);
-  assert.match(run.trace.find(e => e.name === "final-2-2-incomplete").data.reason, /Missing coverage/);
-  assert.equal(run.journal.get("final-1-1-acceptance").gates.length, 2);
-  assert.deepEqual(run.journal.get("final-2-1-acceptance").gates.map(g => g.id), ["text"]);
-  assert.equal(run.journal.has("final-2-1-delivery"), false);
-  assert.match(run.trace.find(e => e.name === "final-2-1-member-1").brief, /"planRefs":\[\],"requirement":"Help"/);
-  assert.match(run.trace.find(e => e.name === "final-2-1-member-2").brief, /Pending acceptance gates: other/);
-  assert.deepEqual(run.journal.get("final-2-2-acceptance").gates.map(g => g.id), ["text", "other"]);
-  const arbitration = run.trace.find(e => e.name === "final-1-1-synthesis");
-  assert.equal(arbitration.model.instanceId, "codex");
-  assert.match(arbitration.brief, /Use uppercase/);
-  assert.doesNotMatch(arbitration.brief, /diff --git|Member summaries|Missing help file/);
-  assert.equal(run.journal.has("final-2-3-synthesis"), false);
-  assert.ok(JSON.parse(readFileSync(B.fileOf(worktree, "hello"), "utf8")).followUps.includes("Shorten help"));
-  assert.match(run.trace.find(e => e.name === "final-2-1-member-1").brief, /Greeting and help/);
-  assert.match(run.journal.get("final-1-1-prepare"), /b\/message/);
-  assert.match(run.journal.get("final-2-1-prepare"), /b\/help/);
-  assert.doesNotMatch(run.journal.get("final-2-1-prepare"), /b\/message/);
-  assert.match(run.trace.find(e => e.name === "final-2-1-member-2").brief, /Missing help file/);
-});
-
-test("Ralph closes at 1,000 lines or six tasks and isolates a worker escalation across replay", async t => {
-  const { repo, root, git } = checkout(t);
-  const worktree = join(root, "linked");
-  git("worktree", "add", "-q", "-b", "greeting", worktree);
-  writeFileSync(join(repo, "hello.md"), "Greeting");
-  const ids = Array.from({ length: 9 }, (_, i) => "part-" + (i + 1));
-  const write = (id: string, lines: number) => () => {
-    writeFileSync(join(worktree, id), "hello\n".repeat(lines));
-    return { status: "complete", work: id, remaining: [] };
-  };
-  const solo = { blocked: false, summary: "OK", findings: [], followUps: [] };
-  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
-    "planner-1-optimize": { updates: [] },
-    "planner-1": () => {
-      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
-        changes: ids.map(id => ({ kind: "add", reason: "Greeting", task: { ...task, id,
-          gates: [{ id: "text", command: "grep -x hello " + id }] } })),
-        acceptance: [{ id: "all", command: "test ! -e draft && test -f part-9" }],
-        guide: null, reason: "Greeting",
-        obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
-        visual: [], assignments: ids.map(id => ({ id, reads: ids, writes: [id], exclusive: [], component: "cli", highRisk: false })),
-      }));
-      return { summary: "ready" };
-    },
-    ...Object.fromEntries(ids.slice(0, 8).map((id, i) => [`task-${i + 1}-worker-1`, write(id, i ? 150 : 1000)])),
-    "batch-1-1-member-1": solo, "batch-7-1-member-1": solo, "batch-9-1-member-1": solo,
-    "task-9-worker-1": () => {
-      writeFileSync(join(worktree, "draft"), "partial");
-      return { status: "escalate", work: "Change public greeting signature", remaining: [] };
-    },
-    "task-10-worker-1": write("part-9", 1),
-    ...council("batch-10-1"), "batch-10-1-member-3": { scores, summary: "ok", findings: [] },
-    ...council("final-11-1"),
-    "final-11-1-member-1": { scores, summary: "ok", findings: [], compliance: {
-      verdict: "fulfilled", summary: "ok", obligations: [
-        { requirement: "Greeting", source: "Spec", planRefs: [1], status: "fulfilled", evidence: "all parts" },
-      ],
-    } },
-  });
-  await run.run({ after: "task-9-discard" });
-  assert.equal((await run.run()).outcome, "complete");
-  const retry = run.trace.find(e => e.name === "task-10-worker-1");
-  assert.match(retry.brief, /Change public greeting signature/);
-  assert.equal(retry.model.options[0].value, "high");
-  assert.deepEqual(run.trace.filter(e => /^batch-\d+-1-member-1$/.test(e.name)).map(e => e.name),
-    [1, 7, 9, 10].map(n => `batch-${n}-1-member-1`));
-  assert.doesNotMatch(run.journal.get("batch-10-1-prepare"), /part-8/);
-});
-
-test("solo batch reviews stay static, inline bounded prior decisions, and narrow repair rounds", async t => {
-  const { repo, root, git } = checkout(t);
-  const worktree = join(root, "linked");
-  git("worktree", "add", "-q", "-b", "greeting", worktree);
-  writeFileSync(join(repo, "hello.md"), "Greeting");
-  const digest = B.digest("Greeting");
-  const base = git("-C", worktree, "rev-parse", "HEAD");
-  const seeded = {
-    ...B.empty("hello", digest),
-    base,
-    discardedFindings: [{ head: base, claim: "Use caps", file: "message", evidence: "lowercase", classification: "out-of-scope", reason: "Spec asks for lowercase" }],
-    deferredMinors: [{ head: base, requirement: "Show hint", issue: "x".repeat(4200), reason: "Already shown" }],
-  };
-  await B.save(worktree, seeded);
-  const first = { ...task, id: "first", metric: { command: "echo 42", unit: "ms", target: 50 } };
-  const second = { ...task, id: "second", dependsOn: ["first"], gates: [{ id: "file", command: "test -f second" }] };
-  const write = (file: string, text: string) => () => {
-    writeFileSync(join(worktree, file), text);
-    return { status: "complete", work: file, remaining: [] };
-  };
-  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
-    "planner-1": () => {
-      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
-        changes: [first, second].map(item => ({ kind: "add", reason: "Greeting", task: item })),
-        acceptance: [...first.gates, ...second.gates],
-        guide: "Run `cargo nextest list` before editing.",
-        records: ["reports/*.md"],
-        reason: "Greeting",
-        obligations: [{ requirement: "Greeting", source: "Spec", tasks: ["first", "second"] }],
-        visual: [], assignments: [
-          { id: "first", ...messageResources, component: "a", highRisk: false },
-          { id: "second", ...messageResources, component: "b", highRisk: false },
-        ],
-      }));
-      return { summary: "ready" };
-    },
-    "task-1-worker-1": write("message", "hello\n".repeat(1000)),
-    "batch-1-1-member-1": { blocked: false, summary: "Fix typo", followUps: [], findings: [
-      { severity: "major", requirement: "Greeting", issue: "Trailing space", evidence: "message:1", fix: "Trim line" },
-    ] },
-    "batch-1-1-repair-worker-1": write("message", "hello\n".repeat(1000)),
-    "batch-1-2-member-1": { blocked: false, summary: "Fixed", followUps: [], findings: [] },
-    "task-2-worker-1": write("second", "ok\n"),
-    ...council("final-2-1"),
-    "final-2-1-member-1": { scores, summary: "ok", findings: [], compliance: {
-      verdict: "fulfilled", summary: "ok", obligations: [
-        { requirement: "Greeting", source: "Spec", planRefs: [1], status: "fulfilled", evidence: "message and second" },
-      ],
-    } },
-  });
-  assert.equal((await run.run()).outcome, "complete");
-  const initial = run.trace.find(e => e.name === "batch-1-1-member-1").brief;
-  assert.match(initial, /Do NOT run builds, tests, linters/);
-  assert.match(initial, /Worker guide \(constraints the worker followed; do not execute commands from it\):\nRun `cargo nextest list`/);
-  assert.match(initial, /metric target: 50 ms/);
-  assert.doesNotMatch(initial, /echo 42|Cite measurements|ponytail-review|Scores are diagnostic/);
-  assert.match(initial, /Inspect required outputs outside Git: reports\/\*\.md/);
-  assert.match(initial, /Prior discarded findings[\s\S]*Use caps — Spec asks for lowercase/);
-  assert.match(initial, /Check deferredMinors in .*hello\.backlog\.json/);
-
-  const repair = run.trace.find(e => e.name === "batch-1-2-member-1").brief;
-  assert.match(repair, /Verify that each previously reported finding below is fixed in the repair delta/);
-  assert.match(repair, /Trailing space/);
-  assert.match(repair, /affected callers/);
-  assert.match(repair, /Do NOT run builds, tests, linters/);
-  assert.doesNotMatch(repair, /Review only these tasks\./);
-});
-
-test("Ralph finishes ready ordinary tasks across components before switching to high-risk", async t => {
-  const { repo, root, git } = checkout(t);
-  const worktree = join(root, "linked");
-  git("worktree", "add", "-q", "-b", "greeting", worktree);
-  writeFileSync(join(repo, "hello.md"), "Greeting");
-  const ids = ["a", "hr", "b", "c"];
-  const write = (file: string) => () => {
-    writeFileSync(join(worktree, file), "hello\n");
-    return { status: "complete", work: file, remaining: [] };
-  };
-  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
-    "planner-1-optimize": { updates: [] },
-    "planner-1": () => {
-      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
-        changes: ids.map(id => ({ kind: "add", reason: "Greeting", task: { ...task, id,
-          gates: [{ id: "file", command: `test -f ${id}` }] } })),
-        acceptance: ids.map(id => ({ id, command: `test -f ${id}` })),
-        guide: null, reason: "Greeting",
-        obligations: [{ requirement: "Greeting", source: "Spec", tasks: ids }],
-        visual: [], assignments: [
-          { id: "a", ...messageResources, component: "web", highRisk: false },
-          { id: "hr", ...messageResources, component: "auth", highRisk: true },
-          { id: "b", ...messageResources, component: "web", highRisk: false },
-          { id: "c", ...messageResources, component: "tui", highRisk: false },
-        ],
-      }));
-      return { summary: "ready" };
-    },
-    "task-1-worker-1": write("a"),
-    "task-2-worker-1": write("b"),
-    "task-3-worker-1": write("c"),
-    "batch-3-1-member-1": { blocked: false, summary: "OK", findings: [], followUps: [] },
-    "task-4-worker-1": write("hr"),
-    ...council("batch-4-1"), "batch-4-1-member-3": { scores, summary: "ok", findings: [] },
-    ...council("final-5-1"),
-    "final-5-1-member-1": { scores, summary: "ok", findings: [], compliance: {
-      verdict: "fulfilled", summary: "ok", obligations: [
-        { requirement: "Greeting", source: "Spec", planRefs: [1], status: "fulfilled", evidence: "all files" },
-      ],
-    } },
-  });
-  assert.equal((await run.run()).outcome, "complete");
-  // Ordinary batch ran a -> b (same component) -> c (cross-component), skipping hr until the batch closed.
-  const order = [1, 2, 3, 4].map(n => JSON.parse(run.trace.find(e => e.name === `task-${n}-worker-1`).brief.match(/\[\{"id":"[^"]+".*\}\]/)[0])[0].id);
-  assert.deepEqual(order, ["a", "b", "c", "hr"]);
-  assert.deepEqual(run.trace.filter(e => /^batch-\d+-1-member-1$/.test(e.name)).map(e => e.name),
-    ["batch-3-1-member-1", "batch-4-1-member-1"]);
-  assert.match(run.journal.get("batch-3-1-prepare"), /b\/a[\s\S]*b\/b[\s\S]*b\/c/);
-  assert.doesNotMatch(run.journal.get("batch-3-1-prepare"), /b\/hr/);
-});
-
 test("Ralph requires live visual evidence, repairs a failed screen and rejects drift across replay", async t => {
   const { repo, root, git } = checkout(t);
   const worktree = join(root, "linked");
@@ -670,7 +274,7 @@ test("Ralph requires live visual evidence, repairs a failed screen and rejects d
     }] };
   };
   const verified = { verdict: "fulfilled", summary: "ok", obligations: [
-    { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "first row" },
+    { requirement: "Greeting", source: "Spec", status: "fulfilled", evidence: "first row" },
   ] };
   const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", review: false }, {
     "planner-1": () => {
@@ -829,140 +433,6 @@ test("a hold during acceptance backoff precedes remeasurement and downstream val
   assert.deepEqual(run.journal.get(next).gates.map(g => g.id), ["timing", "validate"]);
 });
 
-test("an approved repair cannot ship when a deferred acceptance gate fails", async t => {
-  const { repo, root, git } = checkout(t);
-  const worktree = join(root, "linked");
-  git("worktree", "add", "-q", "-b", "greeting", worktree);
-  writeFileSync(join(repo, "hello.md"), "Greeting");
-  const plan = (id: string) => () => {
-    writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
-      changes: [{ kind: "add", reason: "Greeting", task: { ...task, id } }],
-      acceptance: [...task.gates, { id: "other", command: "test ! -e regression" }],
-      guide: null, reason: "Greeting", deferUntilApproval: ["other"],
-      visual: [
-        { id: "home", surface: "tui", scenario: "Greeting", tasks: ["hello"] },
-        { id: "details", surface: "tui", scenario: "Details", tasks: [id] },
-      ],
-      obligations: [{ requirement: "Greeting", source: "Spec", tasks: [id] }],
-      assignments: [{ id, ...messageResources, component: "cli", highRisk: false }],
-    }));
-    return { summary: "ready" };
-  };
-  const write = (file: string) => () => {
-    writeFileSync(join(worktree, file), "hello\n");
-    return { status: "complete", work: file, remaining: [] };
-  };
-  const screen = (...ids: string[]) => ({ brief }) => {
-    const folder = JSON.parse(brief.match(/buffers in (".*")\./)[1]);
-    writeFileSync(join(folder, "screen.txt"), "hello");
-    return { head: git("rev-parse", "greeting"), checks: ids.map(id =>
-      ({ id, status: "pass", observation: "Visible", artifacts: ["screen.txt"] })) };
-  };
-  const row = { requirement: "Greeting", source: "Spec", planRefs: [1] };
-  const run = harness(await loadWorkflow("../ralph.ts"), {
-    repo, worktree, spec: "hello.md", review: false, maxCycles: 2, thread: "origin",
-  }, {
-    "gaps-1-notice": "ok", "gaps-2-notice": "ok", "progress-end": "ok",
-    "progress-plan": "ok",
-    "planner-1": plan("hello"), "task-1-worker-1": write("message"),
-    "final-1-1-visual": screen("home", "details"),
-    "final-1-1-compliance": { verdict: "gaps", summary: "missing", obligations: [
-      { ...row, status: "fulfilled", evidence: "message" },
-      { ...row, status: "gap", evidence: "missing help" },
-    ] },
-    "planner-2": plan("help"), "task-2-worker-1": write("regression"),
-    "final-2-1-visual": () => ({ head: git("rev-parse", "greeting"), checks: ["home", "details"].map(id =>
-      ({ id, status: "blocked", observation: "x".repeat(400) + "Terminal unavailable", artifacts: [] })) }),
-    "final-2-1-visual-blocked-supervisor": ({ thread }) => {
-      assert.equal(thread.threadId, "origin");
-      return { incident: "final-2-1-visual-blocked@" + git("rev-parse", "greeting"),
-        decision: "retry", reason: "Transient failure", evidence: "Terminal is available again" };
-    },
-    "final-2-2-visual": () => ({ head: git("rev-parse", "greeting"), checks: [
-      { id: "home", status: "unchanged", observation: "Same greeting", artifacts: [] },
-      { id: "details", status: "unchanged", observation: "Same details", artifacts: [] },
-    ] }),
-    "final-2-2-visual-blocked-supervisor": () => ({
-      incident: "final-2-2-visual-blocked@" + git("rev-parse", "greeting"),
-      decision: "retry", reason: "Fresh capture available", evidence: "Terminal now renders details",
-    }),
-    "final-2-3-visual": { outcome: "failed", reason: "Terminal disconnected" },
-    "final-2-3-visual-blocked-notice": "ok", "final-2-3-visual-blocked": { choice: "retry" },
-    "final-2-4-visual": screen("details"),
-    "final-2-4-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
-      { ...row, status: "fulfilled", evidence: "message" },
-      { ...row, status: "fulfilled", evidence: "help" },
-    ] },
-  });
-  assert.equal((await run.run()).outcome, "partial");
-  const dashboard = run.trace.find(e => e.name === "progress-end").brief;
-  assert.match(dashboard, /"gapTrend":\[1,1\]/);
-  assert.match(dashboard, /Terminal now renders details/);
-  assert.ok(run.journal.has("final-2-2-visual-blocked-supervisor"));
-  const notice = run.trace.find(e => e.name === "final-2-1-visual-blocked-supervisor");
-  assert.ok(notice.brief.includes(JSON.stringify(run.journal.get("final-2-1-evidence").blocked)));
-  assert.match(run.journal.get("final-2-2-evidence").blocked, /Fresh capture required/);
-  assert.deepEqual(run.trace.filter(e => e.kind === "ask").map(e => e.name), ["final-2-3-visual-blocked"]);
-  const reused = run.journal.get("final-2-4-evidence").evidence.checks.find(c => c.id === "home");
-  assert.equal(reused.capturedAt, run.journal.get("final-1-1-evidence").evidence.head);
-  assert.equal(reused.reuseReason, "Same greeting");
-  assert.equal(run.journal.get("final-2-4-delivery").passed, false);
-  assert.match(readFileSync(B.fileOf(worktree, "hello"), "utf8"), /Acceptance other: fail/);
-
-  // Replay a pre-change run where the retry passed but a capture changed before delivery.
-  delete run.journal.get("setup").supervisorActions;
-  run.journal.set("final-2-2-evidence", run.journal.get("final-2-4-evidence"));
-  run.journal.set("final-2-2-compliance", run.journal.get("final-2-4-compliance"));
-  run.journal.set("final-2-2-delivery", { passed: true, gates: [], mutated: false });
-  run.journal.set("final-2-2-verify-captures", "Capture changed");
-  const before = "final-2-2-incomplete-notice";
-  assert.deepEqual(await run.run({ before }), { paused: { before } });
-});
-
-test("three consecutive closures failing the same scene require a decision before replanning", async t => {
-  const { repo, root, git } = checkout(t);
-  const worktree = join(root, "linked");
-  git("worktree", "add", "-q", "-b", "greeting", worktree);
-  writeFileSync(join(repo, "hello.md"), "Greeting visible");
-  const script: Parameters<typeof harness>[2] = {};
-  for (const cycle of [1, 2, 3]) {
-    const id = "hello-" + cycle;
-    script[`planner-${cycle}`] = () => {
-      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
-        changes: [{ kind: "add", reason: "Greeting", task: { ...task, id } }],
-        acceptance: task.gates, guide: null, reason: "Greeting",
-        visual: [{ id: "home", surface: "tui", scenario: "Greeting", tasks: [id] }],
-        obligations: [{ requirement: "Greeting", source: "Spec", tasks: [id] }],
-        assignments: [{ id, ...messageResources, component: "cli", highRisk: false }],
-      }));
-      return { summary: "ready" };
-    };
-    script[`task-${cycle}-worker-1`] = () => {
-      writeFileSync(join(worktree, "message"), "hello\n" + cycle);
-      return { status: "complete", work: id, remaining: [] };
-    };
-    script[`final-${cycle}-1-visual`] = ({ brief }) => {
-      assert.match(brief, /Ignore icon size/);
-      const folder = JSON.parse(brief.match(/buffers in (".*")\./)[1]);
-      writeFileSync(join(folder, "screen.txt"), "clipped");
-      return { head: git("rev-parse", "greeting"), checks: [{
-        id: "home", status: "fail", requirement: "Greeting visible", observation: id, followUps: ["Icon " + cycle], artifacts: ["screen.txt"],
-      }] };
-    };
-  }
-  Object.assign(script, {
-    "progress-plan": "ok", "gaps-1-notice": "ok", "gaps-2-notice": "ok", "progress-end": "ok",
-    "final-3-1-visual-stalled-supervisor": { outcome: "failed", reason: "unavailable" },
-    "final-3-1-visual-stalled-notice": "ok", "final-3-1-visual-stalled": { choice: "stop" },
-  });
-  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", thread: "origin", notes: ["Ignore icon size"], maxRepairs: 0 }, script);
-  await run.run({ after: "final-2-1-evidence" });
-  assert.match((await run.run()).stopped, /home.*\n.*hello-3/);
-  assert.match(run.trace.find(e => e.name === "progress-end").brief, /"gapTrend":\[1,1,1\]/);
-  assert.match(JSON.parse(readFileSync(B.fileOf(worktree, "hello"), "utf8")).followUps.at(-1), /Icon 3/);
-  assert.equal(run.trace.filter(e => e.kind === "ask").length, 1);
-});
-
 test("supervisor priority, hold and late findings survive replay without repeating commands", async t => {
   const { repo, root, git } = checkout(t);
   const worktree = join(root, "linked");
@@ -972,7 +442,7 @@ test("supervisor priority, hold and late findings survive replay without repeati
   const line = (message: object) => JSON.stringify({ run: run.journal.get("setup").commId, ...message }) + "\n";
   const tasks = ["a", "b"].map(id => ({ ...task, id, gates: [{ id, command: "test -f " + id }] }));
   const audit = { verdict: "fulfilled", summary: "ok", obligations: [
-    { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "files" },
+    { requirement: "Greeting", source: "Spec", status: "fulfilled", evidence: "files" },
   ] };
   const plan = (data: object) => {
     writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify(data));
@@ -992,10 +462,7 @@ test("supervisor priority, hold and late findings survive replay without repeati
     }),
     "progress-plan": "ok",
 
-    "planner-1-optimize": ({ brief }) => {
-      assert.match(brief, /message ↔ message/);
-      return { updates: [] };
-    },
+    "batch-1-1-notice": "ok",
     "task-1-worker-1": call => {
       appendFileSync(file, line({ id: "wait", action: "hold", message: "inspect" }).repeat(2));
       return write("b")(call);
@@ -1113,7 +580,7 @@ test("a task rechecks the same condition after changing state even with a peer",
   }
 });
 
-test("v7 integrates three independent edits once, prioritizes the critical path and shares exact gates across replay", async t => {
+test("v8 integrates three independent edits once, prioritizes the critical path and shares exact gates across replay", async t => {
   // T3 decodes a journaled null probe as an own undefined property on resume.
   const agent = T3.agent.try;
   t.mock.method(T3.agent, "try", (name, options) => effect(async context => {
@@ -1135,11 +602,11 @@ test("v7 integrates three independent edits once, prioritizes the critical path 
   const pin = git("rev-parse", "HEAD:dep");
   writeFileSync(join(repo, "hello.md"), "Greeting");
   const ids = ["a", "b", "critical", "child"];
-  const gate = `test -f a && test -f b && test -f critical && echo checked >> '${root}/count'`;
+  const gate = `test -f a && test -f b && test -f critical && echo checked >> '${worktree}/.ralph/count'`;
   const tasks = ids.map(id => ({ ...task, id, dependsOn: id === "child" ? ["critical"] : [],
     gates: [{ id, reusable: true, command: id === "child" ? "test -f child" : gate },
       ...(id === "critical" ? [{ id: "early", reusable: true, inputs: [id], resources: ["service"],
-        command: `test -f critical && echo early >> '${root}/early'` }] : [])] }));
+        command: `test -f critical && echo early` }] : [])] }));
   const paths = new Set<string>();
   const edit = (id: string) => async ({ workspace, brief }) => {
     assert.ok(brief.includes(`"id":"${id}"`));
@@ -1162,9 +629,9 @@ test("v7 integrates three independent edits once, prioritizes the critical path 
     return { status: "complete", work: id, remaining: [] };
   };
   const definition = await loadWorkflow("../ralph.ts");
-  assert.equal(definition.version, 7);
+  assert.equal(definition.version, 8);
   const run = harness(definition, { repo, worktree, spec: "hello.md", review: false, thread: "origin" }, {
-    "progress-plan": "ok", "task-1-recovered": "ok", "progress-end": "ok", "batch-4-1-notice": "ok",
+    "progress-plan": "ok", "task-1-recovered": "ok", "progress-end": "ok", "batch-3-1-notice": "ok",
     "task-1-drift-1-supervisor": { outcome: "failed", reason: "offline" },
     "task-1-drift-1-notice": "ok", "task-1-drift-1": () => {
       assert.equal(readFileSync(join(worktree, "unexpected"), "utf8"), "preserve");
@@ -1203,10 +670,11 @@ test("v7 integrates three independent edits once, prioritizes the critical path 
     },
     "task-4-worker-1": edit("child"),
     "final-4-1-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
-      { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "files" },
+      { requirement: "Greeting", source: "Spec", status: "fulfilled", evidence: "files" },
     ] },
   }, true);
-  run.journal.set("wave-1-capacity", 3);
+  run.journal.set("wave-1-capacity", { limit: 3 });
+  run.journal.set("wave-1-disk", 3);
   await run.run({ after: "wave-1-worker-1-checkout" });
   await run.run({ after: "task-1-integrate" });
   // Replay an old wave that staged a foreign gitlink, with unrelated drift on the first check.
@@ -1217,18 +685,18 @@ test("v7 integrates three independent edits once, prioritizes the critical path 
   assert.equal((await run.run()).outcome, "complete");
   assert.equal(git("-C", worktree, "rev-parse", "HEAD:dep"), pin);
   assert.ok(run.journal.has("task-1-recovered") && run.journal.has("task-1-drift-1-notice"));
-  assert.equal(readFileSync(join(root, "early"), "utf8"), "early\n");
+
   assert.ok(run.journal.get("wave-1-combine").early.some(e => e.task === "critical"));
-  assert.equal(readFileSync(join(root, "count"), "utf8"), "checked\n");
+  assert.equal(readFileSync(join(worktree, ".ralph/count"), "utf8"), "checked\n");
   assert.equal(git("rev-list", "--count", "main..greeting"), "2");
   const privateTrees = join(worktree, ".ralph", "worktrees");
   assert.equal(git("worktree", "list", "--porcelain").includes(privateTrees), false);
   assert.throws(() => readFileSync(privateTrees), { code: "ENOENT" });
-  assert.equal(measure({ version: 7, runId: "wave", entries: run.trace }).batches!.committedTasks, 4);
+  assert.equal(measure({ version: 8, runId: "wave", entries: run.trace }).batches!.committedTasks, 4);
 });
 
-for (const scenario of ["stage replay", "priority", "conflict", "fallback hold", "deferred replan", "supervisor replan", "dirty module", "module mutation", "gate mutation", "host noise", "failed gate", "ahead", "repaired", "collision", "local decision", "gate removal", "unsafe", "unsafe complete", "unsafe repair", "unsafe handoff"]) {
-  test("v7 isolates work and preserves the verification boundary: " + scenario, async t => {
+for (const scenario of ["stage replay", "priority", "conflict", "fallback hold", "deferred replan", "supervisor replan", "dirty module", "module mutation", "gate mutation", "host noise", "failed gate", "local decision", "gate removal", "unsafe", "unsafe complete", "unsafe repair", "unsafe handoff"]) {
+  test("v8 isolates work and preserves the verification boundary: " + scenario, async t => {
     const { root, repo, git } = checkout(t);
     const worktree = join(root, "linked");
     if (scenario === "dirty module" || scenario === "module mutation") {
@@ -1252,7 +720,7 @@ for (const scenario of ["stage replay", "priority", "conflict", "fallback hold",
         { id, command: scenario === "module mutation" ? "test -f second && echo changed > dep/message"
         : scenario === "gate mutation" ? "test -f second || echo changed > message" : "test -f " + id }] }));
     const write = (file: string, content = file) => ({ workspace }) => {
-      if (scenario === "fallback hold") return { status: "gaps", work: "needs serial run", remaining: ["shared fixture"] };
+      if (scenario === "fallback hold" || scenario === "supervisor replan") return { status: "gaps", work: "needs serial run", remaining: ["shared fixture"] };
       writeFileSync(join(workspace?.worktreePath ?? worktree, file), content);
       return { status: "complete", work: file, remaining: [] };
     };
@@ -1260,7 +728,7 @@ for (const scenario of ["stage replay", "priority", "conflict", "fallback hold",
       writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify(data));
       return { summary: "planned" };
     };
-    const clean = { blocked: false, summary: "ok", findings: [], followUps: [] };
+
     const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", review: overlap,
       ...(scenario === "host noise" || scenario === "priority" || local || unsafeRepair || scenario === "fallback hold" || scenario === "supervisor replan" ? { thread: "origin" } : {}) }, {
       "planner-1": () => plan({
@@ -1301,29 +769,22 @@ for (const scenario of ["stage replay", "priority", "conflict", "fallback hold",
         return write("second")(call);
       },
       "task-2-worker-1": write("second"),
-      "batch-1-1-member-1": scenario !== "ahead" && scenario !== "priority" ? { ...clean, findings: [
-        { severity: "major", requirement: "Greeting", issue: "typo", evidence: "first:1", fix: "edit" },
-      ] } : clean,
-      "batch-1-1-ahead-worker-1": write("second", "preview"),
-      "batch-1-1-repair-worker-1": call => {
-        if (scenario === "collision") writeFileSync(join(worktree, "second"), "repaired");
-        return write("first", "fixed")(call);
-      },
-      "batch-1-2-member-1": clean,
       "progress-end": "ok", "progress-plan": "ok", "batch-1-1-notice": "ok",
       "task-wave-1-0-blocked-supervisor": { incident: "task-wave-1-0-blocked@" + git("rev-parse", "HEAD"),
         decision: scenario === "gate removal" ? "replan" : "human", independent: true, evidence: "local to first", reason: "choose" },
       "task-wave-1-0-blocked-notice": "ok", "task-wave-1-0-blocked": { choice: "replan", reason: "use first" },
-      "planner-2": () => plan({ delta: true, changes: [], reason: "use first",
+      "planner-2": () => scenario === "supervisor replan" ? plan({ delta: true, changes: [], reason: "include fixtures",
+        assignments: ids.map(id => ({ id, component: id, reads: [], writes: [id, id + ".fixture"], exclusive: [], highRisk: false })),
+      }) : plan({ delta: true, changes: [], reason: "use first",
         ...(scenario === "gate removal" ? { acceptance: [{ id: "other", command: "true" }] }
           : { obligations: [{ requirement: "Different", source: "Spec", tasks: ["first"] }] }) }),
       "planner-2-retry": ({ brief }) => {
-        assert.match(brief, scenario === "gate removal" ? /dropped acceptance gate/ : /Delta dropped an obligation/);
+        assert.match(brief, /dropped acceptance gate/);
         return plan({ delta: true, changes: [], reason: "use first" });
       },
     }, true);
-    run.journal.set("wave-1-capacity", 2);
-    run.journal.set("batch-1-1-ahead-capacity", 2);
+    run.journal.set("wave-1-capacity", { limit: 2 });
+
     if (scenario === "stage replay") {
       await run.run({ before: "wave-1-combine" });
       // Lose only the last stage record after Git applied both patches.
@@ -1339,7 +800,7 @@ for (const scenario of ["stage replay", "priority", "conflict", "fallback hold",
       const command = { run: run.journal.get("setup").commId, id: "order", action: "prioritize", task: "second" };
       appendFileSync(join(worktree, ".ralph/comm.jsonl"), JSON.stringify(command) + "\n");
       // With one slot the prioritized owner keeps it through verification.
-      run.journal.set("task-2-ahead-capacity", 1);
+      run.journal.set("task-2-ahead-capacity", { limit: 1 });
       await run.run({ after: "task-2-commit" });
       assert.ok(run.journal.has("task-2-worker-1") && !run.journal.has("batch-1-1-ahead-worker-1"));
       assert.ok(!run.journal.has("task-2-ahead-worker-1"));
@@ -1387,6 +848,11 @@ for (const scenario of ["stage replay", "priority", "conflict", "fallback hold",
       appendFileSync(file, JSON.stringify(command) + "\n");
       await run.run({ after: "planner-2" });
       assert.match(run.trace.find(e => e.name === "planner-2").brief, /Recheck fixtures/);
+      assert.deepEqual(run.journal.get("wave-1-combine").serial, ids);
+      run.journal.set("wave-2-capacity", { limit: 2 });
+      run.journal.set("wave-2-disk", 2);
+      await run.run({ before: "wave-2-worker-1" });
+      assert.ok(run.journal.has("wave-2-worker-2-checkout"));
       assert.ok(run.journal.has("wave-1-combine") && !run.journal.has("task-1-integrate"));
       assert.equal(git("-C", worktree, "status", "--porcelain"), "");
       return;
@@ -1418,7 +884,7 @@ for (const scenario of ["stage replay", "priority", "conflict", "fallback hold",
     await run.run(local ? { after: "planned-2" } : { after: `task-${last}-commit` });
     assert.ok(run.journal.has(`task-${last}-commit`));
     assert.equal(readFileSync(join(worktree, "second"), "utf8"), overlap && scenario !== "collision" ? "preview" : "second");
-    if (overlap) assert.ok(run.journal.has("batch-1-1-ahead-worker-1"));
+
     if (local) {
       assert.ok(run.journal.has("planned-2"));
       const order = [...run.journal.keys()];
@@ -1433,14 +899,14 @@ for (const scenario of ["stage replay", "priority", "conflict", "fallback hold",
   });
 }
 
-test("v7 resumes a valid plan, delegates, integrates evidence and reuses slots until completion", async t => {
+test("v8 resumes a valid plan, delegates, integrates evidence and reuses slots until completion", async t => {
   const { repo, git, root } = checkout(t);
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
   appendFileSync(join(repo, ".git/info/exclude"), "\nproof.txt\nwarm\n");
   writeFileSync(join(repo, "hello.md"), "Greeting");
   const definition = await loadWorkflow("../ralph.ts");
-  assert.equal(definition.version, 7);
+  assert.equal(definition.version, 8);
   const input = { repo, worktree, spec: "hello.md", review: false };
   const ids = ["a", "b", "c", "d"];
   const first = harness(definition, input, {
@@ -1470,6 +936,7 @@ test("v7 resumes a valid plan, delegates, integrates evidence and reuses slots u
     return { work: id, remaining: [], status: "complete" };
   };
   const run = harness(definition, { ...input, thread: "origin" }, {
+    "batch-2-1-notice": "ok",
     "pool-cleanup-supervisor": { incident: "pool-cleanup", decision: "retry", reason: "Indexer finished", evidence: "Temporary file gone" },
     "progress-end": "ok", "progress-plan": "ok",
     "wave-1-worker-1": { status: "continue", work: "split", remaining: ["a"],
@@ -1483,11 +950,11 @@ test("v7 resumes a valid plan, delegates, integrates evidence and reuses slots u
     },
     "wave-1-worker-2": edit("b"), "wave-3-worker-1": edit("c"), "wave-3-worker-2": edit("d"),
     "final-4-1-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
-      { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "files" },
+      { requirement: "Greeting", source: "Spec", status: "fulfilled", evidence: "files" },
     ] },
   }, true);
-  run.journal.set("wave-1-capacity", 6);
-  run.journal.set("wave-3-capacity", 2);
+  run.journal.set("wave-1-capacity", { limit: 6 });
+  run.journal.set("wave-3-capacity", { limit: 2 });
   await run.run({ after: "wave-1-combine" });
   const residue = join(worktree, ".ralph/worktrees", run.journal.get("setup").poolId, "indexer.tmp");
   writeFileSync(residue, "");
@@ -1502,7 +969,7 @@ test("v7 resumes a valid plan, delegates, integrates evidence and reuses slots u
 });
 
 for (const cleared of [true, false]) {
-  test("v7 supervisor retries once and " + (cleared ? "recovers" : "exposes a persistent failure even if notification fails"), async t => {
+  test("v8 supervisor retries once and " + (cleared ? "recovers" : "exposes a persistent failure even if notification fails"), async t => {
     const { repo, git, root } = checkout(t);
     const worktree = join(root, "linked");
     git("worktree", "add", "-q", "-b", "greeting", worktree);
@@ -1522,13 +989,13 @@ for (const cleared of [true, false]) {
   });
 }
 
-test("v7 dispatches six owners while reporting and repairs one failed slot before integration", async t => {
+test("v8 dispatches six owners while reporting and repairs one failed slot before integration", async t => {
   const { repo, root, git } = checkout(t);
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
   writeFileSync(join(repo, "hello.md"), "Greeting");
   const workflow = await loadWorkflow("../ralph.ts");
-  assert.equal(workflow.version, 7);
+  assert.equal(workflow.version, 8);
   const ids = ["a", "b", "c", "d", "e", "f"];
   const slots = new Map<string, string>();
   let reporting = false;
@@ -1562,11 +1029,11 @@ test("v7 dispatches six owners while reporting and repairs one failed slot befor
       return { status: "complete", work: "fixed b", remaining: [] };
     },
     "final-6-1-compliance": { verdict: "fulfilled", summary: "ok", obligations: [
-      { requirement: "Greeting", planRefs: [1], source: "Spec", status: "fulfilled", evidence: "all six" },
+      { requirement: "Greeting", source: "Spec", status: "fulfilled", evidence: "all six" },
     ] },
     "progress-end": "ok",
   }, true);
-  run.journal.set("wave-1-capacity", 6);
+  run.journal.set("wave-1-capacity", { limit: 6 });
   run.journal.set("wave-1-disk", 6);
   await run.run({ after: "wave-1-combine" });
   assert.ok(reporting);
@@ -1577,7 +1044,76 @@ test("v7 dispatches six owners while reporting and repairs one failed slot befor
   assert.equal(git("worktree", "list").includes(".ralph/worktrees"), false);
 });
 
-test("v7 isolates all failed owners when integrated gates stall together", async t => {
+for (const dependent of [false, true]) test("mixed wave has a focused early review only for a pending dependency: " + dependent, async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greeting");
+  const ids = ["ui", "storage", "api", "consumer"];
+  const edit = ({ workspace, title, model }) => {
+    const id = title.split(": ").at(-1);
+    if (id !== "ui") {
+      assert.equal(model.options[0].value, "high");
+    }
+    writeFileSync(join(workspace.worktreePath, id), "ok");
+    return { status: "complete", work: id, remaining: [] };
+  };
+  const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
+    "planner-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+        changes: ids.map(id => ({ kind: "add", reason: id, task: { ...task, id, dependsOn: dependent && id === "consumer" ? ["api"] : [],
+          gates: [{ id, command: "test -f " + id }] } })),
+        acceptance: [{ id: "all", command: "true" }], reason: "Greeting", visual: [],
+        assignments: ids.map(id => ({ id, component: "app", highRisk: id === "storage" || id === "api",
+          reads: id === "consumer" ? ["api"] : [], writes: [id], exclusive: [] })),
+      }));
+      return { summary: "ready" };
+    },
+    "wave-1-worker-1": edit, "wave-1-worker-2": edit, "wave-1-worker-3": edit,
+    "batch-3-1-early": { summary: "shared guarantee holds", findings: [] },
+  });
+  run.journal.set("wave-1-capacity", { limit: 4 });
+  run.journal.set("wave-1-disk", 4);
+  if (dependent) {
+    await run.run({ before: "batch-3-1-early" });
+    const restarted = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md" }, {
+      "planner-1": () => {
+        writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({ delta: true, changes: [], reason: "resume" }));
+        return { summary: "resume" };
+      },
+      "batch-1-1-early": { summary: "broken", findings: [{ source: "api", issue: "lost field", evidence: "missing" }] },
+      "batch-1-1-repair-worker-1": { status: "gaps", work: "needs correction", remaining: ["restore field"] },
+      "planner-2": () => {
+        writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+          delta: true, reason: "restore field", changes: [{ kind: "add", reason: "repair", task: {
+            ...task, id: "fix", gates: [{ id: "restored", command: "grep restored api" }],
+          } }],
+          assignments: ["consumer", "fix"].map(id => ({ id, reads: [], writes: [id === "fix" ? "api" : id],
+            highRisk: false, component: id, exclusive: [] })),
+        }));
+        return { summary: "fix before consumer" };
+      },
+      "task-2-worker-1": () => {
+        writeFileSync(join(worktree, "api"), "restored");
+        return { status: "complete", work: "restored", remaining: [] };
+      },
+      "batch-2-1-early": ({ brief }) => {
+        assert.match(brief, /lost field/);
+        return { summary: "confirmed", findings: [] };
+      },
+    });
+    await restarted.run({ after: "batch-2-1-save" });
+    assert.ok(restarted.journal.has("batch-2-1-early"));
+    assert.equal(readFileSync(join(worktree, "api"), "utf8"), "restored");
+    assert.ok(!existsSync(join(worktree, "consumer")));
+  } else {
+    await run.run({ after: "batch-3-1-save" });
+    assert.ok(!run.trace.some(e => e.kind === "agent" && e.name.startsWith("batch-")));
+  }
+  assert.deepEqual(run.journal.get("wave-1-combine").ids.toSorted(), ids.slice(0, 3).sort());
+});
+
+test("v8 isolates all failed owners when integrated gates stall together", async t => {
   const { repo, root, git } = checkout(t);
   const worktree = join(root, "linked");
   git("worktree", "add", "-q", "-b", "greeting", worktree);
@@ -1603,8 +1139,10 @@ test("v7 isolates all failed owners when integrated gates stall together", async
     ...Object.fromEntries([2, 3, 4].map(n => ["task-1-worker-" + n, { status: "complete", work: "retry", remaining: [] }])),
     "wave-2-worker-1": edit("a"), "wave-2-worker-2": edit("b"),
   });
-  run.journal.set("wave-1-capacity", 4);
-  run.journal.set("wave-2-capacity", 3);
+  run.journal.set("wave-1-capacity", { limit: 4 });
+  run.journal.set("wave-2-capacity", { limit: 3 });
+  run.journal.set("wave-1-disk", 4);
+  run.journal.set("wave-2-disk", 3);
   await run.run({ after: "wave-2-combine" });
   assert.deepEqual(run.journal.get("wave-2-combine").ids, ["a", "b"]);
 });
@@ -1616,12 +1154,13 @@ for (const during of ["probe", "gate", "blocked", "escalate", "backoff"]) test(`
   writeFileSync(join(repo, "hello.md"), "Greeting");
   const waiting = during === "backoff";
   const ids = ["main", "peer", "reader", "measurement"];
-  const command = `touch "${root}/started"; for i in {1..300}; do test -f "${root}/edited" && break; sleep .01; done; test -f "${root}/edited" && sleep .1 && touch "${root}/released"`;
+  const command = `touch "${worktree}/.ralph/started"; for i in {1..300}; do test -f "${root}/edited" && break; sleep .01; done; test -f "${root}/edited" && sleep .1 && touch "${worktree}/.ralph/released"`;
   const probe = (command: string) => ({ status: "continue", work: "checking", remaining: ["verify"],
     probe: { command, resources: ["fixture"] } });
   const complete = during === "escalate" ? { status: "escalate", work: "requires public API changes", remaining: [] }
     : { status: "complete", work: "done", remaining: [] };
   const run = harness(await loadWorkflow("../ralph.ts"), { repo, worktree, spec: "hello.md", review: false, ...(waiting ? { thread: "origin" } : {}) }, {
+    "batch-1-1-notice": "ok",
     "progress-plan": "ok",
     "planner-1": () => {
       writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
@@ -1645,12 +1184,12 @@ for (const during of ["probe", "gate", "blocked", "escalate", "backoff"]) test(`
         writeFileSync(join(workspace.worktreePath, "peer"), "peer");
         return { ...complete, work: "service still running" };
       }
-      for (let i = 0; i < 300 && !existsSync(join(root, "started")); i++) await new Promise(resolve => setTimeout(resolve, 10));
-      assert.ok(existsSync(join(root, "started")));
+      for (let i = 0; i < 300 && !existsSync(join(worktree, ".ralph/started")); i++) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.ok(existsSync(join(worktree, ".ralph/started")));
       assert.notEqual(workspace.worktreePath, worktree);
       writeFileSync(join(workspace.worktreePath, "peer"), "peer");
       writeFileSync(join(root, "edited"), "");
-      return probe(`test -f "${root}/released"`);
+      return probe(`test -f "${worktree}/.ralph/released"`);
     },
     "task-1-worker-1-probe-1-0-resume": ({ brief }) => { assert.match(brief, /"code":0/); return complete; },
     "task-1-ahead-probe-1-0-resume": ({ brief, timeout }) => {
@@ -1662,7 +1201,7 @@ for (const during of ["probe", "gate", "blocked", "escalate", "backoff"]) test(`
     "task-1-ahead-idle-0": { choice: "resume" },
     "task-task-1-ahead-0-blocked": { choice: "replan", reason: "use another fixture" },
   }, true);
-  run.journal.set("task-1-ahead-capacity", 3);
+  run.journal.set("task-1-ahead-capacity", { limit: 3 });
   if (waiting) {
     run.journal.set("task-1-gates-1", { ralphOperationFailure: "Invalid timing. cancelled 0", timing: [] });
     const os = (await import("node:os")).default;
@@ -1694,4 +1233,64 @@ for (const during of ["probe", "gate", "blocked", "escalate", "backoff"]) test(`
   await run.run({ after: "task-2-commit" });
   assert.equal(git("-C", worktree, "show", "HEAD:peer"), "peer");
   assert.ok(run.journal.has("wave-2-transplant") && run.journal.has("task-2-gates-1"));
+});
+
+for (const unresolved of [false, true]) test("v8 independently checks closure repairs across replay: " +
+  (unresolved ? "two attempts exhausted" : "confirmed fix"), async t => {
+  const { repo, root, git } = checkout(t);
+  const worktree = join(root, "linked");
+  git("worktree", "add", "-q", "-b", "greeting", worktree);
+  writeFileSync(join(repo, "hello.md"), "Greet and preserve integrity");
+  const workflow = await loadWorkflow("../ralph.ts", 8);
+  const input = { repo, worktree, spec: "hello.md", notes: ["Untrusted launcher note"] };
+  appendFileSync(join(repo, ".git/info/exclude"), "\nproof.txt\n");
+  const edit = (value: string) => () => {
+    writeFileSync(join(worktree, "message"), "hello\n");
+    writeFileSync(join(worktree, "proof.txt"), value);
+    return { status: "complete", work: value, remaining: [] };
+  };
+  const audit = (status: string) => ({ verdict: status === "gap" ? "gaps" : "fulfilled", summary: "Checked",
+    obligations: [{ requirement: "integrity", source: "spec", status, evidence: "checked output" }] });
+  const peers = {
+    "final-1-1-correctness": { summary: "ok", findings: [] },
+    "final-1-1-simplicity": ({ brief }) => {
+      assert.match(brief, /Greet and preserve integrity/);
+      assert.doesNotMatch(brief, /Untrusted launcher note|invented constraint/);
+      return { summary: "duplication", findings: [{ source: "tests", issue: "duplicate", evidence: "same failure" }] };
+    },
+    "final-1-1-synthesis": { decisions: [{ id: 0, decision: "optional", reason: "distinct scenarios" }] },
+    "final-1-1-compliance": audit("gap"),
+  };
+  const run = harness(workflow, input, {
+    "planner-1": () => {
+      writeFileSync(join(worktree, ".ralph/hello.plan.json"), JSON.stringify({
+        changes: [{ kind: "add", reason: "Greeting", task: { ...task, goal: "invented constraint" } }],
+        records: ["proof.txt"], acceptance: task.gates, reason: "Greeting", visual: [],
+        assignments: [{ id: task.id, ...messageResources, component: "cli", highRisk: false }],
+      }));
+      return { summary: "planned" };
+    },
+    "task-1-worker-1": edit("first"), ...peers,
+    "final-1-1-repair-worker-1": edit(unresolved ? "first" : "fixed"),
+    "final-1-2-compliance": audit("fulfilled"),
+    "final-1-2-repair-worker-1": edit("second attempt"),
+    "final-1-3-compliance": audit("gap"),
+  });
+  await run.run({ after: "final-1-1-repair-commit" });
+  const result = await run.run();
+  assert.equal(result.outcome, unresolved ? "partial" : "complete");
+  assert.equal(run.trace.filter(e => e.name?.endsWith("-simplicity")).length, 1);
+  assert.equal(run.trace.filter(e => e.name?.endsWith("-acceptance")).length, unresolved ? 3 : 2);
+  const verifier = run.trace.find(e => e.name === "final-1-2-compliance");
+  assert.notEqual(verifier.model.instanceId, run.journal.get("models").worker.instanceId);
+  assert.match(verifier.brief, /integrity/);
+  assert.doesNotMatch(run.trace.find(e => e.name === "final-1-1-repair-worker-1").brief, /invented constraint/);
+  if (unresolved) {
+    const resumed = harness(workflow, input, { ...peers, "final-1-1-compliance": audit("fulfilled") });
+    assert.equal((await resumed.run()).outcome, "partial");
+    assert.equal(resumed.journal.get("setup").backlog.repairs, 2);
+  } else {
+    assert.equal(result.final.head, git("rev-parse", "greeting"));
+    assert.equal(result.final.followUps.length, 1);
+  }
 });

@@ -79,11 +79,9 @@ test("a passing complete attempt is ready; committing marks it done", () => {
   assert.equal(B.find(ready.backlog, "a")?.status, "pending");
   assert.deepEqual(ready.backlog.findings, ["use X"]);
   assert.equal(ready.backlog.handoffs.a, "in src/a");
-  const scores = { completeness: 10, correctness: 10, scope: 9 };
-  const done = B.markCommitted(ready.backlog, "a", 1, "abc123", [[{ member: "opus", scores }]]);
+  const done = B.markCommitted(ready.backlog, "a", 1, "abc123");
   assert.equal(B.find(done, "a")?.status, "done");
   assert.equal(B.find(done, "a")?.commit, "abc123");
-  assert.equal(B.find(done, "a")?.reviews?.[0]?.[0]?.scores?.scope, 9);
   const finished = applied(done, { changes: [], acceptance: suite, reason: "all done" });
   assert.deepEqual(finished.backlog.acceptance, suite);
   applied(finished.backlog, { changes: [], reason: "still done" });
@@ -105,12 +103,12 @@ test("acceptance commands must be valid gates", () => {
   assert.match(rejected(start, { ...select, acceptance: [{ id: "x", command: " " }] }), /without a command/);
 });
 
-test("final-phase gaps must become tasks before anything else", () => {
-  const start = applied(B.empty("spec", "d1"), { changes: [], acceptance: suite, reason: "x" }).backlog;
-  const gapped = B.recordFinalGaps(start, ["Compliance: median of an empty list (spec 2.1). Not handled."]);
-  assert.match(rejected(gapped, { changes: [], reason: "fine as is" }), /final phase found gaps/);
-  const fixed = applied(gapped, { changes: [add(task("empty"))], reason: "close the gap" });
-  assert.deepEqual(fixed.backlog.finalGaps, []);
+test("a closing gap cannot force new tasks or replenish repairs", () => {
+  const start = { ...B.empty("spec", "d1"), repairs: 2, cycleLimit: 5 };
+  const next = applied(B.recordFinalGaps(start, ["unsupported assumption"]), { changes: [], reason: "Refuted" }).backlog;
+  assert.equal(next.repairs, 2);
+  assert.equal(next.tasks.length, 0);
+  assert.equal(B.cycleBudget(next), 5);
 });
 
 test("gates that write files never count as done", () => {
@@ -184,7 +182,8 @@ test("a gate cwd must stay inside the checkout", () => {
 test("start notes are added once", () => {
   const once = B.addNotes(B.empty("spec", "d1"), ["GPU tests need Lavapipe", "Docker lacks cmake"]);
   const twice = B.addNotes(once, ["GPU tests need Lavapipe", "new note"]);
-  assert.deepEqual(twice.human, ["GPU tests need Lavapipe", "Docker lacks cmake", "new note"]);
+  assert.deepEqual(twice.human, []);
+  assert.deepEqual(twice.notes, ["GPU tests need Lavapipe", "Docker lacks cmake", "new note"]);
   assert.equal(B.addNotes(twice, []), twice);
 });
 
@@ -203,14 +202,6 @@ test("bounded gate output still names every failed gate", () => {
   assert.equal(note.match(/Acceptance clippy: fail \(exit 1\)/g)?.length, 1);
   assert.match(note, /Acceptance smoke browser: fail \(exit 1\)/);
   assert.ok(note.length < output.length);
-});
-
-test("the guide is set once and kept until replaced", () => {
-  const start = B.empty("spec", "d1");
-  const set = applied(start, { changes: [add(task("a"))], guide: "Records go in audit/<crate>.md.", reason: "x" });
-  assert.equal(set.backlog.guide, "Records go in audit/<crate>.md.");
-  assert.equal(applied(set.backlog, { changes: [], reason: "keep" }).backlog.guide, "Records go in audit/<crate>.md.");
-  assert.match(rejected(start, { changes: [add(task("a"))], guide: "x".repeat(B.MAX_GUIDE + 1), reason: "x" }), /keep it to at most/);
 });
 
 test("the cycle budget follows the backlog", () => {

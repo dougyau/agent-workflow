@@ -1,6 +1,8 @@
 // Files out of git that tasks write as their output (records, drafts), named by the dispatcher as
 // patterns. Git puts the code back when a cycle's work is discarded; these are saved before each task
 // and put back the same way, so a discarded cycle leaves no record that HEAD's code does not back.
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { copyFile, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
@@ -78,6 +80,17 @@ export const matchRecords = async (cwd: string, patterns: ReadonlyArray<string>)
   for (const pattern of patterns) await visit(pattern.split("/"), "", 0);
   return [...found].sort();
 };
+
+// A repair can change only ignored deliverables, leaving the Git commit unchanged.
+export async function reviewState(cwd: string, head: string, patterns: readonly string[]) {
+  const hash = createHash("sha256").update(head);
+  for (const path of await matchRecords(cwd, patterns)) {
+    const file = createHash("sha256");
+    for await (const chunk of createReadStream(join(cwd, path))) file.update(chunk);
+    hash.update(path).update("\0").update(file.digest());
+  }
+  return hash.digest("hex");
+}
 
 interface Manifest {
   readonly patterns: ReadonlyArray<string>;
