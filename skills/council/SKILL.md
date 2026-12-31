@@ -50,9 +50,12 @@ This rule applies to code reviews, not design discussions or plan votes.
 
 Every deduction must identify a concrete defect in the change. Report
 pre-existing issues the change does not aggravate, optional improvements
-and cosmetic nits separately without deducting points. For unnecessary
-abstractions, parsing, configuration, defensive handling or tests, name the
-simpler alternative and show how it preserves each required behavior.
+and cosmetic nits separately without deducting points. For simplicity
+deductions, identify the avoidable mechanism, including any needless
+reconstruction of facts already available. Show how a concrete alternative
+reduces total complexity across callers and tests, preserves each required
+behavior and avoids new or worsened regressions. Fewer files or lines alone
+do not justify a deduction.
 Removing substantial unnecessary code, duplicate tests or gate time while
 preserving coverage is a major finding.
 

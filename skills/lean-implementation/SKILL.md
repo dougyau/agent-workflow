@@ -5,8 +5,14 @@ description: "Use when implementing features, fixing bugs, or choosing regressio
 
 # Lean implementation
 
-Choose the simplest change that fully meets the request and preserves existing
-guarantees. Follow local patterns. Add an abstraction, option or fallback only
+Choose the simplest change that fully meets the request and preserves required
+guarantees. Compare the state, coupling, failure modes and verification each
+solution adds. A smaller diff can cost more to maintain. Prefer a point that
+already knows the relevant facts over reconstructing them from side effects.
+Prefer a shared boundary when it prevents gaps in coverage or keeps a
+critical rule consistent across callers.
+
+Follow local patterns. Add an abstraction, option or fallback only
 when a current caller, requirement or concrete failure needs it. Fix the cause
 of a bug across affected paths without generalizing for hypothetical uses.
 
