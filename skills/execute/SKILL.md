@@ -19,9 +19,13 @@ Identify the observable outcome, exclusions, required checks and the original
 baseline for this change. On a resumed branch, distinguish that baseline from today's HEAD.
 
 Treat preservation requirements as constraints. A plan, prior implementation
-or review cannot expand scope. Before changing adjacent behavior, establish
-which explicit outcome requires it or which regression this change caused.
-Prefer removing the cause in your change. Report unrelated defects separately.
+or review cannot expand scope. Keep agreed outcomes, exclusions and explicit
+user choices fixed. Other technical choices remain replaceable. Before changing
+adjacent behavior, identify the authorized outcome that requires it or show
+a concrete regression your implementation introduces or aggravates relative
+to the original baseline.
+Prefer undoing your own design choice over adding a workaround when that
+still meets the request. Report unrelated defects separately.
 If safe delivery requires a scope change, explain why and ask before proceeding.
 
 ## Keep going
@@ -69,18 +73,21 @@ notification, read `task_status`, verify the result and integrate it. Never poll
 Fix small issues yourself. For substantial follow-up on the same assignment,
 reuse the implementer's thread via `t3_thread_send` or native follow-up.
 
-Give **every implementation delegate** the relevant decisions, exclusions,
-owned files, acceptance criteria and a narrow check for its slice. Include these
-instructions explicitly, even when the child starts without parent context. Do
-not ask delegates to load separate `lean-implementation`, `scope-discipline`, or
+Give **every implementation delegate** the user's decisions separately from
+your technical suggestions, plus exclusions, owned files, acceptance criteria
+and a narrow check for its slice. Include these instructions explicitly, even
+when the child starts without parent context. Do not ask delegates to load
+separate `lean-implementation`, `scope-discipline`, or
 `verify-behavior` skill files—the rules below already carry them inline.
 
 > Others may be editing this checkout. Preserve their edits and stay within
-> your assigned checkout and scope.
+> your assigned checkout and scope. If the approach requires changes outside
+> that scope, report the evidence to the coordinator and leave those changes to them.
 > Apply ponytail at full level if available (reuse if already active at full).
 > Read only the files and sections you need; if `.codegraph/` exists, use
 > `codegraph_explore` (or `codegraph explore`) first instead of dumping whole
-> files. Use the simplest complete change, reuse coverage and verify the
+> files. Minimize complexity across callers. Use facts already available
+> instead of inferring them from side effects. Reuse coverage and verify the
 > requested behavior. Add no code, abstraction, parsing, configurability or
 > defensive handling that no requirement needs. Unless explicitly required, keep
 > a permanent test only if it catches a realistic product bug other checks miss.
@@ -92,7 +99,7 @@ not ask delegates to load separate `lean-implementation`, `scope-discipline`, or
 Use the child's ponytail name and include its provider guidance.
 - Codex: `$ponytail:ponytail`. Identify an observable check and reuse existing coverage.
 - Claude: `ponytail:ponytail`. Locate the task within the agreed scope and exclusions.
-- Other providers: `ponytail`. Trace current behavior before choosing the smallest change.
+- Other providers: `ponytail`. Trace current behavior before choosing the simplest complete change.
 
 ## Review work in progress
 
@@ -114,8 +121,10 @@ If no reviewer is available, report the gap and retain the final Council.
 Give the reviewer the request, current milestone, exclusions, baseline and
 evidence. Exclude pending milestones. Ask for static inspection of the relevant
 diff and callers without edits, delegation or rerunning gates.
-Verify findings yourself and fix demonstrated in-scope
-failures. Skip optional improvements. At the last milestone go straight to
+Ask the reviewer to flag avoidable complexity only with a concrete, simpler
+alternative that covers the same cases. Verify findings yourself. Fix
+in-scope failures and remove demonstrated excess before dependent work
+builds on it. Skip optional improvements. At the last milestone go straight to
 final verification and Council.
 
 ## Verify and finish

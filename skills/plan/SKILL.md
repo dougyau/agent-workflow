@@ -9,8 +9,8 @@ description: Compare independent plans from Opus, Astra and Neon in this thread 
 
 Start from the user's original problem, latest decisions and explicit exclusions.
 Inspect the current checkout, relevant callers, existing checks and repository
-rules. Trace how the affected behavior works today and identify the smallest
-change that delivers the requested outcome.
+rules. Trace how the affected behavior works today and where the facts
+needed for the requested outcome are already available.
 
 Check any supplied memo against the request and the code. Treat previous plans,
 backlogs and review findings as evidence. Carry forward only work still needed
@@ -24,8 +24,11 @@ decisions that materially affect scope, compatibility or acceptance.
 
 Stay in this thread. Do not start a workflow. Give three independent planners
 the same brief with the original request, constraints, exclusions, relevant paths
-and known facts. Leave the solution open. Ask each for the smallest complete
-plan, evidence from the checkout, trade-offs and how to verify the result.
+and known facts. Leave the solution open. Ask each for a complete plan,
+evidence from the checkout, trade-offs and how to verify the result.
+Tell planners to minimize total complexity across callers, state and tests.
+Prefer using known facts directly. Consider a shared boundary when it
+prevents missed paths or inconsistent behavior.
 Keep them read-only. No edits, further delegation, builds or test runs.
 
 In T3, resolve the models with `orchestrator_capabilities` and launch three
@@ -46,12 +49,16 @@ planner's `childThreadId` (native follow-up elsewhere), retaining context.
 Track the returned tasks as above. Give each author only the other two
 proposals, labeled without author names. Keep the label mapping per voter
 and votes private until all responses settle. Ask for one choice and a brief
-reason, favoring the smallest complete solution with the least risk. Allow
+reason, weighing total complexity and risk among complete solutions. Allow
 “neither” only with a concrete failure for each option. No tools, new
 research, self-votes, additions, debate or further rounds.
 
-Check claims and objections against the checkout and user decisions. Discard
-any plan proven to violate a constraint or miss a required outcome regardless
+Check claims and objections against the checkout and user decisions. Even
+when all agree, check whether a concrete alternative reduces total complexity
+across callers, state and tests while preserving required guarantees and
+explicit user choices. For example, use known facts directly instead of
+reconstructing them. Explain any simplification you apply to the winning plan.
+Discard any plan proven to violate a constraint or miss a required outcome regardless
 of votes. A technical preference cannot veto a plan or expand scope.
 
 A viable plan chosen by both other authors wins. Otherwise, including a tie,
