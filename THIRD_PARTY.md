@@ -16,7 +16,7 @@ relative links between skills were rewritten to match.
 `council` comes from [tstack](https://github.com/t3dotgg/tstack/tree/main/skills/council)
 (MIT, Copyright (c) 2026 Theo Browne). Adapted from `1a1d7b076a63` with
 selected round and reporting guidance from [`b4260d8`](https://github.com/t3dotgg/tstack/commit/b4260d887cf22bd26617cdf86847138577d46414).
-Local rules pin three providers, require evidence for deductions and require
+Local rules pin four default providers, require evidence for deductions and require
 10/10 from each reviewer across four dimensions. The
 `review` workflow (`workflow/lib/council-core.ts`) adapts its reviewer rules.
 
