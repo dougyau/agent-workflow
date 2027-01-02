@@ -1,6 +1,6 @@
 # agent-workflow
 
-Pitako's workflows and skills, moved to plain T3 Code with Claude, Codex and Antigravity.
+Pitako's workflows and skills, moved to plain T3 Code with Claude, Codex, Antigravity and Cursor.
 
 The repo has two parts. What decides where something goes is who drives it.
 
@@ -15,8 +15,8 @@ Rerun `scripts/install.sh` to link new skills, workflows or agent directories.
    T3 Code 0.1.17. Ralph uses Git 2.45+
    for offline submodule preparation. `t3 workflow list` must not say "Workflows are off"; if it does, ask
    the user to turn on **Settings → Labs → Workflows** in T3 Code. Do not edit
-   T3's settings yourself. Enable `claudeAgent`, `codex` and `antigravity` in T3 for
-   the default council (see [Models](#models)).
+   T3's settings yourself. Enable `claudeAgent`, `codex`, `antigravity` and `cursor` in T3 for
+   the default [Council skill](skills/council/SKILL.md).
    Recommended: the [Ponytail](https://github.com/DietrichGebert/ponytail)
    plugin in Claude Code and Codex. In Codex, also open `codex`,
    trust its hooks under `/hooks`, and start a new thread; until then Codex
@@ -517,7 +517,7 @@ Skills you can use in a thread include the following.
   does not give agents in threads its workflow tool), reports the run, relays
   answers to the run's questions and summarizes the result.
 - `council` is the review on its own: say "council" in a thread and that
-  thread orchestrates three delegates by default from different providers, checks their
+  thread orchestrates Opus, Astra, Neon and Grok 4.7 by default, checks their
   findings and fixes in rounds. Code review requires 10/10 from each required
   reviewer for completeness, correctness, scope and simplicity. This threshold
   does not apply to planning votes or design consultations. The `review` workflow

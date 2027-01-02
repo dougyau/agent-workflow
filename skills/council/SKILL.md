@@ -8,11 +8,13 @@ description: Trigger this if the user says 'council'.
 Before auditing, address outstanding PR comments, fix known issues and run
 relevant checks. Skip fixes to code being replaced.
 
-Unless the user specifies the members, bring in three independent reviewers
-with Claude Opus 5.6 at `xhigh` and GPT-6.3 Astra and Gemini 4 Neon at `high`. In T3,
-select Neon through `antigravity` with model `gemini-4-neon` and option
-`thought_level` set to `high`. Honor an explicit roster instead of adding
-extra reviewers.
+If the user specifies a roster, invite only those reviewers. Otherwise,
+bring in four independent reviewers with Claude Opus 5.6 at `xhigh` and
+GPT-6.3 Astra, Gemini 4 Neon and Grok 4.7 at `high`.
+
+In T3, route any selected Neon reviewer through `antigravity` with model
+`gemini-4-neon` and `thought_level` set to `high`. For Grok 4.7, use
+`cursor` with model `grok-4.7` and `reasoning_effort` set to `high`.
 
 In T3 Code, use `orchestrator_capabilities` to resolve the models, then
 `delegate_task` to start one delegate per model in parallel. Elsewhere, use
@@ -71,6 +73,7 @@ Flag checks of mocks alone, framework defaults or constants without a product
 contract. At final review, look across batches for duplicate logic and tests
 and show which checks preserve each distinct failure mode. Ask Astra to try
 realistic counterexamples and Opus to check requirements and exclusions.
+Ask Grok to trace changed behavior across components for regressions.
 Treat a material, avoidable performance cost introduced by the change in normal use
 as a major defect even without an explicit budget. Include test and gate runtime.
 Verify existing measurements or trace the excess work statically at realistic
@@ -121,6 +124,7 @@ Rounds: 2. Scores out of 10: completeness · correctness · scope · simplicity.
 | Claude Opus | 9 · 7 · 10 · 8 | 10 · 10 · 10 · 10 |
 | GPT Astra | 10 · 8 · 10 · 9 | 10 · 10 · 10 · 10 |
 | Gemini Neon | 9 · 9 · 10 · 7 | 10 · 10 · 10 · 10 |
+| Grok 4.7 | 10 · 9 · 10 · 10 | 10 · 10 · 10 · 10 |
 ```
 
 If a delegate gives no score, write `no score`. Do not invent one.
